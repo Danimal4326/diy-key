@@ -49,6 +49,25 @@ class TestNlSearchLoop(unittest.TestCase):
         self.assertEqual(seen.get("console_host"), "192.0.2.1")
         ws.send.assert_called_once()
 
+    def test_ping_timeout_rides_out_a_slow_console(self):
+        # websockets' default 20 s dropped the socket while a swapping console was slow.
+        ws = mock.MagicMock()
+        ws.__enter__.return_value = ws
+        ws.__iter__.return_value = iter([])
+
+        class Stop(BaseException):
+            pass
+
+        with mock.patch.object(ucp4_state, "_console_host", return_value="192.0.2.1"), \
+                mock.patch.object(config, "is_adopted", return_value=True), \
+                mock.patch.object(nl_search_socket, "connect", return_value=ws) as connect, \
+                mock.patch.object(ucp4_state, "build_ssl_context"), \
+                mock.patch.object(time, "sleep", side_effect=Stop):
+            with self.assertRaises(Stop):
+                nl_search_socket._nl_search_loop("192.0.2.1:7442", {"mac_nosep": "fcecda000001"})
+        self.assertEqual(connect.call_args.kwargs["ping_timeout"], nl_search_socket.NL_PING_TIMEOUT_S)
+        self.assertEqual(nl_search_socket.NL_PING_TIMEOUT_S, 60)
+
 
 class TestNlSearchReply(unittest.TestCase):
     def test_nl_parse_e5_versioned_model_unavailable_sends_empty_vector(self):
