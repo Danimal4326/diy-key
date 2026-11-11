@@ -88,7 +88,8 @@ class DescribeTest(unittest.TestCase):
         self.assertEqual(vd.describe(_frame(100, 100), backend=fake),
                          "A person at the door.")
         self.assertEqual(seen["shape"], (90, 100, 3))
-        self.assertIn("30 words", seen["prompt"])
+        self.assertIn("20 words", seen["prompt"])
+        self.assertIn("Do not guess mood", seen["prompt"])
 
     def test_exception_returns_none(self):
         def boom(rgb, prompt):
