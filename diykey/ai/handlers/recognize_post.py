@@ -3,11 +3,17 @@
 summary.py (the AI Summary that follows them)."""
 import json
 import logging
+import time
 import requests
 from diykey.ai.handlers import common as handler_common
 from diykey.protocol.ucp4 import state as ucp4_state
 
 log = logging.getLogger("diykey.ucp4")
+
+# (connect, read) seconds. Read was 15: live 2026-11-11 two results of ~1,300 timed out while a
+# swapping UDM-Pro took longer than that to save them (its own log showed DB pool timeouts).
+RESULT_POST_TIMEOUT = (10, 45)
+RESULT_POST_RETRY_S = 3
 
 
 def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id, result=None,
@@ -53,14 +59,23 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     for tracker_id, jpeg in (images or {}).items():
         if jpeg:
             files[str(tracker_id)] = (f"{tracker_id}.jpg", jpeg, "image/jpeg")
-    try:
-        resp = requests.post(url, headers=handler_common._callback_headers(mac_nosep), files=files,
-                             cert=(ucp4_state.CERT_PATH, ucp4_state.KEY_PATH), verify=False, timeout=15)
-        log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
-                 handler_common._result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
-                 resp.text[:2000])
-        return 200 <= resp.status_code < 300
-    except requests.RequestException as e:
-        log.warning("recognizeKeyFrames %s: POST %s failed: %r", handler_common._result_ids(res_url, event_id),
-                    url, e)
-        return False
+    ids = handler_common._result_ids(res_url, event_id)
+    for attempt in (1, 2):
+        try:
+            resp = requests.post(url, headers=handler_common._callback_headers(mac_nosep),
+                                 files=files, cert=(ucp4_state.CERT_PATH, ucp4_state.KEY_PATH),
+                                 verify=False, timeout=RESULT_POST_TIMEOUT)
+            log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s", ids, url,
+                     ", ".join(files), resp.status_code, resp.text[:2000])
+            return 200 <= resp.status_code < 300
+        except requests.ConnectionError as e:  # includes ConnectTimeout, not ReadTimeout
+            # Never reached Protect: safe to send again. A ReadTimeout is not retried (it
+            # lands in RequestException below): Protect may have saved it, only slowly.
+            if attempt == 2:
+                log.warning("recognizeKeyFrames %s: POST %s failed: %r", ids, url, e)
+                return False
+            log.warning("recognizeKeyFrames %s: POST %s failed (%r); retrying once", ids, url, e)
+            time.sleep(RESULT_POST_RETRY_S)
+        except requests.RequestException as e:
+            log.warning("recognizeKeyFrames %s: POST %s failed: %r", ids, url, e)
+            return False

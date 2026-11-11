@@ -22,6 +22,7 @@ from diykey.ai import vlm_describe
 from diykey.ai.handlers import common as handler_common
 from diykey.ai.handlers import describe as describe_handler
 from diykey.ai.handlers import recognize
+from diykey.ai.handlers import recognize_post
 from diykey.ai.handlers import warmup
 from diykey.host import runtime_snapshot
 from diykey.protocol.ucp4 import actions
@@ -90,6 +91,36 @@ class TestPostRecognizeResult(unittest.TestCase):
         with mock.patch.object(requests, "post", post):
             recognize._post_recognize_result("h", "m", None, "c", "e", {"description": "d"})
         post.assert_not_called()
+
+    def _post_raising(self, *effects):
+        post = mock.Mock(side_effect=list(effects))
+        with mock.patch.object(requests, "post", post), \
+                mock.patch.object(recognize_post.time, "sleep") as sleep, \
+                self.assertLogs("diykey.ucp4", "INFO") as logs:
+            recognize._post_recognize_result("h", "m", "/r", "c", "e", {"description": "d"})
+        return post, sleep, logs
+
+    def test_long_read_timeout(self):
+        post = self._post(result={"eventId": "ev1", "description": "d"})
+        self.assertEqual(post.call_args.kwargs["timeout"], (10, 45))
+
+    def test_connection_failure_retried_once(self):
+        ok = mock.Mock(status_code=200, text="{}")
+        post, sleep, _ = self._post_raising(requests.ConnectionError("refused"), ok)
+        self.assertEqual(post.call_count, 2)
+        sleep.assert_called_once_with(recognize_post.RESULT_POST_RETRY_S)
+
+    def test_connection_failure_gives_up_after_the_retry(self):
+        err = requests.ConnectTimeout("slow connect")
+        post, _, logs = self._post_raising(err, err)
+        self.assertEqual(post.call_count, 2)
+        self.assertIn("failed", logs.output[-1])
+
+    def test_read_timeout_not_resent(self):
+        # Protect may have saved it and only been slow to answer: a second POST could save twice.
+        post, sleep, _ = self._post_raising(requests.ReadTimeout("slow save"))
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
 
 
 class TestRecognizeTiming(_RecognizeTest):

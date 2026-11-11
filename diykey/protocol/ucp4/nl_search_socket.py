@@ -16,6 +16,11 @@ from diykey.protocol.ucp4 import state as ucp4_state
 
 log = logging.getLogger("diykey.ucp4")
 
+# websockets' default 20 s ping timeout closed this socket twice in 4 minutes (live 2026-11-11,
+# 03:06/03:10) while the console (a swapping UDM-Pro under retroactive processing) was slow to
+# answer; each drop cost 6-16 s of Find Anything. 60 s rides those stalls out.
+NL_PING_TIMEOUT_S = 60
+
 
 def _record_search(action, query, ok, detail=""):
     if ucp4_state.STATE_DIR:
@@ -80,7 +85,8 @@ def _nl_search_loop(fallback_host_port, device_info):
         try:
             with connect(url, subprotocols=["ucp4"],
                          additional_headers={"x-ident": device_info["mac_nosep"]},
-                         ssl=ucp4_state.build_ssl_context(), open_timeout=15, **extra) as ws:
+                         ssl=ucp4_state.build_ssl_context(), open_timeout=15,
+                         ping_timeout=NL_PING_TIMEOUT_S, **extra) as ws:
                 log.info("nl-search connected to %s", url)
                 global _nl_ws
                 _nl_ws = ws
