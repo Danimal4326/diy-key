@@ -90,7 +90,7 @@ restart           touch to restart DIY-Key
 | `DIYKEY_LPR_THRESH`, `DIYKEY_LPR_MIN_PX` | Plate-detector score floor (default 0.5) and minimum plate width in pixels (60) |
 | `DIYKEY_LPR_OCR_MIN` | Lowest per-character OCR confidence a plate may have before it is dropped (default 0.4); stops unreadable plates (IR flare, blur) being sent |
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
-| `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17 checkpoint: person re-ID vectors and tap-to-find |
+| `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17 checkpoint (`.pth`, torch) or its `scripts/export_reid_onnx.py` export (`.onnx`, onnxruntime, follows `DIYKEY_ORT_DEVICE`): person re-ID vectors and tap-to-find |
 | `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
 | `DIYKEY_PREFETCH_WORKERS` | Threads that download each event's clip and grab its frames as soon as the task arrives (default 2, `0` = off, download on the task worker). The task worker then only runs the models, so a slow download doesn't hold up the next event. In the timing line, `clip=`/`frames=` are then the prefetch times and `fetchwait=` is what the worker still waited |
 | `DIYKEY_VLM_QUEUE` | `0` to write automatic summaries on the main task worker. Default on: they have their own queue and worker, so tags aren't held up |
