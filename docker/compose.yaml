@@ -24,6 +24,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
     image: diy-key:local
     hostname: diy-key
     restart: unless-stopped

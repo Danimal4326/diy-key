@@ -73,8 +73,9 @@ workspace.
 
 > [!NOTE]
 > **Docker (Linux x86-64):** an image built from this checkout plus a compose file with the
-> AI Key on its own macvlan address and its PostgreSQL + pgvector. Face recognition and licence
-> plates are in the image; the detector is mounted. See [`docs/docker.md`](docs/docker.md).
+> AI Key on its own macvlan address and its PostgreSQL + pgvector. Face recognition, licence
+> plates and the COCO detector are in the image (RAM++ optional). See
+> [`docs/docker.md`](docs/docker.md).
 
 ## At a glance
 

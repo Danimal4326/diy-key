@@ -5,6 +5,10 @@
 # What is in the image and why:
 #   - diykey/ and the base + LPR requirements (fast-alpr). No torch: Find Anything (CLIP) and
 #     the AI summary (VLM) are not part of this image; see docs/docker.md.
+#   - The COCO detector yolov9-s-320.onnx (RAM tags, Second Stage Verification, retroactive
+#     processing), built in the "models" stage below by scripts/model_export/export_yolov9.py.
+#     That stage's torch and checkouts stay out of the final image; only the ~28 MB file is
+#     copied. RAM++ (~1.85 GB) is built only with --build-arg WITH_RAM_PLUS=1.
 #   - The YuNet/SFace face models from the OpenCV zoo (MIT / Apache-2.0), pinned to a commit and
 #     checked by sha256, in diykey/models/ (face_recog.py's default folder).
 #   - fast-alpr's default plate detector and OCR models, fetched at build time so the first
@@ -14,11 +18,26 @@
 #     /var/run/postgresql` as root. That socket is shared with the PostgreSQL sidecar in
 #     compose.yaml (confirmed live: the rotation is applied there).
 #   - ffmpeg for clip_fetch.py's frame grabs.
-# The COCO detector, RAM++ and Protect's ram_tags.csv are not in the image: mount them and
-# point DIYKEY_RAM_* at them. Neither model is published as ONNX (you export them; RAM++ is
-# ~1.85 GB), and ram_tags.csv is Ubiquiti's, copied from your own console.
+# Protect's ram_tags.csv is Ubiquiti's and never in the image: copy it from your own console
+# into the /models mount and set DIYKEY_RAM_TAGS. A model in /models can also replace the
+# built-in ones (point DIYKEY_RAM_MODEL / DIYKEY_RAM_PLUS_MODEL at it).
 #
 # Build from the repository root:  docker build -f docker/Dockerfile -t diy-key .
+
+# Model export (scripts/model_export/README.md): pinned code, weights and packages, and the
+# script checks its output before writing it, so a bad export fails the build.
+FROM python:3.11-bookworm AS models
+ARG WITH_RAM_PLUS=0
+COPY scripts/model_export/requirements.txt /export/
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+        torch==2.15.0 torchvision==0.29.2 \
+    && pip install --no-cache-dir -r /export/requirements.txt
+COPY scripts/model_export/ /export/
+RUN python /export/export_yolov9.py /work /out
+RUN if [ "$WITH_RAM_PLUS" = 1 ]; then \
+        python /export/export_ram_plus.py /work /out/ram_plus; \
+    fi
+
 FROM python:3.11-slim-bookworm
 
 RUN apt-get update \
@@ -51,6 +70,7 @@ RUN mkdir -p models \
        | sha256sum -c -
 
 COPY diykey/ ./
+COPY --from=models /out/ models/
 
 # Adoption state (token, TLS keypair the console pins): keep this volume across upgrades.
 VOLUME ["/state"]

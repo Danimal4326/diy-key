@@ -13,8 +13,8 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
 | Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
 | Licence plates | yes | fast-alpr, models fetched at build time |
-| RAM tags, Second Stage Verification, retroactive processing | with your model | mount a COCO ONNX detector, set `DIYKEY_RAM_MODEL` |
-| RAM++ tags | with your model | mount the export, set `DIYKEY_RAM_PLUS_MODEL` |
+| RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
+| RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP), AI summary (VLM), face enhancement | no | no torch / VLM / GFPGAN in the image; summary and enhancement are hidden from Protect in the example settings |
 
 Everything runs on the CPU (onnxruntime).
@@ -23,8 +23,8 @@ Everything runs on the CPU (onnxruntime).
 
 ```
 docker/
-├── Dockerfile               # python:3.11-slim-bookworm + diykey/ + face/plate models
-├── Dockerfile.dockerignore  # only diykey/ goes into the build, without state or models
+├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
+├── Dockerfile.dockerignore  # only diykey/ and scripts/model_export/ go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
@@ -55,7 +55,7 @@ cd docker
 cp .env.example .env                 # network, console address, identity
 cp diykey.env.example diykey.env     # AI settings
 openssl rand -hex 24 > pg_superuser.secret
-mkdir -p models                      # detector etc., see below
+mkdir -p models                      # optional files, see below
 docker compose up -d --build
 docker compose logs -f diykey
 ```
@@ -78,16 +78,32 @@ DIY-Key applies the new one as OS user `postgres` over the shared `/var/run/post
 
 ## Models
 
-Mount a host folder at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR` in `.env`) and
-point `diykey.env` at the files in it:
+The image build runs [`scripts/model_export/`](../scripts/model_export/README.md) in a separate
+stage: it downloads the pinned YOLOv9 code and weights, exports the detector and checks it, and
+only the ~28 MB ONNX file reaches the image. The first build downloads torch and takes a few
+minutes; later builds reuse Docker's cache. With `DIYKEY_WITH_RAM_PLUS=1` in `.env` the same
+stage also builds RAM++ (~1.85 GB in the image, several GB of RAM while building); uncomment
+`DIYKEY_RAM_PLUS_MODEL` in `diykey.env` to use it.
+
+A host folder is mounted read-only at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR`
+in `.env`) for files that are not built in:
 
 | File | Setting | Source |
 |---|---|---|
-| COCO detector, e.g. `yolov9-s-320.onnx` | `DIYKEY_RAM_MODEL` | an Ultralytics-style anchor-free ONNX export (output `[1, 84, N]`) |
-| `ram_plus/ram_plus.onnx` + `ram_plus_tags.txt` + `ram_plus_thresholds.txt` | `DIYKEY_RAM_PLUS_MODEL` | an ONNX export of RAM++ (optional) |
 | `ram_tags.csv` | `DIYKEY_RAM_TAGS` | Protect's tag list, copied from your own console (optional; do not redistribute) |
+| your own detector or RAM++ export | `DIYKEY_RAM_MODEL` / `DIYKEY_RAM_PLUS_MODEL` | replaces the built-in one |
 
-Restart after changing settings: `docker compose restart diykey`.
+**RAM++ and `ram_tags.csv`.** Protect keeps a tag only if it is an enabled row of its own
+`ram_tags.csv` and drops the rest. That file is Ubiquiti's, so it is not in the image or the
+repository. Without it, diy-key keeps only a built-in set of about 30 RAM++ tags that Protect
+is known to accept. RAM++ then costs about 2.8 GB of memory and 2.5 s per task on the CPU for a
+few extra tags, which is why the image builds it only on request. With the file copied from
+your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
+`DIYKEY_RAM_TAGS=/models/ram_tags.csv`), about 2,600 of RAM++'s 4,585 tags get through, and
+RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not depend on the file.
+
+Restart after changing settings: `docker compose restart diykey`. After changing
+`DIYKEY_WITH_RAM_PLUS`, rebuild: `docker compose up -d --build`.
 
 ## Operations
 
