@@ -79,7 +79,8 @@ Then put the AI settings in the per-instance env file the unit reads:
 
 ```bash
 sudo tee /path/to/diy-key/diykey/instances/main/diykey.env >/dev/null <<'EOF'
-# COCO ONNX detector (Ultralytics anchor-free export, e.g. pi-port's yolov9-s-320.onnx).
+# COCO ONNX detector (Ultralytics anchor-free export, e.g. pi-port's yolov9-s-320.onnx;
+# scripts/model_export/ builds it).
 DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # Find Anything (CLIP ViT-L/14 + the nl-search WebSocket). Optional, heavy.
 # DIYKEY_CLIP=1
