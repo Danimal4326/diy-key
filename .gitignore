@@ -10,6 +10,11 @@ fw-download/
 *.crt
 .env
 
+# docker/: local settings, secret and mounted models (the *.example files are committed)
+docker/diykey.env
+docker/*.secret
+docker/models/
+
 # Runtime state: identity tokens/certs and instance leases
 diykey/adopt_state.json
 diykey/adopt_state.json.*.tmp

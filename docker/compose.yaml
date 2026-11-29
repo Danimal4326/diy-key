@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# DIY-Key on a Linux x86-64 Docker host: the AI Key on its own LAN address, plus the PostgreSQL
+# + pgvector database a real AI Key carries. Setup and limits: docs/docker.md.
+#
+#   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
+#             nl-search :7443, callbacks :7444. Own IP and fixed MAC on a macvlan network,
+#             because Protect discovers and identifies the device by them.
+#   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
+#             "unifi-protect" and migrates its AI-result schema there (confirmed live). It shares
+#             diykey's network namespace and its /var/run/postgresql socket, over which diy-key
+#             applies the password Protect rotates to.
+#
+#   cp .env.example .env && cp diykey.env.example diykey.env   # then edit both
+#   openssl rand -hex 24 > pg_superuser.secret
+#   docker compose up -d --build
+#
+# Roll back: remove the AI Key in Protect, then `docker compose down` (add -v to also drop the
+# database and the adopted identity; a new identity must be adopted again).
+name: diy-key
+
+services:
+  diykey:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: diy-key:local
+    hostname: diy-key
+    restart: unless-stopped
+    init: true
+    env_file: diykey.env
+    environment:
+      # Identity: Protect pins it at adoption. Never change these while adopted.
+      DIYKEY_MAC: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+      DIYKEY_DEVICE_ID: ${DIYKEY_DEVICE_ID:?set DIYKEY_DEVICE_ID in .env}
+      DIYKEY_GUID: ${DIYKEY_GUID:?set DIYKEY_GUID in .env}
+      DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
+    mac_address: ${DIYKEY_MAC}
+    networks:
+      lan:
+        ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
+    volumes:
+      - state:/state
+      - pgsock:/var/run/postgresql
+      - ${DIYKEY_MODELS_DIR:-./models}:/models:ro
+
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg17
+    restart: unless-stopped
+    network_mode: "service:diykey"
+    depends_on: [diykey]
+    environment:
+      # Local superuser; Protect uses the role made by init/10-unifi-protect.sql.
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser
+    secrets: [pg_superuser]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgsock:/var/run/postgresql
+      - ./init:/docker-entrypoint-initdb.d:ro
+    # Protect connects with SSL but does not check the certificate: make a self-signed one on
+    # first start.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        d=/var/lib/postgresql/ssl
+        if [ ! -f "$$d/server.key" ]; then
+          mkdir -p "$$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=diy-key" \
+            -keyout "$$d/server.key" -out "$$d/server.crt" 2>/dev/null
+          chown -R postgres:postgres "$$d"; chmod 600 "$$d/server.key"
+        fi
+        exec docker-entrypoint.sh postgres -c listen_addresses='*' -c ssl=on \
+          -c ssl_cert_file="$$d/server.crt" -c ssl_key_file="$$d/server.key"
+
+secrets:
+  pg_superuser:
+    file: ./pg_superuser.secret
+
+# macvlan on the host NIC. To reuse a macvlan network you already have, replace this with
+#   lan: {external: true, name: <your network>}
+networks:
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${DIYKEY_PARENT_IFACE:?set DIYKEY_PARENT_IFACE in .env}
+    ipam:
+      config:
+        - subnet: ${DIYKEY_SUBNET:?set DIYKEY_SUBNET in .env}
+          gateway: ${DIYKEY_GATEWAY:?set DIYKEY_GATEWAY in .env}
+
+volumes:
+  state:
+  pgdata:
+  pgsock:
