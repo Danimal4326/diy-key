@@ -873,7 +873,8 @@ def handle_action(head, body, device_info):
         # Deep-mode describe (M/851272:218-255, timeoutMs 30 s): runs on the shared worker
         # pool; in deep mode RAM is off (M/851272:119) so that queue holds only these.
         _submit_task("describe", _handle_describe,
-                     (device_info["console_host"], device_info["mac_nosep"], body))
+                     (device_info["console_host"], device_info["mac_nosep"], body,
+                      _fw_version(device_info)))
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             EMBED_URI):
         _submit_task("generateEmbeddings", _handle_generate_embeddings,
@@ -1854,28 +1855,41 @@ def _describe_labels(img):
     return labels or None
 
 
-def _handle_describe(console_host, mac_nosep, task_body):
+def _describe_failed(payload, reason):
+    ids = [im.get("objectId") for im in payload.get("images") or []
+           if isinstance(im, dict) and im.get("objectId") is not None]
+    return [{"objectId": oid, "reason": reason} for oid in ids] or [{"reason": reason}]
+
+
+def _handle_describe(console_host, mac_nosep, task_body, version=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
-    {camera, event, pass, description, labels?, descEmbedding?, model} to resUrl
+    {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
     retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
     descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384) (protocol.md §6),
-    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted."""
+    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted.
+
+    version: Protect only checks it is a string; a real key's value is unknown, so the firmware
+    version stands in."""
     payload = (task_body or {}).get("payload") or {}
     res_url = (task_body or {}).get("resUrl")
     body = {"camera": payload.get("camera"), "event": payload.get("event"),
             "pass": payload.get("pass"), "description": "", "model": DESCRIBE_MODEL}
+    if version:
+        body["version"] = str(version)
     if not res_url or not STATE_DIR:
         log.warning("describe without resUrl (or state dir): %s", task_body)
         return
     if not vlm_describe.enabled():
-        body["failed"] = [{"reason": "AI summary is not enabled on this processor"}]
+        body["failed"] = _describe_failed(payload,
+                                          "AI summary is not enabled on this processor")
     else:
         img = _describe_frame(console_host, mac_nosep, payload)
         text = vlm_describe.describe(img) if img is not None else None
         if not text:
-            body["failed"] = [{"reason": "no frame" if img is None else "no description"}]
+            body["failed"] = _describe_failed(payload, "no frame" if img is None
+                                              else "no description")
         else:
             body["description"] = text
             labels = _describe_labels(img)
