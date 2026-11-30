@@ -16,3 +16,9 @@ plumbing imported from the sibling **pi-port** project (also by hutchx86) is:
 Those files carry `SPDX-License-Identifier: AGPL-3.0-or-later` and
 `Copyright (C) 2026 hutchx86`. The repository as a whole is licensed
 AGPL-3.0-or-later (see `LICENSE`); no vendor code or binaries are redistributed.
+
+Third-party code under its own licence:
+
+| File | Origin | Licence |
+|---|---|---|
+| `diykey/stage3_wss/clip_tokenizer.py` | `SimpleTokenizer` from open_clip 4.2.2 (`open_clip/tokenizer.py`), itself from OpenAI's CLIP; trimmed to encoding, numpy output, ftfy/regex optional | MIT, Copyright (c) 2021 OpenAI and (c) 2012-2021 Gabriel Ilharco et al.; notice kept in the file |

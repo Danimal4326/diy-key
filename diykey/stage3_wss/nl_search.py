@@ -216,6 +216,18 @@ def _time_range(text, now=None):
     return None, None, None
 
 
+def empty_parse_reply(query=""):
+    """keyTags and txtEmbed are required by Protect's reply schema, and Protect caches this
+    reply, so it keeps the query's embedding when CLIP works."""
+    try:
+        embed = clip_embed.text_embed(" ".join(str(query).lower().split())) or [] if query else []
+    except Exception as e:  # noqa: BLE001 -- the failure reply must still go out
+        log.warning("NL_PARSE fallback embedding failed: %r", e)
+        embed = []
+    return {"keyTags": [], "objectTypes": [], "txtEmbed": embed,
+            "model": clip_embed.MODEL_NAME, "dim": clip_embed.DIM}
+
+
 def parse(query, now=None):
     """NL_PARSE reply for a query sentence. Every name in keyTags[].tags is in vocabulary(), and
     a query that names an object (person, car, dog, ...) always carries a tag ram_tagger puts on
