@@ -28,15 +28,24 @@ Backends (DIYKEY_VLM, default "off" so nothing loads unless asked):
                 AI Key firmware (/usr/local/lib/vlm-model); Ubiquiti's fine-tune
                 is not redistributable, so DIY-Key never ships or fetches it.
                 OpenGVLab/InternVL2_5-1B (MIT) is the public stand-in.
+  openai        a VLM in another process, e.g. Qwen3-VL-2B-Instruct served by OpenVINO
+                Model Server, behind an OpenAI-compatible chat-completions endpoint.
+                DIYKEY_VLM_URL is the full URL (OVMS serves /v3/chat/completions, most
+                others /v1/...) and DIYKEY_VLM_MODEL the model name the server expects.
+                Same prompt and 448-bounded image as mlx, sent as a JPEG data URL.
 
 Imports are lazy, so the module costs nothing when off; a missing dependency
 logs once and every call returns None. One inference at a time under a module
 lock: these models are hundreds of MB to GBs and not thread-safe on MPS.
 Any error returns None; the caller treats that as "no summary".
 """
+import base64
+import json
 import logging
 import os
 import threading
+import urllib.error
+import urllib.request
 
 import cv2
 import numpy as np
@@ -51,6 +60,9 @@ MAX_NEW_TOKENS = 128
 REPETITION_PENALTY = 1.1
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+# Under Protect's 15 s on-demand summary limit (and its 30 s describe limit), with room for the
+# frame fetch and the POST.
+OPENAI_TIMEOUT_S = 14
 
 # Paraphrase of the firmware prompt's intent, same rules in the same order.
 SYSTEM = "You describe images briefly and follow the instructions exactly."
@@ -66,7 +78,8 @@ PROMPT = (
 _REDUNDANT = ("The image shows ", "The image depicts ",
               "The image captures ", "The image features ")
 
-BACKENDS = ("mlx", "transformers", "off")
+RUNNERS = ("mlx", "transformers", "openai")
+BACKENDS = RUNNERS + ("off",)
 
 _lock = threading.Lock()        # one inference at a time
 _load_lock = threading.Lock()
@@ -172,6 +185,54 @@ def _transformers_backend(model_path):
     return run
 
 
+def _openai_backend(model):
+    url = os.environ.get("DIYKEY_VLM_URL", "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        raise ValueError("DIYKEY_VLM_URL must be the server's http(s) chat-completions URL")
+
+    def run(rgb, prompt):
+        h, w = rgb.shape[:2]
+        if max(w, h) > TILE:
+            s = TILE / float(max(w, h))
+            rgb = cv2.resize(rgb, (max(1, int(w * s)), max(1, int(h * s))),
+                             interpolation=cv2.INTER_LANCZOS4)
+        ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        if not ok:
+            raise ValueError("JPEG encode failed")
+        data_url = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode("ascii")
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                    {"type": "text", "text": prompt},
+                ]},
+            ],
+            "temperature": 0.0,
+            "max_tokens": MAX_NEW_TOKENS,
+            # Not an OpenAI field: OVMS and vLLM apply it, a strict server may reject the request.
+            "repetition_penalty": REPETITION_PENALTY,
+        }
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"},
+                                     method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=OPENAI_TIMEOUT_S) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"HTTP {resp.status}")
+                reply = json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            e.close()  # it holds the open response; unclosed, each failure leaks a socket
+            raise
+        return reply["choices"][0]["message"]["content"]
+    return run
+
+
+_FACTORIES = {"mlx": _mlx_backend, "transformers": _transformers_backend,
+              "openai": _openai_backend}
+
+
 def _get_backend(name, model):
     try:
         mtime = os.path.getmtime(model)
@@ -188,7 +249,7 @@ def _get_backend(name, model):
         try:
             if not model:
                 raise ValueError("DIYKEY_VLM_MODEL is not set")
-            fn = (_mlx_backend if name == "mlx" else _transformers_backend)(model)
+            fn = _FACTORIES[name](model)
         except Exception as e:  # ImportError included: missing deps
             _failed.add(key)
             log.warning("VLM %s backend unavailable (%s): %s", name, model, e)
@@ -199,7 +260,7 @@ def _get_backend(name, model):
 
 
 def enabled():
-    return os.environ.get("DIYKEY_VLM", "off").strip().lower() in ("mlx", "transformers")
+    return os.environ.get("DIYKEY_VLM", "off").strip().lower() in RUNNERS
 
 
 def describe(bgr, backend=None, context=None, crop_top=True):
@@ -213,7 +274,7 @@ def describe(bgr, backend=None, context=None, crop_top=True):
     try:
         if backend is None:
             name = os.environ.get("DIYKEY_VLM", "off").strip().lower()
-            if name not in ("mlx", "transformers"):
+            if name not in RUNNERS:
                 if name != "off" and ("bad", name) not in _failed:
                     _failed.add(("bad", name))
                     log.warning("DIYKEY_VLM=%r unknown (want %s)", name, BACKENDS)

@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Tests for stage3_wss/vlm_describe.py with a fake backend (no model loads)."""
+import base64
+import http.server
+import json
 import os
 import sys
 import threading
 import time
 import unittest
 from unittest import mock
+
+import cv2
 
 import numpy as np
 
@@ -132,6 +137,131 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(shapes[0][:2], (100, 64))
         vd.describe(f, backend=lambda rgb, p: shapes.append(rgb.shape) or "A car.")
         self.assertEqual(shapes[1][:2], (90, 64))
+
+
+class _FakeChat(http.server.BaseHTTPRequestHandler):
+    requests = []
+    status, reply, delay = 200, b"", 0.0
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).requests.append((self.path, self.headers.get("Content-Type"), json.loads(body)))
+        time.sleep(self.delay)
+        try:
+            self.send_response(self.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(self.reply)))
+            self.end_headers()
+            self.wfile.write(self.reply)
+        except OSError:  # the client timed out and hung up
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+def _chat_reply(text):
+    return json.dumps({"choices": [{"index": 0, "message": {
+        "role": "assistant", "content": text}}]}).encode()
+
+
+class OpenAIBackendTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeChat)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}/v3/chat/completions"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        _FakeChat.requests = []
+        _FakeChat.status, _FakeChat.delay = 200, 0.0
+        _FakeChat.reply = _chat_reply("a man at the door")
+        vd._loaded.clear()
+        vd._failed.clear()
+        self.addCleanup(vd._loaded.clear)
+        self.addCleanup(vd._failed.clear)
+
+    def _env(self, **over):
+        env = {"DIYKEY_VLM": "openai", "DIYKEY_VLM_URL": self.url,
+               "DIYKEY_VLM_MODEL": "Qwen3-VL-2B-Instruct-int4", **over}
+        return mock.patch.dict(os.environ, {k: v for k, v in env.items() if v is not None})
+
+    def _describe_fails(self, **env):
+        with self._env(**env), self.assertLogs("diykey.vlm", "WARNING") as logs:
+            self.assertIsNone(vd.describe(_frame(640, 480)))
+        self.assertEqual(len(logs.records), 1, logs.output)
+        return logs.output[0]
+
+    def test_success_sends_prompt_and_bounded_jpeg(self):
+        with self._env():
+            text = vd.describe(_frame(1280, 720), context="Triggered by a person.")
+        self.assertEqual(text, "A man at the door.")
+        (path, ctype, body), = _FakeChat.requests
+        self.assertEqual(path, "/v3/chat/completions")
+        self.assertEqual(ctype, "application/json")
+        self.assertEqual(body["model"], "Qwen3-VL-2B-Instruct-int4")
+        self.assertEqual(body["temperature"], 0)
+        self.assertEqual(body["max_tokens"], 128)
+        self.assertEqual(body["repetition_penalty"], 1.1)
+        system, user = body["messages"]
+        self.assertEqual(system, {"role": "system", "content": vd.SYSTEM})
+        self.assertEqual(user["role"], "user")
+        parts = {p["type"]: p for p in user["content"]}
+        self.assertEqual(parts["text"]["text"], vd.PROMPT + "\nTriggered by a person.")
+        url = parts["image_url"]["image_url"]["url"]
+        prefix = "data:image/jpeg;base64,"
+        self.assertTrue(url.startswith(prefix), url[:40])
+        jpg = np.frombuffer(base64.b64decode(url[len(prefix):]), np.uint8)
+        img = cv2.imdecode(jpg, cv2.IMREAD_COLOR)
+        # 1280x720 -> crop 72 -> 1280x648 -> long side 448 -> 448x226
+        self.assertEqual(img.shape, (226, 448, 3))
+        self.assertGreater(img[:, :, 0].mean(), 200)  # still blue: RGB went back to BGR
+
+    def test_non_200_returns_none(self):
+        _FakeChat.status, _FakeChat.reply = 500, b'{"error": "model not loaded"}'
+        self.assertIn("500", self._describe_fails())
+
+    def test_timeout_returns_none(self):
+        _FakeChat.delay = 1.0
+        with mock.patch.object(vd, "OPENAI_TIMEOUT_S", 0.2):
+            t0 = time.monotonic()
+            self._describe_fails()
+        self.assertLess(time.monotonic() - t0, 0.9)
+
+    def test_bad_json_returns_none(self):
+        _FakeChat.reply = b"<html>not json</html>"
+        self._describe_fails()
+
+    def test_reply_without_choices_returns_none(self):
+        _FakeChat.reply = b'{"object": "error"}'
+        self._describe_fails()
+
+    def test_enabled_for_openai(self):
+        with self._env():
+            self.assertTrue(vd.enabled())
+        with self._env(DIYKEY_VLM="off"):
+            self.assertFalse(vd.enabled())
+
+    def test_missing_url_warns_once_and_sends_nothing(self):
+        with mock.patch.dict(os.environ, {}, clear=True), self._env(DIYKEY_VLM_URL=None):
+            with self.assertLogs("diykey.vlm", "WARNING") as logs:
+                self.assertIsNone(vd.describe(_frame(64, 64)))
+                self.assertIsNone(vd.describe(_frame(64, 64)))
+            self.assertTrue(vd.enabled())
+        self.assertEqual(len(logs.records), 1, logs.output)
+        self.assertIn("DIYKEY_VLM_URL", logs.output[0])
+        self.assertEqual(_FakeChat.requests, [])
+
+    def test_missing_model_warns(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIn("DIYKEY_VLM_MODEL", self._describe_fails(DIYKEY_VLM_MODEL=None))
+        self.assertEqual(_FakeChat.requests, [])
 
 
 if __name__ == "__main__":
