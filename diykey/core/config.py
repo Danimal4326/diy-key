@@ -97,6 +97,16 @@ def load_config(path=None):
     return cfg
 
 
+def torch_threads(env=None):
+    """DIYKEY_TORCH_THREADS, else at most 8: torch's default of one thread per core collapses
+    when other models or containers share the CPU."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_TORCH_THREADS") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(8, os.cpu_count() or 1))
+
+
 def get_bool(cfg, key):
     return str(cfg.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
 

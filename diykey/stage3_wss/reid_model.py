@@ -168,6 +168,8 @@ _load_lock = threading.Lock()
 
 def _torch_runner(path):
     import torch
+    from core import config
+    torch.set_num_threads(config.torch_threads())
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
     state = {k.removeprefix("module."): v
              for k, v in ckpt.get("state_dict", ckpt).items()

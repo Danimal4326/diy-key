@@ -143,6 +143,8 @@ def _transformers_backend(model_path):
                            "set DIYKEY_ALLOW_ROOT_MODEL_CODE=1")
     import torch
     from transformers import AutoModel, AutoTokenizer
+    from core import config
+    torch.set_num_threads(config.torch_threads())
 
     dev = "mps" if torch.backends.mps.is_available() else "cpu"
     dtype = torch.float16 if dev == "mps" else torch.float32
