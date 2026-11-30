@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -48,6 +49,26 @@ class TestPersistAdopt(unittest.TestCase):
         adopt_http.persist_adopt(self.d, {"hosts": ["10.0.0.5:7442"], "token": "old"})
         self.assertFalse(adopt_http.persist_adopt(self.d, {"username": "ubnt"}))
         self.assertEqual(config.read_token(self.d), "old")
+
+
+class TestInfoPayload(unittest.TestCase):
+    """GET/POST /api/info: the fields Protect reads before adoption."""
+
+    def _payload(self):
+        cfg = {"mac": "02:00:00:00:00:01", "platform": "UP-AI-KEY", "sysid": 0xa5f0,
+               "hostname": "diy-key", "fw_version": "2.2.8", "guid": "g", "device_id": "d",
+               "ip": "192.0.2.18"}
+        handler = mock.Mock(server=mock.Mock(diykey_config=cfg))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(adopt_http, "STATE_DIR", d):
+            return adopt_http.Handler._info_payload(handler)
+
+    def test_version_is_sent_for_protects_reader(self):
+        info = self._payload()
+        self.assertEqual(info["version"], "2.2.8")
+        self.assertEqual(info["firmwareVersion"], info["version"])
+        self.assertEqual(info["sysid"], "0xa5f0")
 
 
 class TestEnsureCert(unittest.TestCase):
