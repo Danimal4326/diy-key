@@ -15,12 +15,12 @@ services:
   vlm:
     image: openvino/model_server:2026.4.1-gpu@sha256:a928903fe429f1e3e27107cc45932d30d95febfd2d1159dc50869c3eac76fc58
     restart: unless-stopped
-    network_mode: "service:diykey"
-    depends_on: [diykey]
+    network_mode: "service:net"
+    depends_on: [net]
     command:
       - --rest_port
       - "8000"
-      # This namespace holds diykey's LAN address: keep the server on loopback.
+      # This namespace holds the key's LAN address: keep the server on loopback.
       - --rest_bind_address
       - 127.0.0.1
       - --model_name

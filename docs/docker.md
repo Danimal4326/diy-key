@@ -144,7 +144,7 @@ with a vision-language model, which in Docker runs in a second container: OpenVI
 (OVMS) with OpenVINO's int4 export of Qwen3-VL-2B-Instruct, on the host's Intel GPU.
 `compose.vlm.yaml` adds it:
 
-- `vlm` shares diykey's network namespace, like `postgres`, but listens on `127.0.0.1:8000`
+- `vlm` joins the key's network namespace, like `postgres`, but listens on `127.0.0.1:8000`
   only: nothing on the LAN, the console included, can reach it.
 - diykey sends each still as a 448 px JPEG to `/v3/chat/completions` (OpenAI chat format), with
   `DIYKEY_VLM=openai`, `DIYKEY_VLM_URL` and `DIYKEY_VLM_MODEL` set by the override.
