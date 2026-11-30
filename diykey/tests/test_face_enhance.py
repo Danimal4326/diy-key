@@ -193,6 +193,26 @@ class ProviderChoiceTest(unittest.TestCase):
             self.assertEqual(provs[0][1]["ModelFormat"], "MLProgram")
             self.assertEqual(provs[0][1]["ModelCacheDirectory"], os.path.join(d, ".coreml_cache"))
 
+    @unittest.skipUnless(HAS_ORT, "onnxruntime not installed")
+    def test_load_caps_threads_and_keeps_providers(self):
+        from core import config
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "gfpgan.onnx")
+            open(path, "wb").close()
+            for env, threads in (({}, config.torch_threads({})),
+                                 ({"DIYKEY_TORCH_THREADS": "3"}, 3)):
+                _reset()
+                with mock.patch.dict(os.environ, {fe.ENV_MODEL: path, fe.ENV_PROVIDER: "cpu"}), \
+                        mock.patch("onnxruntime.get_available_providers", return_value=self.BOTH), \
+                        mock.patch("onnxruntime.InferenceSession",
+                                   return_value=FakeSession()) as ctor:
+                    os.environ.pop("DIYKEY_TORCH_THREADS", None)
+                    os.environ.update(env)
+                    fe.enhance(_jpeg(64, 64))
+                kwargs = ctor.call_args.kwargs
+                self.assertEqual(kwargs["sess_options"].intra_op_num_threads, threads)
+                self.assertEqual(kwargs["providers"], ["CPUExecutionProvider"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -124,7 +124,10 @@ def _load_session():
         return None
     try:
         import onnxruntime as ort
-        _session = ort.InferenceSession(path, providers=_providers(
+        from core import config
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = config.torch_threads()
+        _session = ort.InferenceSession(path, sess_options=opts, providers=_providers(
             path, ort.get_available_providers()))
         log.info("face enhance: loaded %s (%s)", path, _session.get_providers())
     except Exception as e:  # noqa: BLE001 - any load failure means pass-through

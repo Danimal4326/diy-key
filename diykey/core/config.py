@@ -98,8 +98,8 @@ def load_config(path=None):
 
 
 def torch_threads(env=None):
-    """DIYKEY_TORCH_THREADS, else at most 8: torch's default of one thread per core collapses
-    when other models or containers share the CPU."""
+    """DIYKEY_TORCH_THREADS, else at most 8: the default of one thread per core (torch,
+    onnxruntime, OpenVINO's CPU plugin) collapses when other models or containers share the CPU."""
     env = os.environ if env is None else env
     raw = (env.get("DIYKEY_TORCH_THREADS") or "").strip()
     if raw.isdigit() and int(raw) > 0:
