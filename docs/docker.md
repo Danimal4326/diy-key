@@ -124,7 +124,7 @@ Every model, its setting and how to get it without Docker: [models.md](models.md
 | YOLOv9-s 320 (detector) | always | 28 MB | `DIYKEY_RAM_MODEL` | onnxruntime / OpenVINO: `DIYKEY_ACCEL=openvino`, `DIYKEY_OPENVINO_DEVICE` |
 | RAM++ | `DIYKEY_WITH_RAM_PLUS=1` | 1.85 GB | `DIYKEY_RAM_PLUS_MODEL` | as the detector |
 | CLIP ViT-L/14, OpenVINO IR (Find Anything) | on; `DIYKEY_WITH_CLIP=0` leaves it out | 860 MB, plus 220 MB for OpenVINO and Pillow in the CPU image | `DIYKEY_CLIP_MODEL`, `DIYKEY_CLIP_DEVICE` | OpenVINO `CPU` (default) / `GPU` |
-| OSNet-AIN x1.0, ONNX (person re-ID) | always | 9.5 MB | `DIYKEY_REID_MODEL`, `DIYKEY_REID_DEVICE` | onnxruntime (default) / OpenVINO `GPU` or `CPU-OV` |
+| OSNet-AIN x1.0, ONNX (person re-ID) | always | 9.5 MB | `DIYKEY_REID_MODEL`, `DIYKEY_REID_DEVICE` | onnxruntime (default) / OpenVINO `CPU-OV` (default with `compose.igpu.yaml`) or `GPU` |
 | GFPGAN v1.4, ONNX (Faces-page Enhance) | `DIYKEY_WITH_FACE_ENHANCE=1` | 342 MB | `DIYKEY_FACE_ENHANCE_MODEL`, `DIYKEY_FACE_ENHANCE` | onnxruntime CPU only |
 
 `diykey.env.example` sets the paths of the models that are always built in. Each model has its
@@ -133,7 +133,8 @@ own device setting:
 - **Detector and RAM++**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_ACCEL=openvino` on
   `DIYKEY_OPENVINO_DEVICE` (default `GPU`).
 - **CLIP**: always OpenVINO, on `DIYKEY_CLIP_DEVICE` (default `CPU`).
-- **Re-ID**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_REID_DEVICE=GPU` (or `CPU-OV`).
+- **Re-ID**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_REID_DEVICE=CPU-OV` (its CPU
+  plugin, the default with `compose.igpu.yaml`) or `GPU`.
 - **GFPGAN**: onnxruntime on the CPU.
 
 A device that cannot be opened falls back to the CPU, with a warning in the log.
@@ -178,8 +179,9 @@ On a host with an Intel GPU, the detector, RAM++ and CLIP can run on it through 
 takes their load off the CPU. On an Arrow Lake iGPU the detector took about 11 ms, RAM++ about
 0.27 s per image and CLIP about 0.35 s per object and 30 ms per search query. diy-key asks for
 low GPU priority, so an NVR detector on the same iGPU (Frigate, for example) is scheduled first.
-Face recognition, licence plates, re-ID and face enhancement stay on the CPU (re-ID can move with
-`DIYKEY_REID_DEVICE=GPU`).
+Face recognition, licence plates and face enhancement stay on the CPU. Re-ID stays on the CPU
+too, but on OpenVINO's CPU plugin: several times faster than onnxruntime, with the same
+vectors.
 
 The iGPU image also carries Intel's GPU compute runtime (OpenCL, compute-runtime 25.13 with
 IGC 2.10, from Intel's GitHub releases, sha256-pinned): about 270 MB more than the CPU image.
@@ -208,12 +210,16 @@ DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render 
 
 then `docker compose up -d --build`. The override builds the image with `ACCEL=openvino`, passes
 the device, adds the group and sets `DIYKEY_ACCEL=openvino` (`DIYKEY_OPENVINO_DEVICE` defaults
-to `GPU`) and `DIYKEY_CLIP_DEVICE=GPU`. Check the log:
+to `GPU`), `DIYKEY_CLIP_DEVICE=GPU` and `DIYKEY_REID_DEVICE=CPU-OV`. Check the log:
 
 ```
 OpenVINO: /opt/diy-key/diykey/models/yolov9-s-320.onnx on GPU.0 (Intel(R) Graphics (iGPU), f16, ...)
 CLIP ViT-L-14 (openai) loaded on OpenVINO GPU.0 (Intel(R) Graphics (iGPU), f32, ...) from /opt/diy-key/diykey/models/clip
+re-ID: osnet_ain_x1_0_msmt17.onnx on OpenVINO CPU f32
 ```
+
+The override's `DIYKEY_REID_DEVICE` replaces the one in `diykey.env`; to run re-ID elsewhere with
+it (`GPU`, or `CPU` for onnxruntime), set `DIYKEY_REID_DEVICE` in `.env`.
 
 CLIP's first start on the GPU compiles for about 5 s; the result is cached in the `state` volume
 (`openvino-cache`, about 1.7 GB), so later starts take about 1 s. If the GPU cannot be opened, diy-key logs
