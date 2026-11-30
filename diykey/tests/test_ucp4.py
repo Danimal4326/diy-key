@@ -1765,7 +1765,7 @@ class TestDeepDescribe(_StateDirTest):
                                     "objects": [{"ts": 2000}, {"ts": 4000}, {"ts": 3000}]}]}}
 
     def _run(self, task=None, text="A person walks.", env=None, tags=None, vec=None,
-             clip="/c.mp4", frame=True):
+             clip="/c.mp4", frame=True, version=None, vlm=True):
         import numpy as np
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         tagger = mock.Mock()
@@ -1778,7 +1778,7 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "prune"), \
                 mock.patch("cv2.imread", return_value=np.zeros((4, 4, 3), "uint8")
                            if frame else None), \
-                mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=True), \
+                mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=vlm), \
                 mock.patch.object(ucp4_client.vlm_describe, "describe",
                                   mock.Mock(return_value=text)), \
                 mock.patch.object(ucp4_client, "_get_tagger",
@@ -1786,12 +1786,13 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_embed, "text_embed",
                                   mock.Mock(return_value=vec)), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK)
+            ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK,
+                                         **({"version": version} if version else {}))
         self.fetch_clip, self.extract = fc, ef
         return post
 
     def test_describes_middle_object_frame(self):
-        post = self._run(tags=["person", "night"])
+        post = self._run(tags=["person", "night"], version="2.2.8")
         self.assertEqual(post.call_args.args[0],
                          "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1")
         self.assertEqual(self.extract.call_args.args[1:], (1000, [3000]))  # median ts
@@ -1799,7 +1800,7 @@ class TestDeepDescribe(_StateDirTest):
         body = post.call_args.kwargs["json"]
         self.assertEqual(body, {"camera": "cam1", "event": "ev1", "pass": "close",
                                 "description": "A person walks.", "model": "diykey-vlm",
-                                "labels": ["person", "night"]})
+                                "version": "2.2.8", "labels": ["person", "night"]})
 
     def test_desc_embedding_needs_clip_and_opt_in(self):
         env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
@@ -1838,9 +1839,53 @@ class TestDeepDescribe(_StateDirTest):
         self.assertEqual((body["description"], body["failed"][0]["reason"]),
                          ("", "no description"))
 
+    IMAGES_TASK = {**TASK, "payload": {"camera": "cam1", "event": "ev1", "pass": "open",
+                                       "images": [{"reqUrl": "/internal/aiprocessors/image/i1",
+                                                   "thumbnailId": "i1", "objectId": "o1"},
+                                                  {"reqUrl": "/internal/aiprocessors/image/i2",
+                                                   "thumbnailId": "i2", "objectId": "o2"},
+                                                  {"reqUrl": "/internal/aiprocessors/image/i3",
+                                                   "thumbnailId": "i3"}]}}
+
+    def test_failed_echoes_request_image_object_ids(self):
+        # An image without an objectId is left out rather than sent as null.
+        with mock.patch.object(ucp4_client.clip_fetch, "fetch_image",
+                               mock.Mock(return_value=None)):
+            body = self._run(task=self.IMAGES_TASK, frame=False).call_args.kwargs["json"]
+        self.assertEqual(body["description"], "")
+        self.assertEqual(body["failed"], [{"objectId": "o1", "reason": "no frame"},
+                                          {"objectId": "o2", "reason": "no frame"}])
+        body = self._run(task=self.IMAGES_TASK, vlm=False).call_args.kwargs["json"]
+        self.assertEqual([f.get("objectId") for f in body["failed"]], ["o1", "o2"])
+        self.assertTrue(all(f["reason"] for f in body["failed"]))
+
+    def test_failed_without_image_object_ids_keeps_reason_only(self):
+        # videos variant: no objectId to echo.
+        body = self._run(text=None).call_args.kwargs["json"]
+        self.assertEqual(body["failed"], [{"reason": "no description"}])
+
+    def test_version_is_a_string_on_success_and_failure(self):
+        # Protect only accepts a string here.
+        self.assertEqual(self._run(version="2.2.8").call_args.kwargs["json"]["version"],
+                         "2.2.8")
+        body = self._run(text=None, version="2.2.8").call_args.kwargs["json"]
+        self.assertEqual((body["version"], body["description"]), ("2.2.8", ""))
+        self.assertNotIn("version", self._run().call_args.kwargs["json"])
+
+    def test_dispatch_passes_reported_firmware_version(self):
+        submit = mock.Mock(return_value=True)
+        device = {"console_host": "192.0.2.1", "mac_nosep": "fcecdaaabbcc",
+                  "version": "2.2.8"}
+        with mock.patch.object(ucp4_client, "_submit_task", submit), \
+                mock.patch.object(ucp4_client.config, "pinned_fw_version",
+                                  return_value=None):
+            ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
+        self.assertEqual(submit.call_args.args[2],
+                         ("192.0.2.1", "fcecdaaabbcc", self.TASK, "2.2.8"))
+
     def test_action_dispatch(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc", "version": "2.2.8"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
             ucp4_client.handle_action(
