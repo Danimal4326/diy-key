@@ -2,11 +2,13 @@
 # Copyright (C) 2026 hutchx86
 """Unit tests for ucp4_client.py: wire framing, state and RPC handlers."""
 import concurrent.futures
+import io
 import json
 import os
 import shutil
 import struct
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -711,6 +713,41 @@ class TestPgPasswordPlan(unittest.TestCase):
                 mock.patch.object(ucp4_client.sys, "platform", "darwin"):
             _, sql = ucp4_client._pg_password_plan("a'b")
         self.assertIn("PASSWORD 'a''b'", sql)
+
+
+class TestSupportInfo(unittest.TestCase):
+    """getSupportInfo: Protect 7.3.74 accepts only a Buffer or string, never an object."""
+
+    DEVICE = {"mac_nosep": "fcecdaaabbcc", "type": "UP-AI-KEY", "version": "2.2.6",
+              "guid": "g", "device_id": "d", "ip": "192.0.2.18", "sysid": "0xa5f0"}
+
+    def _reply(self):
+        with mock.patch.object(ucp4_client, "collect_system_metrics",
+                               return_value={"cpu": {"load": 1.0}}):
+            return ucp4_client.handle_action({"action": "getSupportInfo"}, {}, self.DEVICE)
+
+    def test_reply_is_raw_bytes_not_an_object(self):
+        reply = self._reply()
+        self.assertIsInstance(reply, bytes)
+        self.assertNotIn("getSupportInfo", ucp4_client.ACK_ONLY_ACTIONS)
+        record = ucp4_client.pack_record(ucp4_client.RECORD_TYPE_BODY, reply)
+        self.assertEqual(record[1], ucp4_client.RECORD_FORMAT_RAW)
+
+    def test_archive_holds_the_diagnostics(self):
+        with tarfile.open(fileobj=io.BytesIO(self._reply()), mode="r:gz") as tar:
+            self.assertEqual(tar.getnames(), ["diy-key-support.json"])
+            info = json.load(tar.extractfile("diy-key-support.json"))
+        self.assertEqual(info["sysid"], "0xa5f0")
+        self.assertIn("featureFlags", info)
+        self.assertEqual(info["systemMetrics"], {"cpu": {"load": 1.0}})
+
+    def test_secrets_are_redacted(self):
+        with mock.patch.object(ucp4_client, "task_queue_stats",
+                               return_value={"note": 'token: abcdefghijklmnop'}):
+            reply = self._reply()
+        with tarfile.open(fileobj=io.BytesIO(reply), mode="r:gz") as tar:
+            text = tar.extractfile("diy-key-support.json").read().decode()
+        self.assertNotIn("abcdefghijklmnop", text)
 
 
 class TestTaggerConfig(unittest.TestCase):

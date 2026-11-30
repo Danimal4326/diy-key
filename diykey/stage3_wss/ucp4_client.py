@@ -18,6 +18,7 @@ unknown actions are acked with ``{}`` and logged so the console's own
 """
 import argparse
 import concurrent.futures
+import io
 import json
 import logging
 import os
@@ -28,6 +29,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import uuid
@@ -609,14 +611,14 @@ UNKNOWN_ACTION_CODE = -95
 # Admin actions the firmware routes (ui-websocketd + syswrapper) that DIY-Key has nothing to do
 # for; Protect expects them to succeed. locate stays an ack although supportLocate is false.
 ACK_ONLY_ACTIONS = frozenset({
-    "getSupportInfo", "setInfo", "updateTimezone", "sshService", "locate",
+    "setInfo", "updateTimezone", "sshService", "locate",
     "updateLcmSettings", "setConsoleInfo", "RequestTts"})
 # Actions handled by the if/elif chains in handle_action (the ones above are acks too).
 HANDLED_ACTIONS = frozenset({
     "getInfo", "firmwareState", "updateFirmware", "networkStatus", "changeUserPassword",
     "changeAiInferAgentSettings", "diskInfo", "systemMetrics", "getTaskQueueInfo",
     "recognizeKeyFrames", "fastReverification", "enhanceImage", "enhanceImageGroup",
-    "RequestAI", "factoryReset", "restoreDefault", "reboot"})
+    "RequestAI", "factoryReset", "restoreDefault", "reboot", "getSupportInfo"})
 _ack_only_logged = set()
 # Tokens are single-use: send X-Token only the first time a value is seen. Module-level so a
 # factory reset can forget them (a re-adopt may legitimately reuse nothing, but stale entries
@@ -652,6 +654,35 @@ def _factory_reset(action):
             pass
 
 
+def _support_file(device_info):
+    """Raw bytes: Protect accepts only a Buffer or a string here (ensureSupportFileReply)."""
+    info = {
+        "diykey": "DIY-Key support file",
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "type": device_info.get("type"),
+        "sysid": device_info.get("sysid") or "0xa5f0",
+        "version": _fw_version(device_info),
+        "uptime": int(time.time() - PROCESS_START),
+        "adopted": config.is_adopted(STATE_DIR),
+        "featureFlags": _feature_flags(),
+        "aiMode": _ai_mode,
+        "taskQueue": task_queue_stats(),
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+    }
+    try:
+        info["systemMetrics"] = collect_system_metrics()
+    except Exception as e:  # noqa: BLE001 -- a support file must not fail on one probe
+        info["systemMetrics"] = repr(e)
+    text = config.redact(json.dumps(info, indent=2, default=str)).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        member = tarfile.TarInfo("diy-key-support.json")
+        member.size, member.mtime = len(text), int(time.time())
+        tar.addfile(member, io.BytesIO(text))
+    return buf.getvalue()
+
+
 def handle_action(head, body, device_info):
     global _ai_mode, _latest_fw
     action = head.get("action")
@@ -681,6 +712,8 @@ def handle_action(head, body, device_info):
                              # sends deep to a capable key, so never echo "deep" we don't support.
                              "aiMode": _ai_mode if flags["supportDeepMode"] else "basic"},
         }
+    if action == "getSupportInfo":
+        return _support_file(device_info)
     if action == "firmwareState":
         _latest_fw = (body or {}).get("latestFirmwareVersion") or _latest_fw
         return {}
@@ -2344,7 +2377,9 @@ def _consume(ws, device_info):
             reply = pack_message(reply_head, reply_body)
             ws.send(reply)
             log.info(">>> replied to action=%s id=%s body=%s",
-                     head.get("action"), head["id"], reply_body)
+                     head.get("action"), head["id"],
+                     f"<{len(reply_body)} bytes>" if isinstance(reply_body, (bytes, bytearray))
+                     else reply_body)
         if _reset_pending.is_set():
             _reset_pending.clear()
             log.info("closing ucp4 connection after %s", head.get("action"))
