@@ -49,6 +49,7 @@ only: no vendor code or binaries in the repo, no console modification.
 | `stage3_wss/second_verifier.py` | Second Stage Verification (`RequestAI` → `second_verifier_mlabel`) |
 | `stage3_wss/clip_embed.py` | CLIP ViT-L/14 (OpenAI, quickgelu) image/text embeddings, tag blend |
 | `stage3_wss/nl_search.py` | Find Anything `NL_PARSE` / `IMAGE_SEARCH` replies |
+| `stage3_wss/speech_to_text.py` | `speechToText`: audio export → 16 kHz WAV → OpenAI-compatible Whisper server (`DIYKEY_STT`), camera allow-list |
 | `stage3_wss/firmware.py` | Keep the firmware Protect offers |
 | `scripts/macos_launchd.sh` | Root launchd daemon for an instance: boot start, IP alias, independent of any terminal |
 | `scripts/diykey_service.sh`, `diykey_paths.sh`, `diykey_pg_init.sh`, `diykey.env.example` | macOS per-instance service (`~/.diy-key/<instance>/`) |
@@ -75,6 +76,9 @@ only: no vendor code or binaries in the repo, no console modification.
   image/multipleImages for retroactive processing), `RequestAI` (`second_verifier_mlabel`;
   `:7445/generate-embeddings` and `:7968/describe` in deep mode), `enhanceImage`, `speechToText`.
   Inputs are console URLs fetched with the device cert + `x-ident`/`x-type`/`x-sysid` headers.
+- **`speechToText`**: `reqUrl` is an audio-only MP4 export of the event window; the result POST
+  `{camera, event, stt: [{startMs, endMs, text}]}` carries **epoch ms** (captions show while
+  start ≤ wall clock ≤ end). `getInfo.featureFlags.supportTts` is the speech-to-text flag.
 - **Boxes** in `thumbnailMeta`/`roiMeta`: `coord = [x, y, w, h]`, top-left, 0–1000 of the frame.
 - **Feature gating**: `getInfo.featureFlags` (`supportPersonReId`, …) feed the console's
   in-memory `nvr.featureFlags.aiFeatureFlag`; the UI greys Person in Second Stage Verification

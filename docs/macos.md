@@ -15,7 +15,7 @@ AI Key with its own IP address, identity, state and PostgreSQL.
 | Find Anything (typed search) | ✅ | The AI Key's nl-search WebSocket; CLIP ViT-L/14 text/image embeddings |
 | Firmware update | Simulated | Real file stored, version pinned, nothing installed |
 | Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See the settings table below; each is off until its `DIYKEY_*` key is set |
-| Speech-to-text | ❌ | Planned in `docs/future-backlog.md` |
+| Speech-to-text | ✅ (server needed) | `DIYKEY_STT=openai` and a Whisper server with an OpenAI-compatible transcription endpoint; off by default |
 
 ## Prerequisites
 
@@ -82,6 +82,10 @@ restart           touch to restart DIY-Key
 | `DIYKEY_VLM` | AI summary backend, `mlx`, `transformers` or `openai` (a VLM behind an OpenAI-compatible chat-completions endpoint); unset, `off` or `0` = not advertised |
 | `DIYKEY_VLM_MODEL` | AI summary model: an mlx-community repo (`mlx`), a local InternVL2-style checkpoint path (`transformers`), or the model name the server expects (`openai`) |
 | `DIYKEY_VLM_URL` | `openai` only: the full chat-completions URL, e.g. `http://127.0.0.1:8000/v3/chat/completions` (OpenVINO Model Server; most other servers use `/v1/chat/completions`). 14 s timeout |
+| `DIYKEY_STT` | Speech to text: `openai` sends each speech event's audio (16 kHz mono WAV) to a transcription server and posts the lines to Protect; unset, `off` or `0` = refused and not advertised. It writes what people say near the cameras into the console's database |
+| `DIYKEY_STT_URL`, `DIYKEY_STT_MODEL` | The server's full transcription URL, e.g. `http://127.0.0.1:8001/v3/audio/transcriptions` (OpenVINO Model Server; most others `/v1/audio/transcriptions`), and the model name it expects. 300 s timeout |
+| `DIYKEY_STT_CAMERAS` | Comma-separated Protect camera ids that may be transcribed; any other camera's task is refused before its audio is fetched. Unset = every camera Protect sends |
+| `DIYKEY_STT_LANGUAGE` | ISO 639-1 code (`en`, `de`, ...) passed to the server; unset = the model detects the language |
 | `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and (with `DIYKEY_CLIP=1` and `DIYKEY_DESC_EMBED=1`) a CLIP text embedding. `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
 | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4 ONNX for face enhancement; unset = the original face is uploaded |

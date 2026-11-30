@@ -59,6 +59,7 @@ import lpr  # noqa: E402
 import face_enhance  # noqa: E402
 import vlm_describe  # noqa: E402
 import scene_memory  # noqa: E402
+import speech_to_text  # noqa: E402
 from ucp4_wire import (  # noqa: E402,F401 -- re-exported for callers and tests
     RECORD_FORMAT_JSON, RECORD_FORMAT_RAW, RECORD_TYPE_BODY, RECORD_TYPE_HEAD,
     pack_message, pack_record, unpack_all_records)
@@ -134,6 +135,9 @@ def _feature_flags(env=None):
         "supportFaceRecognition": _feature(_enabled(env, "DIYKEY_FACE")),
         "supportLicensePlateRecognition": _feature(_enabled(env, "DIYKEY_LPR")),
         "supportAiSummary": _feature("DIYKEY_VLM" not in env or vlm),
+        # Speech to text, despite the name: FEATURE_TYPE_CONFIG@27994 maps it to supportTts, and
+        # without it the UI hides the Speech to Text policy (IS-STT). Off unless DIYKEY_STT is set.
+        "supportTts": _feature(speech_to_text.enabled(env)),
         # Deep Understanding (Protect M/59223:106-117, M/643837:69-72: plain booleans, absent
         # reads false; supportVlm is the legacy alias, kept in sync). isDeepModeCapable
         # (M/387031:24) is what lets Protect send modelMode "deep" and, once the NVR's deepUnderstandingSettings
@@ -683,7 +687,10 @@ HANDLED_ACTIONS = frozenset({
     "changeAiInferAgentSettings", "diskInfo", "systemMetrics", "getTaskQueueInfo",
     "recognizeKeyFrames", "fastReverification", "enhanceImage", "enhanceImageGroup",
     "RequestAI", "factoryReset", "restoreDefault", "reboot", "changeDescribePrompts",
-    "getSupportInfo"})
+    "getSupportInfo", "speechToText"})
+# EPERM: a speechToText for a camera outside DIYKEY_STT_CAMERAS.
+STT_REFUSED_CODE = -1
+_stt_refused_logged = set()
 _ack_only_logged = set()
 # Tokens are single-use: send X-Token only the first time a value is seen. Module-level so a
 # factory reset can forget them (a re-adopt may legitimately reuse nothing, but stale entries
@@ -897,8 +904,8 @@ def handle_action(head, body, device_info):
         # ~5 s poll (Protect M/691057:234-240). UI_TASK_NUM is what this key really holds
         # (queued + running), which Protect uses to pick the least-loaded processor;
         # UI_AUTO_RAM the recognizeKeyFrames share of it, UI_MANUAL_FACE_ENHANCE the
-        # enhanceImage share (the Faces page "Enhance" button: Protect M/851272:188-206). We
-        # run no STT queue and never enhance on our own (UI_AUTO_FACE_ENHANCE).
+        # enhanceImage share (the Faces page "Enhance" button: Protect M/851272:188-206),
+        # UI_AUTO_STT the speechToText share. We never enhance on our own (UI_AUTO_FACE_ENHANCE).
         stats = task_queue_stats()
         return {
             "UI_AUDIO_RAM": 0,
@@ -914,7 +921,7 @@ def handle_action(head, body, device_info):
             # RequestAI summary threads, counted in _fast_lane while in flight.
             "UI_TASK_FAST_LANE": _fast_lane_count(),
             "UI_AUTO_RAM": stats.get("queued_ram", 0) + stats.get("running_ram", 0),
-            "UI_AUTO_STT": 0,
+            "UI_AUTO_STT": stats.get("queued_stt", 0) + stats.get("running_stt", 0),
             "UI_MANUAL_FACE_ENHANCE": (stats.get("queued_enhance", 0)
                                        + stats.get("running_enhance", 0)),
             "UI_TASK_NUM": stats["queued"] + stats["running"],
@@ -994,10 +1001,7 @@ def handle_action(head, body, device_info):
         _request_restart("reboot RPC")
         return {}
     elif action == "speechToText":
-        # The real key has an STT model; this build does not. An empty ack would tell
-        # Protect the transcript is coming, so fail the request instead.
-        log.warning("speechToText is not implemented on this build")
-        raise ActionError(UNKNOWN_ACTION_CODE, "speechToText is not supported")
+        _accept_speech_to_text(device_info, body or {})
     elif action in ("factoryReset", "restoreDefault"):
         _factory_reset(action)
     elif action in ACK_ONLY_ACTIONS:
@@ -1014,6 +1018,71 @@ def handle_action(head, body, device_info):
         log.warning("Unknown action: %r (replying errorCode %d)", action, UNKNOWN_ACTION_CODE)
         raise ActionError(UNKNOWN_ACTION_CODE, f"Unknown action: {action}")
     return {}
+
+
+def _accept_speech_to_text(device_info, body):
+    """Queue a speechToText task, or raise ActionError. An ack tells Protect the transcript is
+    coming, so without STT, or for a camera outside DIYKEY_STT_CAMERAS, the request fails."""
+    if not speech_to_text.enabled():
+        log.warning("speechToText refused: DIYKEY_STT is off")
+        raise ActionError(UNKNOWN_ACTION_CODE, "speechToText is not supported")
+    camera = str(body.get("camera") or "")
+    if not speech_to_text.camera_allowed(camera):
+        if camera not in _stt_refused_logged:
+            _stt_refused_logged.add(camera)
+            log.warning("speechToText refused for camera %s: not in DIYKEY_STT_CAMERAS", camera)
+        raise ActionError(STT_REFUSED_CODE, "speechToText is not enabled for this camera")
+    _submit_task("speechToText", _handle_speech_to_text,
+                 (device_info["console_host"], device_info["mac_nosep"], body), group="stt")
+
+
+def _handle_speech_to_text(console_host, mac_nosep, body):
+    """Fetch the audio-only export (reqUrl), transcribe it and POST {camera, event, stt} to
+    resUrl (/internal/aiprocessors/speech-to-text, IS-STT). Nothing is posted when a step
+    fails: Protect then fails the task at its timeout instead of storing an empty transcript."""
+    camera, event = body.get("camera"), body.get("event")
+    req_url, res_url = body.get("reqUrl"), body.get("resUrl")
+    try:
+        start, end = int(body["start"]), int(body["end"])
+    except (KeyError, TypeError, ValueError):
+        start = end = None
+    if not (camera and event and req_url and res_url and STATE_DIR) or start is None:
+        log.warning("speechToText without camera/event/start/end/reqUrl/resUrl (or state dir)"
+                    ": %s", {k: body.get(k) for k in ("camera", "event", "start", "end")})
+        return
+    stt_dir = os.path.join(STATE_DIR, "clips", "stt")
+    hdr, cert = _callback_headers(mac_nosep), (CERT_PATH, KEY_PATH)
+    t0 = time.monotonic()
+    clip = clip_fetch.fetch_clip(clip_fetch.mp4_url(console_host, CONSOLE_INTERNAL_API_PORT,
+                                                    req_url), hdr, cert, stt_dir, event)
+    fetch_ms = int((time.monotonic() - t0) * 1000)
+    if not clip:
+        log.warning("speechToText event=%s: no audio export; nothing posted", event)
+        return
+    try:
+        stt, timing = speech_to_text.transcript(clip, start, end,
+                                                clip_fetch.real_start(clip, start))
+    except Exception as e:  # noqa: BLE001 -- ffmpeg, the server or its reply
+        log.warning("speechToText event=%s failed: %r; nothing posted", event, e)
+        return
+    finally:
+        for path in (clip, clip + ".start"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    # An empty list stores no rows and leaves the event's metadata alone, but completes the
+    # task (saveSpeechToText@743022); the route accepts it (z.array, no minimum, @761379).
+    out = {"camera": camera, "event": event, "stt": stt}
+    url = _abs_url(console_host, res_url)
+    summary = (f"speechToText event={event} camera={camera}: {len(stt)} segments, "
+               f"{sum(len(e['text']) for e in stt)} chars, fetch={fetch_ms} ms "
+               f"wav={timing['wav']} ms stt={timing['stt']} ms")
+    try:
+        resp = requests.post(url, headers=hdr, json=out, cert=cert, verify=False, timeout=15)
+        log.info("%s; POST -> %s: %s", summary, resp.status_code, resp.text[:100])
+    except requests.RequestException as e:
+        log.warning("%s; POST %s failed: %r", summary, url, e)
 
 
 def _second_verifier_result(params: dict) -> dict:
@@ -1273,6 +1342,8 @@ def _warm_models():
             ram_tagger.ANIMAL_LABELS + ram_tagger.NOT_ANIMAL))
     if vlm_describe.enabled():
         _warm_one("VLM", lambda: vlm_describe.describe(blank))
+    if speech_to_text.enabled():
+        _warm_one("STT", speech_to_text.warm_up)
     if reid_model.enabled():
         _warm_one("re-ID", lambda: reid_model.embed(blank))
     if _enabled(os.environ, "DIYKEY_FACE"):

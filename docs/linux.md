@@ -105,6 +105,11 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_VLM=openai       # or a VLM server with an OpenAI-compatible chat endpoint:
 # DIYKEY_VLM_URL=http://127.0.0.1:8000/v3/chat/completions   # full URL (OVMS /v3, most others /v1)
 # DIYKEY_VLM_MODEL=<model name the server expects>
+# DIYKEY_STT=openai       # speech to text via an OpenAI-compatible Whisper server; default off
+# DIYKEY_STT_URL=http://127.0.0.1:8001/v3/audio/transcriptions   # full URL (OVMS /v3, most others /v1)
+# DIYKEY_STT_MODEL=<model name the server expects>
+# DIYKEY_STT_CAMERAS=<camera id>,<camera id>   # only these cameras; others refused before any fetch
+# DIYKEY_STT_LANGUAGE=en  # unset = detected
 # DIYKEY_ACCEL=openvino  # detector + RAM++ via OpenVINO; needs requirements-openvino.txt
 # DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
 # DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU

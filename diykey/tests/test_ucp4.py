@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -360,8 +361,15 @@ class TestHandleAction(_StateDirTest):
         self.assertNotIn("reboot", ucp4_client.ACK_ONLY_ACTIONS)
 
     def test_speech_to_text_is_not_acknowledged(self):
-        with self.assertRaises(ucp4_client.ActionError):
-            self._call("speechToText")
+        with mock.patch.dict(os.environ, {"DIYKEY_STT": "off"}), \
+                self.assertRaises(ucp4_client.ActionError) as cm:
+            self._call("speechToText", {"camera": "cam1"})
+        self.assertEqual(cm.exception.code, ucp4_client.UNKNOWN_ACTION_CODE)
+
+    def test_feature_flags_tts_follows_stt(self):
+        self.assertEqual(self._flags()["supportTts"], {"enabled": False, "version": "v1"})
+        self.assertFalse(self._flags(DIYKEY_STT="off")["supportTts"]["enabled"])
+        self.assertTrue(self._flags(DIYKEY_STT="openai")["supportTts"]["enabled"])
 
     def test_reboot_requests_a_real_restart(self):
         device = {**self.DEVICE, "ws": mock.Mock()}
@@ -1222,6 +1230,8 @@ class TestWarmModels(unittest.TestCase):
                 mock.patch.object(c.clip_embed, "label_matrix", step("labels")), \
                 mock.patch.object(c.vlm_describe, "enabled", return_value=on), \
                 mock.patch.object(c.vlm_describe, "describe", describe or step("vlm")), \
+                mock.patch.object(c.speech_to_text, "enabled", return_value=on), \
+                mock.patch.object(c.speech_to_text, "warm_up", step("stt")), \
                 mock.patch.object(c.reid_model, "enabled", return_value=on), \
                 mock.patch.object(c.reid_model, "embed", step("reid")), \
                 mock.patch.object(c.face_recog._models, "infer_fn", return_value=infer), \
@@ -1234,7 +1244,8 @@ class TestWarmModels(unittest.TestCase):
 
     def test_every_enabled_model_with_ram_plus_last(self):
         self.assertEqual(self._run(self.ALL),
-                         ["clip", "labels", "vlm", "reid", "face", "enhance", "lpr", "ram"])
+                         ["clip", "labels", "vlm", "stt", "reid", "face", "enhance", "lpr",
+                          "ram"])
 
     def test_face_lpr_warm_without_env(self):
         order = self._run({})
@@ -1748,6 +1759,135 @@ class TestEnhanceImage(_StateDirTest):
             reply = ucp4_client.handle_action({"action": "getTaskQueueInfo"}, {}, device)
         self.assertEqual((reply["UI_MANUAL_FACE_ENHANCE"], reply["UI_AUTO_RAM"],
                           reply["UI_TASK_NUM"]), (3, 1, 4))
+
+
+class TestSpeechToText(_StateDirTest):
+    DEVICE = {"console_host": "192.0.2.1", "mac_nosep": "fcecdaaabbcc"}
+    START, END = 1_764_000_000_000, 1_764_000_010_000
+    BODY = {"camera": "cam1", "event": "ev1", "channel": 0, "start": START, "end": END,
+            "type": "rotating", "format": "mp4", "skipVideo": True, "createEvent": False,
+            "reqUrl": "/internal/aiprocessors/video/export?camera=cam1&event=ev1&start="
+                      f"{START}&end={END}&format=mp4&skipVideo=true",
+            "resUrl": "/internal/aiprocessors/speech-to-text"}
+    ON = {"DIYKEY_STT": "openai", "DIYKEY_STT_URL": "http://127.0.0.1:8001/v3/audio/transcriptions",
+          "DIYKEY_STT_MODEL": "whisper"}
+
+    def setUp(self):
+        super().setUp()
+        ucp4_client._stt_refused_logged.clear()
+
+    def _action(self, env, body=None):
+        submit = mock.Mock(return_value=True)
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(ucp4_client, "_submit_task", submit):
+            reply = ucp4_client.handle_action({"action": "speechToText"}, body or self.BODY,
+                                              dict(self.DEVICE))
+        return reply, submit
+
+    def test_disabled_refused(self):
+        with self.assertRaises(ucp4_client.ActionError) as cm, \
+                self.assertLogs("ucp4-client", "WARNING"):
+            self._action({"DIYKEY_STT": "0"})
+        self.assertEqual(cm.exception.code, -95)
+
+    def test_camera_outside_allow_list_refused_before_fetch(self):
+        fetch = mock.Mock()
+        env = {**self.ON, "DIYKEY_STT_CAMERAS": "other1,other2"}
+        with mock.patch.object(ucp4_client.clip_fetch, "fetch_clip", fetch), \
+                self.assertLogs("ucp4-client", "WARNING") as logs:
+            for _ in range(2):
+                with self.assertRaises(ucp4_client.ActionError) as cm:
+                    self._action(env)
+                self.assertNotEqual(cm.exception.code, 0)
+        self.assertEqual(len(logs.records), 1, logs.output)  # once per camera
+        fetch.assert_not_called()
+
+    def test_allowed_is_acked_and_queued(self):
+        reply, submit = self._action({**self.ON, "DIYKEY_STT_CAMERAS": "CAM1"})
+        self.assertEqual(reply, {})
+        (kind, fn, args), kw = submit.call_args
+        self.assertEqual((kind, fn, kw), ("speechToText", ucp4_client._handle_speech_to_text,
+                                          {"group": "stt"}))
+        self.assertEqual(args, ("192.0.2.1", "fcecdaaabbcc", self.BODY))
+
+    def _run(self, segments, env=None, clip_start=None, fetch_ok=True, error=None):
+        def fetch(url, headers, cert, clips_dir, event_id):
+            self.fetched = (url, headers, clips_dir)
+            if not fetch_ok:
+                return None
+            os.makedirs(clips_dir, exist_ok=True)
+            path = os.path.join(clips_dir, f"{event_id}.mp4")
+            open(path, "wb").close()
+            if clip_start is not None:
+                with open(path + ".start", "w") as f:
+                    f.write(str(clip_start))
+            return path
+
+        def to_wav(src, dst):
+            with wave.open(dst, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b"\x00\x10" * 1600)
+            return True
+
+        post = mock.Mock(return_value=mock.Mock(status_code=200, text='{"stt":1}'))
+        transcribe = mock.Mock(return_value=segments, side_effect=error)
+        stt = ucp4_client.speech_to_text
+        with mock.patch.dict(os.environ, env or self.ON), \
+                mock.patch.object(ucp4_client.clip_fetch, "fetch_clip", fetch), \
+                mock.patch.object(stt, "to_wav", to_wav), \
+                mock.patch.object(stt, "transcribe", transcribe), \
+                mock.patch.object(ucp4_client.requests, "post", post), \
+                self.assertLogs("ucp4-client", "INFO") as self.logs:
+            ucp4_client._handle_speech_to_text("192.0.2.1", "fcecdaaabbcc", self.BODY)
+        return post
+
+    def test_transcript_posted_in_epoch_ms_clamped_to_window(self):
+        # The export started 2 s before the window (x-start-timestamp, saved by fetch_clip).
+        segs = [{"start": 0.0, "end": 3.0, "text": " Hello there."},
+                {"start": 3.0, "end": 7.5, "text": " Who is it?"},
+                {"start": 7.5, "end": 14.0, "text": " Bye."}]
+        post = self._run(segs, clip_start=self.START - 2000)
+        url, headers, clips_dir = self.fetched
+        self.assertEqual(url, "https://192.0.2.1:7444" + self.BODY["reqUrl"])
+        self.assertEqual(headers["x-ident"], "FCECDAAABBCC")
+        self.assertEqual(post.call_args.args[0],
+                         "https://192.0.2.1:7444/internal/aiprocessors/speech-to-text")
+        self.assertEqual(post.call_args.kwargs["headers"]["x-type"], "UP-AI-KEY")
+        S = self.START
+        self.assertEqual(post.call_args.kwargs["json"], {
+            "camera": "cam1", "event": "ev1", "stt": [
+                {"startMs": S, "endMs": S + 1000, "text": "Hello there."},
+                {"startMs": S + 1000, "endMs": S + 5500, "text": "Who is it?"},
+                {"startMs": S + 5500, "endMs": self.END, "text": "Bye."}]})
+        self.assertEqual(os.listdir(clips_dir), [])
+        line = "\n".join(self.logs.output)
+        self.assertIn("3 segments", line)
+        self.assertNotIn("Hello", line)  # no transcript at INFO
+
+    def test_request_start_without_export_start(self):
+        post = self._run([{"start": 1.0, "end": 2.0, "text": "Hi"}])
+        self.assertEqual(post.call_args.kwargs["json"]["stt"],
+                         [{"startMs": self.START + 1000, "endMs": self.START + 2000,
+                           "text": "Hi"}])
+
+    def test_empty_transcript_posts_empty_list(self):
+        post = self._run([{"start": 0.0, "end": 10.0, "text": " . "}])
+        self.assertEqual(post.call_args.kwargs["json"]["stt"], [])
+
+    def test_failures_post_nothing(self):
+        post = self._run([], fetch_ok=False)
+        post.assert_not_called()
+        post = self._run(None, error=RuntimeError("HTTP 500"))
+        post.assert_not_called()
+        self.assertIn("HTTP 500", "\n".join(self.logs.output))
+
+    def test_queue_info_counts_stt(self):
+        stats = {"queued": 2, "queued_stt": 1, "running": 1, "running_stt": 1}
+        with mock.patch.object(ucp4_client, "_task_stats", stats):
+            reply = ucp4_client.handle_action({"action": "getTaskQueueInfo"}, {}, self.DEVICE)
+        self.assertEqual((reply["UI_AUTO_STT"], reply["UI_TASK_NUM"]), (2, 3))
 
 
 class TestEnhanceGroupCounting(unittest.TestCase):

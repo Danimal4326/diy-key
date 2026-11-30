@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Speech to text on the host's Intel GPU: OpenVINO Model Server with OpenVINO's export of Whisper
+# large-v3-turbo, over compose.yaml (and compose.vlm.yaml, if used). docs/docker.md, "Speech to
+# text":
+#
+#   ./fetch-stt.sh
+#   docker compose -f compose.yaml -f compose.stt.yaml up -d
+services:
+  diykey:
+    environment:
+      DIYKEY_STT: openai
+      DIYKEY_STT_URL: http://127.0.0.1:8001/v3/audio/transcriptions
+      DIYKEY_STT_MODEL: whisper
+      # DIYKEY_STT_CAMERAS and DIYKEY_STT_LANGUAGE go in diykey.env: a value here, even an
+      # empty one, would replace it.
+
+  stt:
+    image: openvino/model_server:2026.4.1-gpu@sha256:a928903fe429f1e3e27107cc45932d30d95febfd2d1159dc50869c3eac76fc58
+    restart: unless-stopped
+    network_mode: "service:net"
+    depends_on: [net]
+    command:
+      # 8000 is the VLM's, in the same namespace.
+      - --rest_port
+      - "8001"
+      # This namespace holds the key's LAN address: keep the server on loopback.
+      - --rest_bind_address
+      - 127.0.0.1
+      - --model_name
+      - whisper
+      - --model_path
+      - /stt
+    devices:
+      - ${DIYKEY_RENDER_DEVICE:-/dev/dri/renderD128}
+    group_add:
+      - "${DIYKEY_RENDER_GID:?set DIYKEY_RENDER_GID in .env (stat -c %g on the render device)}"
+    volumes:
+      # ./stt runs on the GPU, ./stt-cpu on the CPU; both read the model from /model, and the
+      # GPU graph keeps its compiled kernels in /home/ovms/cache.
+      - ${DIYKEY_STT_GRAPH:-./stt}:/stt:ro
+      - ${DIYKEY_STT_DIR:-./models/whisper-large-v3-turbo-fp16-ov}:/model:ro
+      # The image's only folder owned by its user, so the new volume is writable for it.
+      - stt-cache:/home/ovms
+
+volumes:
+  stt-cache:

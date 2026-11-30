@@ -19,6 +19,7 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Person re-ID (tap-to-find) | yes | OSNet-AIN as ONNX |
 | Face enhancement (Faces page) | optional | `DIYKEY_WITH_FACE_ENHANCE=1` in `.env` builds GFPGAN in; hidden from Protect otherwise |
 | AI summary (VLM) | optional | a second container on an Intel GPU: [AI Summary (VLM)](#ai-summary-vlm); otherwise hidden from Protect |
+| Speech to text | optional | another container, Whisper on an Intel GPU or the CPU: [Speech to text](#speech-to-text); off and hidden from Protect otherwise |
 
 Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 [Models in the image](#models-in-the-image) and [Intel GPU (OpenVINO)](#intel-gpu-openvino).
@@ -37,6 +38,9 @@ docker/
 ├── compose.vlm.yaml         # optional: AI Summary (VLM) server on the Intel GPU
 ├── fetch-vlm.sh             # downloads and checks its model
 ├── vlm/                     # its OVMS graph and the model's checksums
+├── compose.stt.yaml         # optional: speech-to-text server (Whisper) on the Intel GPU or CPU
+├── fetch-stt.sh             # downloads and checks its model
+├── stt/, stt-cpu/           # its OVMS graphs (GPU, CPU) and the models' checksums
 └── init/10-unifi-protect.sql
 ```
 
@@ -290,6 +294,101 @@ advertise AI Summary to Protect. `docker volume rm diy-key_vlm-cache` frees the 
 **Licences.** Qwen3-VL-2B-Instruct is Apache-2.0 (Alibaba Qwen), as is OpenVINO's export of it
 and OpenVINO Model Server (Intel). Both are fetched from their publishers; neither is
 redistributed here.
+
+## Speech to text
+
+When a camera hears someone speaking, Protect makes an audio event and asks the AI Key to
+transcribe it. The transcript is shown with the event, as captions while it plays, and is
+searchable. diy-key fetches the event's audio from the console, turns it into 16 kHz mono WAV with
+ffmpeg and sends it to a speech-to-text server: OpenVINO Model Server (OVMS) with OpenVINO's export
+of OpenAI Whisper, in another container. `compose.stt.yaml` adds it:
+
+- `stt` joins the key's network namespace and listens on `127.0.0.1:8001` only (the VLM has
+  8000), so nothing on the LAN can reach it.
+- diykey posts each event's audio to `/v3/audio/transcriptions` (OpenAI format), with
+  `DIYKEY_STT=openai`, `DIYKEY_STT_URL` and `DIYKEY_STT_MODEL` set by the override, and posts the
+  sentences back to Protect with their wall-clock times.
+- It runs at low GPU queue priority, like the VLM. Compiled GPU kernels are kept in the
+  `stt-cache` volume (1.7 GB), so only the first start compiles.
+
+**Privacy.** This writes what people say near your cameras into the console's database, word for
+word, where anyone who can see the events can read and search it. It is off until you add
+`compose.stt.yaml`. Protect also has its own Speech to Text setting, with a camera list. To be
+sure a camera is never transcribed whatever Protect asks, list the cameras that may be in
+`diykey.env`:
+
+```bash
+DIYKEY_STT_CAMERAS=<camera id>,<camera id>
+```
+
+Camera ids are Protect's: the key's log shows them (`speechToText refused for camera <id>`, and
+the `camera` of each request). diykey refuses the task for any camera not listed, before it
+fetches any audio. Unset (or empty) allows every camera Protect
+sends. Transcripts are not written to diykey's log; `DIYKEY_DEBUG=true` writes them.
+
+**Language.** Whisper detects it. To fix it, set `DIYKEY_STT_LANGUAGE` (ISO 639-1, e.g. `en`)
+in `diykey.env`.
+
+**Turn it on.** Needs the same Intel GPU render node and group as the VLM ([AI Summary
+(VLM)](#ai-summary-vlm), "Host"). Fetch the model (1.6 GB, into
+`docker/models/whisper-large-v3-turbo-fp16-ov`):
+
+```bash
+cd docker
+./fetch-stt.sh
+```
+
+It downloads a pinned revision from Hugging Face and checks every file against
+`stt/whisper-large-v3-turbo-fp16-ov.sha256`. To keep it elsewhere, pass the model and folder
+(`./fetch-stt.sh whisper-large-v3-turbo-fp16-ov /srv/models/whisper`) and set the folder as
+`DIYKEY_STT_DIR` in `.env`. Then in `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.stt.yaml       # or compose.yaml:compose.vlm.yaml:compose.stt.yaml
+DIYKEY_RENDER_DEVICE=/dev/dri/renderD128
+DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render group
+```
+
+and `docker compose up -d`. The key's log shows `STT warm-up took ...`, and one line per event:
+`speechToText event=... camera=...: 4 segments, 322 chars, fetch=... wav=... stt=...; POST ->
+200`. Protect shows the Speech to Text setting once the key advertises it; turn it on there too.
+
+**Which model.** The time per event grows with its length.
+
+| Model | Device | Use it when | Memory |
+|---|---|---|---|
+| Whisper large-v3-turbo (default) | iGPU | the host has an Intel GPU: the most accurate, a few seconds for a short speech event | about 2.4 GB |
+| Whisper large-v3-turbo | CPU, 4 threads | the same accuracy with the GPU kept free: about twice as slow | about 3.1 GB |
+| Whisper base | CPU, 4 threads | no Intel GPU, or to save memory: under a second for a short event, but gets more words wrong | about 0.4 GB |
+
+The first start on the iGPU compiles for a few seconds; later starts use the compile cache.
+Camera audio (distance, wind, several people) is harder than clear speech, which is why
+large-v3-turbo is the default.
+
+**On the CPU.** To keep the GPU free, or for the light model, set in `.env`:
+
+```bash
+DIYKEY_STT_GRAPH=./stt-cpu
+DIYKEY_STT_DIR=./models/whisper-base-fp16-ov     # after ./fetch-stt.sh whisper-base-fp16-ov
+```
+
+`stt-cpu/graph.pbtxt` runs on 4 CPU threads; large-v3-turbo works there too (leave
+`DIYKEY_STT_DIR` unset). The override still passes the render device; on a host without an Intel
+GPU, remove `devices` and `group_add` from a copy of `compose.stt.yaml`.
+
+**Silence and noise.** Whisper is known to write words that were never said into silence
+("Thank you."). diykey sends no audio that is digital silence, and drops lines that have no letter
+or digit (Whisper writes "." for noise). An event with nothing left completes in Protect with no
+transcript.
+
+**Turn it off.** Drop `compose.stt.yaml` from `COMPOSE_FILE` and `docker compose up -d
+--remove-orphans`. diykey then stops advertising speech to text and refuses Protect's task.
+Transcripts already stored stay in the console. `docker volume rm diy-key_stt-cache` frees the
+compile cache.
+
+**Licences.** Whisper large-v3-turbo is MIT and Whisper base Apache-2.0 (OpenAI), as are
+OpenVINO's exports of them; OpenVINO Model Server is Apache-2.0 (Intel). Both are fetched from
+their publishers; neither is redistributed here.
 
 ## Tests
 
