@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# AI Summary (VLM) on the host's Intel GPU: OpenVINO Model Server with Qwen3-VL-2B-Instruct int4,
+# over compose.yaml. docs/docker.md, "AI Summary (VLM)":
+#
+#   ./fetch-vlm.sh
+#   docker compose -f compose.yaml -f compose.vlm.yaml up -d
+services:
+  diykey:
+    environment:
+      DIYKEY_VLM: openai
+      DIYKEY_VLM_URL: http://127.0.0.1:8000/v3/chat/completions
+      DIYKEY_VLM_MODEL: qwen3-vl-2b-int4
+
+  vlm:
+    image: openvino/model_server:2026.4.1-gpu@sha256:a928903fe429f1e3e27107cc45932d30d95febfd2d1159dc50869c3eac76fc58
+    restart: unless-stopped
+    network_mode: "service:net"
+    depends_on: [net]
+    command:
+      - --rest_port
+      - "8000"
+      # This namespace holds the key's LAN address: keep the server on loopback.
+      - --rest_bind_address
+      - 127.0.0.1
+      - --model_name
+      - qwen3-vl-2b-int4
+      - --model_path
+      - /vlm
+    devices:
+      - ${DIYKEY_RENDER_DEVICE:-/dev/dri/renderD128}
+    group_add:
+      - "${DIYKEY_RENDER_GID:?set DIYKEY_RENDER_GID in .env (stat -c %g on the render device)}"
+    volumes:
+      - ./vlm:/vlm:ro
+      # vlm/graph.pbtxt names /model and the cache in /home/ovms.
+      - ${DIYKEY_VLM_DIR:-./models/Qwen3-VL-2B-Instruct-int4-ov}:/model:ro
+      # The image's only folder owned by its user, so the new volume is writable for it.
+      - vlm-cache:/home/ovms
+
+volumes:
+  vlm-cache:
