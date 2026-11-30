@@ -841,7 +841,8 @@ def handle_action(head, body, device_info):
         _submit_task("RequestAI", _post_request_ai_result,
                      (device_info["console_host"], device_info["mac_nosep"], body))
     elif action == "reboot":
-        _request_restart("reboot RPC", (device_info or {}).get("ws"))
+        # Leave the socket open: Protect waits for this reply, and the delayed exit closes it.
+        _request_restart("reboot RPC")
         return {}
     elif action == "speechToText":
         # The real key has an STT model; this build does not. An empty ack would tell

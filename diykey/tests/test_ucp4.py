@@ -350,6 +350,14 @@ class TestHandleAction(_StateDirTest):
             self.assertEqual(ucp4_client.handle_action({"action": "reboot"}, {}, device), {})
         restart.assert_called_once()
 
+    def test_reboot_replies_before_the_socket_closes(self):
+        ws = mock.Mock()
+        device = {**self.DEVICE, "ws": ws}
+        with mock.patch.object(ucp4_client.threading, "Thread") as thread:
+            self.assertEqual(ucp4_client.handle_action({"action": "reboot"}, {}, device), {})
+        ws.close.assert_not_called()
+        thread.return_value.start.assert_called_once()
+
     def test_unknown_action_is_an_error(self):
         with self.assertLogs("ucp4-client", "WARNING"), \
                 self.assertRaises(ucp4_client.ActionError) as cm:
