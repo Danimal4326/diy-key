@@ -124,6 +124,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "ip": cfg["ip"],
             "uptime": int(time.time() - _PROCESS_START),
             "connectionHost": cfg["ip"],
+            "poeType": "802.3bt",
             "hardwareRevision": None,
         }
 

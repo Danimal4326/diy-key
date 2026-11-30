@@ -118,6 +118,13 @@ class TestHandleAction(_StateDirTest):
         self.assertEqual(reply["connectionHost"], "10.0.0.5")
         self.assertEqual(reply["poeType"], "802.3bt")
 
+    def test_get_info_anonymous_device_id(self):
+        # Protect's shared getInfo stores anonymousDeviceId from the reply; it must be the
+        # same device ID discovery (TLV 0x20) and /api/info report.
+        reply = self._call("getInfo")
+        self.assertEqual(reply["anonymousDeviceId"], self.DEVICE["device_id"])
+        self.assertEqual(reply["anonymousDeviceId"], reply["deviceId"])
+
     def test_get_info_adopted_is_live(self):
         reply = self._call("getInfo")
         self.assertFalse(reply["adopted"])
