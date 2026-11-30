@@ -222,7 +222,7 @@ service being dialled by a console, and face results delivered end to end.
 - RAM tagging and second-stage verification need `DIYKEY_RAM_MODEL`; without it
   the result is a placeholder. LPR, face recognition, face enhancement and VLM
   descriptions are implemented but need their models and `DIYKEY_*` switch.
-  Speech-to-text is not implemented.
+  Speech-to-text needs a Whisper server (`DIYKEY_STT`, `docs/docker.md`).
 - The gRPC `ProtectAPI` server is a stub; no console has been observed dialling it.
 - Video-frame delivery is unsolved for the AI-Key path (on-demand clip fetch is
   the likely route; not implemented).

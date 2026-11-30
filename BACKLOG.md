@@ -112,7 +112,9 @@ firmware: confirm each field and action from Protect's code or a live capture be
   `ramDetections` row for each `thumbnailTags` object), not just HTTP 200; log mismatches.
 - Session search: Protect also asks `NL_PARSE` for `multilingual-e5-small` (384-d,
   `smartDetectSessionsSearch.descEmbedding`); DIY-Key answers with CLIP, which Protect ignores.
-- `speechToText` (the firmware runs whisper `ggml-base.en` in ui-stt-agent).
+- ~~`speechToText`~~ built: OpenAI-compatible Whisper server (`DIYKEY_STT`, `compose.stt.yaml`).
+  Still open: the firmware's signal-to-noise and language-confidence (0.75) gates, and a live
+  speech event.
 - PPE "batched AI Key classify" path in Protect's DS (`ppe.log`): what it sends to an AI Key.
 - ~~Face recognition, LPR, `enhanceImage`, VLM descriptions~~ built (face: YuNet + SFace; LPR;
   GFPGAN enhance; VLM summary via mlx, InternVL3.5-1B on Mac A; the firmware runs InternVL2.5-1B
