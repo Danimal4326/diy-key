@@ -1,0 +1,7 @@
+# Find Anything / CLIP without torch (stage3_wss/clip_embed.py), with DIYKEY_CLIP_MODEL set to
+# the OpenVINO export. ftfy and regex make the tokenizer match open_clip on unusual text too.
+# Install on top of requirements.txt: pip install -r diykey/requirements-clip-openvino.txt
+openvino==2026.4.1
+Pillow>=10
+ftfy>=6
+regex
