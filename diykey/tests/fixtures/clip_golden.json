@@ -1,0 +1,29 @@
+{
+ "source": "open_clip 4.2.2 ViT-L-14-quickgelu (openai), Pillow 13.0.0",
+ "mean": [0.48145466, 0.4578275, 0.40821073],
+ "std": [0.26862954, 0.26130258, 0.27577711],
+ "tokens": [
+  {"text": "a photo of person", "ids": [49406, 320, 1125, 539, 2533, 49407]},
+  {"text": "a photo of red car", "ids": [49406, 320, 1125, 539, 736, 1615, 49407]},
+  {"text": "a man walking", "ids": [49406, 320, 786, 3941, 49407]},
+  {"text": "a photo of car, night", "ids": [49406, 320, 1125, 539, 1615, 267, 930, 49407]},
+  {"text": "man in a tan hoodie", "ids": [49406, 786, 530, 320, 5039, 13444, 49407]},
+  {"text": "blue bus on a city street", "ids": [49406, 1746, 2840, 525, 320, 1305, 2012, 49407]},
+  {"text": "a black and white night photo of a fox.", "ids": [49406, 320, 1449, 537, 1579, 930, 1125, 539, 320, 3240, 269, 49407]},
+  {"text": "Two  people at the FRONT door!!", "ids": [49406, 1237, 1047, 536, 518, 2184, 2489, 748, 49407]},
+  {"text": "it's a dog's bed", "ids": [49406, 585, 568, 320, 1929, 568, 2722, 49407]},
+  {"text": "car #2 at 10:45pm", "ids": [49406, 1615, 258, 273, 536, 272, 271, 281, 275, 276, 990, 49407]},
+  {"text": "a photo of café", "ids": [49406, 320, 1125, 539, 15304, 49407]},
+  {"text": "white_van parked &amp; empty", "ids": [49406, 1579, 318, 2451, 16487, 261, 7893, 49407]},
+  {"text": "a photo of 日本語", "ids": [49406, 320, 1125, 539, 39121, 44353, 34002, 508, 49407]},
+  {"text": "a photo of warm up", "ids": [49406, 320, 1125, 539, 3616, 705, 49407]},
+  {"text": "a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck a red car next to a blue truck", "ids": [49406, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 1131, 531, 320, 1746, 4629, 320, 736, 1615, 49407]}
+ ],
+ "pixels": [
+  {"h": 200, "w": 300, "sum": 28953.030543190893, "sha256": "2733f5de54a20c65a8a5a0414b6a679438e5a46a06d7eba0df5e46729bdda782"},
+  {"h": 413, "w": 97, "sum": 32511.68812704645, "sha256": "225495169a737c589fde224b978138aca0d8c234d1b3bfcf1fdc42b874e07824"},
+  {"h": 224, "w": 224, "sum": 27449.36898981384, "sha256": "152d505009d9597d4e8fe40902fcc0946f6377ca282057262f47dfe4954f5537"},
+  {"h": 30, "w": 50, "sum": 24810.682613127865, "sha256": "39fbbfa76b52d18586c7ba89ebd043b44c89557fe819c64261c7c82811a38e8c"},
+  {"h": 601, "w": 1003, "sum": 28263.299698332325, "sha256": "446590b310aa751d0e568f878ae4af29a6ec827b3afb8aa45b4426499a7c5467"}
+ ]
+}

@@ -72,6 +72,12 @@ workspace.
 > per-instance `diykey.env` for the detector/CLIP, and the current limits (CPU inference, shared
 > PostgreSQL, no RKNN path yet) are in [`docs/linux.md`](docs/linux.md).
 
+> [!NOTE]
+> **Docker (Linux x86-64):** an image built from this checkout plus a compose file with the
+> AI Key on its own macvlan address and its PostgreSQL + pgvector. Face recognition, licence
+> plates and the COCO detector are in the image (RAM++ optional). See
+> [`docs/docker.md`](docs/docker.md).
+
 ## At a glance
 
 |  |  |
