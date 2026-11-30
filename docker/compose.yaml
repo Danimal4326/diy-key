@@ -40,6 +40,8 @@ services:
       dockerfile: docker/Dockerfile
       args:
         WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
+        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
+        WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
     image: diy-key:local
     # Reboot and firmware update restart this container; a namespace of its own would leave
     # postgres on a dead one.
