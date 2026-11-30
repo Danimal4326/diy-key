@@ -197,6 +197,15 @@ class TestHandleAction(_StateDirTest):
             self.assertIs(flags["supportDeepMode"], want, env)
             self.assertIs(flags["supportVlm"], want, env)
 
+    def test_openai_vlm_advertises_summary_and_deep_mode(self):
+        flags = self._flags(DIYKEY_VLM="openai")
+        self.assertTrue(flags["supportAiSummary"]["enabled"])
+        self.assertFalse(flags["supportDeepMode"])
+        flags = self._flags(DIYKEY_VLM="openai", DIYKEY_DEEP_MODE="1")
+        self.assertTrue(flags["supportAiSummary"]["enabled"])
+        self.assertIs(flags["supportDeepMode"], True)
+        self.assertIs(flags["supportVlm"], True)
+
     def test_ai_settings_stored(self):
         # updateAiSettings sends these without modelMode (Protect M/288811:15-26).
         self.addCleanup(ucp4_client._ai_settings.clear)
