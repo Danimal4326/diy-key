@@ -2000,6 +2000,36 @@ class TestSegmentImage(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"], {"error": "no re-ID model"})
 
 
+class TestNlSearchLoop(unittest.TestCase):
+    """The loop hands its console host to the reply, which IMAGE_SEARCH needs for imgUri."""
+
+    def test_reply_gets_the_console_host(self):
+        frame = ucp4_client.pack_message({"action": "IMAGE_SEARCH", "id": "r1", "type": "request"},
+                                         {"imgUri": "/internal/image/i1"})
+        ws = mock.MagicMock()
+        ws.__enter__.return_value = ws
+        ws.__iter__.return_value = iter([frame])
+        seen = {}
+
+        def reply(head, body, device_info):
+            seen.update(device_info)
+            return {"imgEmbed": [0.0] * 768}
+
+        class Stop(BaseException):
+            pass
+
+        with mock.patch.object(ucp4_client, "_console_host", return_value="192.0.2.1"), \
+                mock.patch.object(ucp4_client.config, "is_adopted", return_value=True), \
+                mock.patch.object(ucp4_client, "connect", return_value=ws), \
+                mock.patch.object(ucp4_client, "build_ssl_context"), \
+                mock.patch.object(ucp4_client, "_nl_search_reply", side_effect=reply), \
+                mock.patch.object(ucp4_client.time, "sleep", side_effect=Stop):
+            with self.assertRaises(Stop):
+                ucp4_client._nl_search_loop("192.0.2.1:7442", {"mac_nosep": "fcecda000001"})
+        self.assertEqual(seen.get("console_host"), "192.0.2.1")
+        ws.send.assert_called_once()
+
+
 class TestNlSearchReply(unittest.TestCase):
     def test_image_search_absolutises_img_uri(self):
         resp = mock.Mock(status_code=200, content=b"")

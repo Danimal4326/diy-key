@@ -363,7 +363,8 @@ def _nl_search_loop(fallback_host_port, device_info):
                     head, body = records[0][2], records[1][2]
                     if head.get("type") != "request" or not head.get("id"):
                         continue
-                    reply = _nl_search_reply(head, body, device_info)
+                    # IMAGE_SEARCH fetches the query image from this console.
+                    reply = _nl_search_reply(head, body, {**device_info, "console_host": host})
                     ws.send(pack_message(
                         {"id": head["id"], "type": "response", "action": head.get("action"),
                          "timestamp": int(time.time() * 1000), "error": None, "errorCode": 0},
