@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 hutchx86
 """Unit tests for ucp4_client.py: wire framing, state and RPC handlers."""
+import base64
 import concurrent.futures
 import json
 import os
@@ -617,6 +618,108 @@ class TestUpdateFirmware(_StateDirTest):
         self.assertEqual(self._call("updateFirmware",
             {"uri": "https://h/blob.bin"}), {})
         self.assertEqual(self._call("getInfo")["version"], "2.3.0")
+
+
+class TestDescribePrompts(_StateDirTest):
+    """changeDescribePrompts: the prompts are stored and their configHash is reported in
+    getInfo, so Protect stops resending them."""
+    DEVICE = TestUpdateFirmware.DEVICE
+    HASH = "0123456789abcdef0123456789abcdef01234567"
+
+    def _call(self, action, body=None):
+        return ucp4_client.handle_action({"action": action}, body or {}, dict(self.DEVICE))
+
+    @staticmethod
+    def _b64(text):
+        return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+    SETTINGS = {"temperature": 0.2, "topK": 20, "topP": 0.8, "minP": 0.05,
+                "repeatPenalty": 1, "presencePenalty": 0, "bboxMargin": 0.15}
+
+    def _entry(self, who):
+        return {"systemPrompt": self._b64(f"You describe {who}. Be brief."),
+                "userPrompt": self._b64("Describe what ünïque things you see."),
+                "describeSchema": self._b64('{"type": "object"}'), **self.SETTINGS}
+
+    def _prompts(self):
+        # Protect 7.3.74's layout (buildDescribeConfig): one entry per object type.
+        return {t: self._entry(t) for t in ("person", "face", "face+person", "vehicle", "animal")}
+
+    def _decoded(self, who):
+        return {"systemPrompt": f"You describe {who}. Be brief.",
+                "userPrompt": "Describe what ünïque things you see.",
+                "describeSchema": '{"type": "object"}', **self.SETTINGS}
+
+    def test_accepts_and_persists(self):
+        prompts = self._prompts()
+        self.assertEqual(self._call("changeDescribePrompts",
+                                    {"describePrompts": prompts, "configHash": self.HASH}), {})
+        record = config.read_describe_prompts(self.d)
+        self.assertEqual(record["configHash"], self.HASH)
+        self.assertEqual(record["describePrompts"], prompts)
+        self.assertEqual(record["decoded"],
+                         {t: self._decoded(t)
+                          for t in ("person", "face", "face+person", "vehicle", "animal")})
+        self.assertTrue(os.path.exists(os.path.join(self.d, "describe_prompts.json")))
+
+    def test_get_info_reports_hash_only_when_stored(self):
+        self.assertNotIn("describeConfigHash", self._call("getInfo")["featureFlags"])
+        self._call("changeDescribePrompts",
+                   {"describePrompts": self._prompts(), "configHash": self.HASH})
+        self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
+        other = "f" * 40
+        self._call("changeDescribePrompts", {"describePrompts": {}, "configHash": other})
+        self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], other)
+
+    def test_size_limit(self):
+        # Compact JSON of {"p": "<k chars>"} is k + 8 bytes.
+        limit = 64000  # Protect's maximum (module 796872)
+        with self.assertLogs("ucp4-client", "WARNING"), \
+                self.assertRaises(ucp4_client.ActionError) as cm:
+            self._call("changeDescribePrompts",
+                       {"describePrompts": {"p": "A" * (limit - 7)}, "configHash": self.HASH})
+        self.assertEqual(cm.exception.code, -22)
+        self.assertEqual(config.read_describe_prompts(self.d), {})
+        self.assertNotIn("describeConfigHash", self._call("getInfo")["featureFlags"])
+        self.assertEqual(self._call("changeDescribePrompts",
+                                    {"describePrompts": {"p": "A" * (limit - 8)},
+                                     "configHash": self.HASH}), {})
+        self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
+
+    def test_missing_fields_are_refused(self):
+        for body in ({"describePrompts": {}}, {"configHash": self.HASH},
+                     {"describePrompts": {}, "configHash": 5}):
+            with self.assertLogs("ucp4-client", "WARNING"), \
+                    self.assertRaises(ucp4_client.ActionError) as cm:
+                self._call("changeDescribePrompts", body)
+            self.assertEqual(cm.exception.code, -22)
+        self.assertEqual(config.read_describe_prompts(self.d), {})
+
+    def test_hash_survives_restart(self):
+        # A restart is a new process: nothing in memory, only the state dir. The file a
+        # previous run wrote must be what getInfo reports, before any changeDescribePrompts.
+        config.write_describe_prompts(self.d, {"configHash": self.HASH,
+                                               "describePrompts": self._prompts()})
+        self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
+
+    def test_corrupt_store_reports_no_hash(self):
+        with open(os.path.join(self.d, "describe_prompts.json"), "w") as f:
+            f.write("{not json")
+        self.assertNotIn("describeConfigHash", self._call("getInfo")["featureFlags"])
+
+    def test_answered_without_unknown_action_error(self):
+        self.assertIn("changeDescribePrompts", ucp4_client.HANDLED_ACTIONS)
+        sent = []
+        frames = [ucp4_client.pack_message(
+            {"type": "request", "action": "changeDescribePrompts", "id": "r7"},
+            {"describePrompts": self._prompts(), "configHash": self.HASH})]
+        ws = mock.Mock(send=sent.append)
+        ws.__iter__ = lambda self: iter(frames)
+        ucp4_client._consume(ws, dict(self.DEVICE))
+        head, body = (r[2] for r in ucp4_client.unpack_all_records(sent[0]))
+        self.assertEqual((head["id"], head["errorCode"]), ("r7", 0))
+        self.assertNotIn("error", head)
+        self.assertEqual(body, {})
 
 
 class TestAdoptStateWait(_StateDirTest):

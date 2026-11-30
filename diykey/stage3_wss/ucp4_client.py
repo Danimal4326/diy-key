@@ -17,6 +17,7 @@ unknown actions are acked with ``{}`` and logged so the console's own
 ``errors.log`` can teach us new shapes.
 """
 import argparse
+import base64
 import concurrent.futures
 import json
 import logging
@@ -616,7 +617,7 @@ HANDLED_ACTIONS = frozenset({
     "getInfo", "firmwareState", "updateFirmware", "networkStatus", "changeUserPassword",
     "changeAiInferAgentSettings", "diskInfo", "systemMetrics", "getTaskQueueInfo",
     "recognizeKeyFrames", "fastReverification", "enhanceImage", "enhanceImageGroup",
-    "RequestAI", "factoryReset", "restoreDefault", "reboot"})
+    "RequestAI", "factoryReset", "restoreDefault", "reboot", "changeDescribePrompts"})
 _ack_only_logged = set()
 # Tokens are single-use: send X-Token only the first time a value is seen. Module-level so a
 # factory reset can forget them (a re-adopt may legitimately reuse nothing, but stale entries
@@ -652,12 +653,56 @@ def _factory_reset(action):
             pass
 
 
+DESCRIBE_PROMPTS_MAX_BYTES = 64000  # Protect's own limit
+# Protect does not read the reply, so the code for a refused body only has to be non-zero.
+INVALID_ARGUMENT_CODE = -22
+
+
+def _decode_b64_strings(value):
+    """Protect sends the prompt texts and schema base64-encoded; decoding keeps them readable."""
+    if isinstance(value, dict):
+        return {k: _decode_b64_strings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode_b64_strings(v) for v in value]
+    if isinstance(value, str) and value:
+        try:
+            text = base64.b64decode(value, validate=True).decode("utf-8")
+        except ValueError:  # binascii.Error and UnicodeDecodeError are ValueErrors
+            return value
+        if text and all(ch.isprintable() or ch in "\n\r\t" for ch in text):
+            return text
+    return value
+
+
+def _change_describe_prompts(body):
+    """Echoes Protect's own configHash: Protect resends the prompts until getInfo reports the same
+    value. Kept across factoryReset, since the hash always matches what is stored."""
+    body = body if isinstance(body, dict) else {}
+    prompts, config_hash = body.get("describePrompts"), body.get("configHash")
+    if prompts is None or not isinstance(config_hash, str) or not config_hash:
+        log.warning("changeDescribePrompts without describePrompts/configHash: %s",
+                    sorted(body))
+        raise ActionError(INVALID_ARGUMENT_CODE, "changeDescribePrompts: missing fields")
+    size = len(json.dumps(prompts, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    if size > DESCRIBE_PROMPTS_MAX_BYTES:
+        log.warning("changeDescribePrompts: describePrompts is %d bytes (limit %d); not stored",
+                    size, DESCRIBE_PROMPTS_MAX_BYTES)
+        raise ActionError(INVALID_ARGUMENT_CODE,
+                          f"describePrompts exceeds {DESCRIBE_PROMPTS_MAX_BYTES} bytes")
+    config.write_describe_prompts(STATE_DIR, {
+        "configHash": config_hash, "describePrompts": prompts,
+        "decoded": _decode_b64_strings(prompts), "receivedAt": int(time.time() * 1000)})
+    log.info("changeDescribePrompts: stored %d bytes, configHash %s", size, config_hash)
+    return {}
+
+
 def handle_action(head, body, device_info):
     global _ai_mode, _latest_fw
     action = head.get("action")
     log.info("<<< controller action=%r head=%s body=%s", action, head, body)
 
     if action == "getInfo":
+        desc_hash = config.read_describe_prompts(STATE_DIR).get("configHash")
         return {
             "mac": device_info["mac_nosep"],
             "type": device_info["type"],
@@ -679,7 +724,8 @@ def handle_action(head, body, device_info):
             "featureFlags": {**(flags := _feature_flags()),
                              # Protect clamps anything but "deep" to basic (M/643837:72) and only
                              # sends deep to a capable key, so never echo "deep" we don't support.
-                             "aiMode": _ai_mode if flags["supportDeepMode"] else "basic"},
+                             "aiMode": _ai_mode if flags["supportDeepMode"] else "basic",
+                             **({"describeConfigHash": desc_hash} if desc_hash else {})},
         }
     if action == "firmwareState":
         _latest_fw = (body or {}).get("latestFirmwareVersion") or _latest_fw
@@ -713,6 +759,8 @@ def handle_action(head, body, device_info):
             _ai_settings.update(settings)
             log.info("AI settings now %s", _ai_settings)
         return {}
+    if action == "changeDescribePrompts":
+        return _change_describe_prompts(body)
     if action == "diskInfo":
         # Protect parses storageSize as a numeric string into featureFlags.storageSize;
         # 128 makes it the UP-AI-KEY-128 variant, anything else the 256 GB OrinNX256.
