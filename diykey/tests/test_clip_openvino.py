@@ -23,6 +23,7 @@ for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
         sys.path.insert(0, p)
 
 import clip_embed as ce  # noqa: E402
+from core import config  # noqa: E402
 import clip_tokenizer  # noqa: E402
 import ucp4_client  # noqa: E402
 
@@ -226,9 +227,15 @@ class OpenVinoBackendTest(unittest.TestCase):
         core = _Core.instances[-1]
         self.assertEqual([c.device for c in core.compiled], ["CPU", "CPU"])
         self.assertEqual(core.compiled[0].config,
-                         {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_PRECISION_HINT": "f32"})
+                         {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_PRECISION_HINT": "f32",
+                          "INFERENCE_NUM_THREADS": config.torch_threads({})})
         self.assertEqual(len(logs), 1)
         self.assertIn("CPU (Fake CPU, f32)", logs[0])
+
+    def test_cpu_threads_follow_the_shared_cap(self):
+        self.load(DIYKEY_TORCH_THREADS="3")
+        self.assertEqual([c.config["INFERENCE_NUM_THREADS"]
+                          for c in _Core.instances[-1].compiled], [3, 3])
 
     def test_gpu_runs_at_low_priority(self):
         self.load(DIYKEY_CLIP_DEVICE="gpu")
@@ -261,7 +268,10 @@ class OpenVinoBackendTest(unittest.TestCase):
         _Core.devices = ["CPU"]
         loaded, logs = self.load(DIYKEY_CLIP_DEVICE="GPU")
         self.assertIsInstance(loaded, ce.OpenVinoClip)
-        self.assertEqual([c.device for c in _Core.instances[-1].compiled], ["CPU", "CPU"])
+        compiled = _Core.instances[-1].compiled
+        self.assertEqual([c.device for c in compiled], ["CPU", "CPU"])
+        self.assertEqual({c.config.get("INFERENCE_NUM_THREADS") for c in compiled},
+                         {config.torch_threads({})})
         warnings = [line for line in logs if line.startswith("WARNING")]
         self.assertEqual(len(warnings), 1)
         self.assertIn("OpenVINO GPU failed", warnings[0])

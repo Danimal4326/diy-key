@@ -173,6 +173,9 @@ class OpenVinoClip:
             # GPU only: a 2-5 s compile loads in <1 s; a CPU cache costs ~0.8 GB to save ~0.5 s.
             if CACHE_DIR:
                 config["CACHE_DIR"] = CACHE_DIR
+        elif kind == "CPU":
+            from core import config as diykey_config
+            config["INFERENCE_NUM_THREADS"] = diykey_config.torch_threads()
         encoders = {}
         for name in ("image", "text"):
             tower = m[name]
