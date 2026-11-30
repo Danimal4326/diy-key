@@ -47,7 +47,7 @@ import onnxruntime as ort
 import torch
 from onnx import numpy_helper
 
-from _common import checkout, fetch
+from _common import checkout, fetch, strip_stack_traces
 
 REPO = "https://github.com/TencentARC/GFPGAN.git"
 REF = "2eac2033893ca7f427f4035d80fe95b92649ac56"  # tag v1.3.8
@@ -139,15 +139,6 @@ def matches_torch(model_path, model, faces):
         print(f"{os.path.basename(path)}: max |onnx - torch| {diff:.2e}, PSNR {psnr:.1f} dB")
         ok = ok and bool(np.isfinite(got).all()) and diff <= MAX_DIFF and psnr >= MIN_PSNR
     return ok and bool(faces)
-
-
-def strip_stack_traces(model_path):
-    m = onnx.load(model_path)
-    for n in m.graph.node:
-        keep = [p for p in n.metadata_props if p.key != "pkg.torch.onnx.stack_trace"]
-        del n.metadata_props[:]
-        n.metadata_props.extend(keep)
-    onnx.save(m, model_path)
 
 
 def _constants(graph):

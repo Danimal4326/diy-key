@@ -7,7 +7,8 @@ re-implementation of torchreid's, MIT), with the MSMT17 weights from Hugging Fac
 kaiyangzhou/osnet (MIT), pinned to a revision and their sha256 and loaded the way
 reid_model._load does. torch's dynamo exporter writes it at opset 20: input images
 [N, 3, 256, 128] (RGB, ImageNet mean/std, N dynamic), output reid [N, 512], the raw vector
-diy-key sends (not unit length).
+diy-key sends (not unit length). The stack traces torch.onnx records in the file (the builder's
+absolute paths) are removed, so the file is the same wherever it is built.
 
 Nothing is written to <out-dir> unless onnxruntime on the CPU matches torch fp32 on three people
 cropped from rknn_convert/bus.jpg and five seeded random crops, preprocessed like
@@ -36,7 +37,7 @@ import onnx
 import onnxruntime as ort
 import torch
 
-from _common import fetch, sha256
+from _common import fetch, sha256, strip_stack_traces
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "diykey", "stage3_wss"))
@@ -166,6 +167,7 @@ def main():
     torch.onnx.export(model, (torch.from_numpy(x[:2]),), onnx_path, input_names=["images"],
                       output_names=["reid"], dynamic_shapes={"x": {0: batch}},
                       opset_version=OPSET, dynamo=True, external_data=False)
+    strip_stack_traces(onnx_path)
     onnx.checker.check_model(onnx_path, full_check=True)
     opsets = {o.domain or "ai.onnx": o.version for o in onnx.load(onnx_path).opset_import}
     print(f"opsets {opsets}")
