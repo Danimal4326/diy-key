@@ -95,6 +95,9 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_FACE_ENHANCE_MODEL=/path/to/gfpgan_1.4.onnx
 # DIYKEY_VLM=transformers  # AI summary on Linux (mlx is macOS only); needs pip install transformers
 # DIYKEY_VLM_MODEL=/path/to/InternVL2.5-1B   # local checkpoint for transformers
+# DIYKEY_VLM=openai       # or a VLM server with an OpenAI-compatible chat endpoint:
+# DIYKEY_VLM_URL=http://127.0.0.1:8000/v3/chat/completions   # full URL (OVMS /v3, most others /v1)
+# DIYKEY_VLM_MODEL=<model name the server expects>
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
 EOF
