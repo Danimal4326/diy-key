@@ -3,22 +3,47 @@
 # DIY-Key for a Linux x86-64 host. Build from the repository root:
 #   docker build -f docker/Dockerfile -t diy-key .
 # --build-arg ACCEL=openvino adds Intel's GPU runtime and OpenVINO (DIYKEY_ACCEL=openvino).
+# --build-arg WITH_CLIP=0, WITH_FACE_ENHANCE=1, WITH_RAM_PLUS=1: docs/docker.md, "Models in the
+# image".
 #
 # Protect's ram_tags.csv is Ubiquiti's, so it is never in the image: mount it under /models and
 # set DIYKEY_RAM_TAGS (see docs/docker.md).
 
 ARG ACCEL=cpu
+ARG WITH_CLIP=1
 
 FROM python:3.11-bookworm AS models
-ARG WITH_RAM_PLUS=0
-COPY scripts/model_export/requirements.txt /export/
+# torch takes a thread per core otherwise, and the build often shares the host with an NVR.
+ENV OMP_NUM_THREADS=8
+WORKDIR /src/scripts/model_export
+COPY scripts/model_export/requirements*.txt ./
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
         torch==2.15.0 torchvision==0.29.2 \
-    && pip install --no-cache-dir -r /export/requirements.txt
-COPY scripts/model_export/ /export/
-RUN python /export/export_yolov9.py /work /out
+    && pip install --no-cache-dir -r requirements.txt
+ARG WITH_CLIP
+# open_clip needs timm 1.x, RAM++ timm 0.4.12: CLIP exports from a venv of its own.
+RUN if [ "$WITH_CLIP" = 1 ]; then \
+        python -m venv /clip-venv \
+        && /clip-venv/bin/pip install --no-cache-dir \
+           --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
+        && /clip-venv/bin/pip install --no-cache-dir -r requirements-clip.txt; \
+    fi
+COPY scripts/model_export/ ./
+RUN python export_yolov9.py /work /out
+# export_osnet.py and export_clip.py read these at ../../ from their own folder.
+COPY rknn_convert/bus.jpg /src/rknn_convert/
+COPY diykey/stage3_wss/reid_model.py /src/diykey/stage3_wss/
+RUN python export_osnet.py /work /out/reid
+ARG WITH_RAM_PLUS=0
 RUN if [ "$WITH_RAM_PLUS" = 1 ]; then \
-        python /export/export_ram_plus.py /work /out/ram_plus; \
+        python export_ram_plus.py /work /out/ram_plus; \
+    fi
+RUN if [ "$WITH_CLIP" = 1 ]; then \
+        /clip-venv/bin/python export_clip.py /work /out/clip; \
+    fi
+ARG WITH_FACE_ENHANCE=0
+RUN if [ "$WITH_FACE_ENHANCE" = 1 ]; then \
+        python export_gfpgan.py /work /out/gfpgan; \
     fi
 
 FROM python:3.11-slim-bookworm AS base-cpu
@@ -77,10 +102,14 @@ RUN if [ ! -f requirements-openvino.txt ]; then \
         exit 1; \
     fi \
     && pip install --no-cache-dir -r requirements-openvino.txt
-# openvino-telemetry 2026.5.0 and later honour this (its README, "Consent"); older ones ignore it.
-ENV OPENVINO_TELEMETRY_OPTOUT=1
 
 FROM base-${ACCEL}
+ARG WITH_CLIP
+COPY diykey/requirements*.txt ./
+# The constraint pins openvino-telemetry, which the CPU variant would otherwise take unpinned.
+RUN if [ "$WITH_CLIP" = 1 ]; then \
+        pip install --no-cache-dir -r requirements-clip-openvino.txt -c requirements-openvino.txt; \
+    fi
 COPY diykey/ ./
 COPY --from=models /out/ models/
 
@@ -90,4 +119,8 @@ VOLUME ["/state"]
 # Root binds to eth0 (SO_BINDTODEVICE); gRPC is off because no console dials it.
 ENV DIYKEY_IFACE=eth0 \
     PYTHONUNBUFFERED=1
+# Protect is offered Find Anything unless DIYKEY_CLIP is off, so an image without CLIP hides it.
+ENV DIYKEY_CLIP=${WITH_CLIP}
+# openvino-telemetry 2026.5.0 and later honour this (its README, "Consent"); older ones ignore it.
+ENV OPENVINO_TELEMETRY_OPTOUT=1
 CMD ["python", "run_all.py", "--state-dir", "/state", "--skip-grpc"]

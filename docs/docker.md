@@ -15,19 +15,22 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Licence plates | yes | fast-alpr, models fetched at build time |
 | RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
-| Find Anything (CLIP), AI summary (VLM), face enhancement | no | no torch / VLM / GFPGAN in the image; summary and enhancement are hidden from Protect in the example settings |
+| Find Anything (CLIP) | yes | CLIP ViT-L/14 as OpenVINO IR, no torch; `DIYKEY_WITH_CLIP=0` in `.env` leaves it out |
+| Person re-ID (tap-to-find) | yes | OSNet-AIN as ONNX |
+| Face enhancement (Faces page) | optional | `DIYKEY_WITH_FACE_ENHANCE=1` in `.env` builds GFPGAN in; hidden from Protect otherwise |
+| AI summary (VLM) | no | hidden from Protect in the example settings |
 
-Everything runs on the CPU (onnxruntime), or the detector and RAM++ on an Intel GPU: see
-[Intel GPU (OpenVINO)](#intel-gpu-openvino).
+Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
+[Models in the image](#models-in-the-image) and [Intel GPU (OpenVINO)](#intel-gpu-openvino).
 
 ## Layout
 
 ```
 docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
-├── Dockerfile.dockerignore  # only diykey/ and scripts/model_export/ go into the build
+├── Dockerfile.dockerignore  # only diykey/, scripts/model_export/ and its test photo go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
-├── compose.igpu.yaml        # optional: detector and RAM++ on the Intel GPU
+├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
@@ -98,11 +101,46 @@ container is recreated. To use your own, put `server.crt` and `server.key` in `d
 ## Models
 
 The image build runs [`scripts/model_export/`](../scripts/model_export/README.md) in a separate
-stage: it downloads the pinned YOLOv9 code and weights, exports the detector and checks it, and
-only the ~28 MB ONNX file reaches the image. The first build downloads torch and takes a few
-minutes; later builds reuse Docker's cache. With `DIYKEY_WITH_RAM_PLUS=1` in `.env` the same
-stage also builds RAM++ (~1.85 GB in the image, several GB of RAM while building); uncomment
-`DIYKEY_RAM_PLUS_MODEL` in `diykey.env` to use it.
+stage: each script downloads pinned code and weights, exports the model and checks it against
+the original before writing it, and only the exported files reach the image. CLIP is exported
+from a venv of its own (open_clip and RAM++ need different `timm` versions). The first build
+downloads torch twice and 1.7 GB of CLIP weights, and needs about 6 GB of RAM for the CLIP
+export; later builds reuse Docker's cache.
+
+### Models in the image
+
+| Model | Build (`.env`) | Size in the image | Settings (`diykey.env`) | CPU / Intel GPU |
+|---|---|---|---|---|
+| YOLOv9-s 320 (detector) | always | 28 MB | `DIYKEY_RAM_MODEL` | onnxruntime / OpenVINO: `DIYKEY_ACCEL=openvino`, `DIYKEY_OPENVINO_DEVICE` |
+| RAM++ | `DIYKEY_WITH_RAM_PLUS=1` | 1.85 GB | `DIYKEY_RAM_PLUS_MODEL` | as the detector |
+| CLIP ViT-L/14, OpenVINO IR (Find Anything) | on; `DIYKEY_WITH_CLIP=0` leaves it out | 860 MB, plus 220 MB for OpenVINO and Pillow in the CPU image | `DIYKEY_CLIP_MODEL`, `DIYKEY_CLIP_DEVICE` | OpenVINO `CPU` (default) / `GPU` |
+| OSNet-AIN x1.0, ONNX (person re-ID) | always | 9.5 MB | `DIYKEY_REID_MODEL`, `DIYKEY_REID_DEVICE` | onnxruntime (default) / OpenVINO `GPU` or `CPU-OV` |
+| GFPGAN v1.4, ONNX (Faces-page Enhance) | `DIYKEY_WITH_FACE_ENHANCE=1` | 342 MB | `DIYKEY_FACE_ENHANCE_MODEL`, `DIYKEY_FACE_ENHANCE` | onnxruntime CPU only |
+
+`diykey.env.example` sets the paths of the models that are always built in. Each model has its
+own device setting:
+
+- **Detector and RAM++**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_ACCEL=openvino` on
+  `DIYKEY_OPENVINO_DEVICE` (default `GPU`).
+- **CLIP**: always OpenVINO, on `DIYKEY_CLIP_DEVICE` (default `CPU`).
+- **Re-ID**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_REID_DEVICE=GPU` (or `CPU-OV`).
+- **GFPGAN**: onnxruntime on the CPU.
+
+A device that cannot be opened falls back to the CPU, with a warning in the log.
+
+**Find Anything** is offered to Protect only when the image has CLIP: an image built with
+`DIYKEY_WITH_CLIP=0` sets `DIYKEY_CLIP=0`. In the default image, `DIYKEY_CLIP=0` in `diykey.env`
+hides it too.
+
+**Face enhancement** is opt-in: GFPGAN is ~340 MB and runs only when someone clicks Enhance on
+the Faces page (0.4 to 1.3 s per face on the CPU). After building it in, remove
+`DIYKEY_FACE_ENHANCE=0` from `diykey.env` and uncomment `DIYKEY_FACE_ENHANCE_MODEL`. Its
+`GFPGAN-LICENSE` sits next to the model.
+
+**RAM++**: uncomment `DIYKEY_RAM_PLUS_MODEL` in `diykey.env` after building it in. It needs
+several GB of RAM while building.
+
+### Your own files
 
 A host folder is mounted read-only at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR`
 in `.env`) for files that are not built in:
@@ -110,7 +148,7 @@ in `.env`) for files that are not built in:
 | File | Setting | Source |
 |---|---|---|
 | `ram_tags.csv` | `DIYKEY_RAM_TAGS` | Protect's tag list, copied from your own console (optional; do not redistribute) |
-| your own detector or RAM++ export | `DIYKEY_RAM_MODEL` / `DIYKEY_RAM_PLUS_MODEL` | replaces the built-in one |
+| your own export of a model above | that model's setting | replaces the built-in one, or adds RAM++ or GFPGAN to an image built without them (CLIP needs the packages `DIYKEY_WITH_CLIP=1` installs) |
 
 **RAM++ and `ram_tags.csv`.** Protect keeps a tag only if it is an enabled row of its own
 `ram_tags.csv` and drops the rest. That file is Ubiquiti's, so it is not in the image or the
@@ -121,18 +159,21 @@ your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
 `DIYKEY_RAM_TAGS=/models/ram_tags.csv`), about 2,600 of RAM++'s 4,585 tags get through, and
 RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not depend on the file.
 
-Restart after changing settings: `docker compose restart diykey`. After changing
-`DIYKEY_WITH_RAM_PLUS`, rebuild: `docker compose up -d --build`.
+Restart after changing settings: `docker compose restart diykey`. After changing a
+`DIYKEY_WITH_*` setting, rebuild: `docker compose up -d --build`.
 
 ## Intel GPU (OpenVINO)
 
-On a host with an Intel GPU, the detector and RAM++ can run on it through OpenVINO, which takes
-their load off the CPU. On an Arrow Lake iGPU the detector took about 11 ms and RAM++ about
-0.27 s per image. diy-key asks for low GPU priority, so an NVR detector on the same iGPU
-(Frigate, for example) is scheduled first. Face recognition and licence plates stay on the CPU.
+On a host with an Intel GPU, the detector, RAM++ and CLIP can run on it through OpenVINO, which
+takes their load off the CPU. On an Arrow Lake iGPU the detector took about 11 ms, RAM++ about
+0.27 s per image and CLIP about 0.35 s per object and 30 ms per search query. diy-key asks for
+low GPU priority, so an NVR detector on the same iGPU (Frigate, for example) is scheduled first.
+Face recognition, licence plates, re-ID and face enhancement stay on the CPU (re-ID can move with
+`DIYKEY_REID_DEVICE=GPU`).
 
 The iGPU image also carries Intel's GPU compute runtime (OpenCL, compute-runtime 25.13 with
-IGC 2.10, from Intel's GitHub releases, sha256-pinned) and OpenVINO: about 450 MB more.
+IGC 2.10, from Intel's GitHub releases, sha256-pinned): about 270 MB more than the CPU image.
+With `DIYKEY_WITH_CLIP=0` the CPU image has no OpenVINO either, and the difference is 450 MB.
 
 **Host.** The kernel must bind the GPU to `i915` or `xe`, which creates a render node
 `/dev/dri/renderD*`. Find the Intel one (vendor `0x8086`) and its group:
@@ -157,14 +198,17 @@ DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render 
 
 then `docker compose up -d --build`. The override builds the image with `ACCEL=openvino`, passes
 the device, adds the group and sets `DIYKEY_ACCEL=openvino` (`DIYKEY_OPENVINO_DEVICE` defaults
-to `GPU`). Check the log:
+to `GPU`) and `DIYKEY_CLIP_DEVICE=GPU`. Check the log:
 
 ```
 OpenVINO: /opt/diy-key/diykey/models/yolov9-s-320.onnx on GPU.0 (Intel(R) Graphics (iGPU), f16, ...)
+CLIP ViT-L-14 (openai) loaded on OpenVINO GPU.0 (Intel(R) Graphics (iGPU), f32, ...) from /opt/diy-key/diykey/models/clip
 ```
 
-If the GPU cannot be opened, diy-key logs `OpenVINO GPU unavailable ...; using onnxruntime` and
-runs on the CPU. OpenVINO's telemetry is turned off in the image (`OPENVINO_TELEMETRY_OPTOUT=1`).
+CLIP's first start on the GPU compiles for about 5 s; the result is cached in the `state` volume
+(`openvino-cache`, about 1.7 GB), so later starts take about 1 s. If the GPU cannot be opened, diy-key logs
+`OpenVINO GPU unavailable ...; using onnxruntime` (detector, RAM++) or `CLIP: OpenVINO GPU
+failed ...` and runs on the CPU. OpenVINO's telemetry is turned off in the image (`OPENVINO_TELEMETRY_OPTOUT=1`).
 
 **Fall back to the CPU.** Remove the `COMPOSE_FILE` line (or stop passing `-f compose.igpu.yaml`)
 and run `docker compose up -d`. Without `DIYKEY_ACCEL` the same image runs everything on the CPU,

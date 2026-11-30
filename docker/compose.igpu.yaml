@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Detector and RAM++ on the host's Intel GPU (OpenVINO), over compose.yaml. docs/docker.md,
+# Detector, RAM++ and CLIP on the host's Intel GPU (OpenVINO), over compose.yaml. docs/docker.md,
 # "Intel GPU (OpenVINO)":
 #
 #   docker compose -f compose.yaml -f compose.igpu.yaml up -d --build
@@ -11,6 +11,8 @@ services:
         ACCEL: openvino
     environment:
       DIYKEY_ACCEL: openvino
+      # Re-ID stays on the CPU (DIYKEY_REID_DEVICE unset): about 20 ms per person there.
+      DIYKEY_CLIP_DEVICE: GPU
     devices:
       - ${DIYKEY_RENDER_DEVICE:-/dev/dri/renderD128}
     group_add:
