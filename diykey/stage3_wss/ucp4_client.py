@@ -736,6 +736,7 @@ def handle_action(head, body, device_info):
             "adopted": config.is_adopted(STATE_DIR),
             "guid": device_info["guid"],
             "deviceId": device_info["device_id"],
+            "anonymousDeviceId": device_info["device_id"],
             # The console's host, not ours (used to build upload URLs).
             "connectionHost": device_info.get("console_host") or device_info["ip"],
             "poeType": "802.3bt",  # Protect sets requiredPoeType 802.3bt for an AI Key
