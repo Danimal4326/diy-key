@@ -151,6 +151,10 @@ the Faces page (0.4 to 1.3 s per face on the CPU). After building it in, remove
 **RAM++**: uncomment `DIYKEY_RAM_PLUS_MODEL` in `diykey.env` after building it in. It needs
 several GB of RAM while building.
 
+**Licence notices.** CLIP and OSNet are MIT-licensed, and their notices ship next to the
+models: `CLIP-LICENSE` and `OPEN_CLIP-LICENSE` in `models/clip/`, `OSNET-LICENSE` in
+`models/reid/`.
+
 ### Your own files
 
 A host folder is mounted read-only at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR`

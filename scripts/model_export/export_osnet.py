@@ -19,9 +19,11 @@ reid_model.embed_raw, run one at a time and as one batch of 8:
 
   python export_osnet.py <work-dir> <out-dir>
 
-Writes osnet_ain_x1_0_msmt17.onnx (~9.5 MB) and osnet_ain_x1_0_msmt17.json (source, versions,
-preprocessing, input/output, sha256). Needs the packages in requirements.txt beside this script
-(see README.md) and a 17 MB download; run it from a checkout.
+Writes osnet_ain_x1_0_msmt17.onnx (~9.5 MB), osnet_ain_x1_0_msmt17.json (source, versions,
+preprocessing, input/output, sha256) and OSNET-LICENSE, the MIT notice of torchreid
+(github.com/KaiyangZhou/deep-person-reid at f8cd150), whose author published the weights.
+Needs the packages in requirements.txt beside this script (see README.md) and a 17 MB
+download; run it from a checkout.
 """
 import argparse
 import importlib.metadata
@@ -61,6 +63,28 @@ PEOPLE = {
     "person at right edge": (476, 233, 560, 517),
 }
 RANDOM_SIZES = [(300, 120), (180, 64), (400, 200), (256, 128), (90, 40)]
+OSNET_LICENSE = """MIT License
+
+Copyright (c) 2018 Kaiyang Zhou
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
 THREADS = min(8, os.cpu_count() or 1)  # torch and onnxruntime otherwise take every core
 
 
@@ -200,10 +224,13 @@ def main():
         json.dump(manifest, f, indent=1)
         f.write("\n")
 
+    with open(os.path.join(stage, "OSNET-LICENSE"), "w", encoding="utf-8", newline="") as f:
+        f.write(OSNET_LICENSE)
+
     os.makedirs(args.out_dir, exist_ok=True)
-    for name in (f"{NAME}.onnx", f"{NAME}.json"):
+    for name in (f"{NAME}.onnx", f"{NAME}.json", "OSNET-LICENSE"):
         shutil.move(os.path.join(stage, name), os.path.join(args.out_dir, name))
-    print(f"wrote {NAME}.onnx and {NAME}.json to {args.out_dir}")
+    print(f"wrote {NAME}.onnx, {NAME}.json and OSNET-LICENSE to {args.out_dir}")
 
 
 if __name__ == "__main__":
