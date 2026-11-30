@@ -1,16 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Model export
 
-Neither model below is published as the ONNX file diy-key loads, and model files are never
+None of the models below is published in the form diy-key loads, and model files are never
 committed here. These scripts build them from the original projects' published code and
-weights: each one checks out the source at a pinned commit, downloads the weights and checks
-their sha256, exports, and checks the result before writing anything. Use the output on Linux,
-macOS or the Orange Pi.
+weights: each one pins the source (a git commit, a package version, or this repository's own
+code), downloads the weights and checks their sha256, exports, and checks the result before
+writing anything. Use the output on Linux, macOS or the Orange Pi.
 
 | Script | Output | Setting | Licence |
 |---|---|---|---|
 | `export_yolov9.py` | `yolov9-s-320.onnx` (~28 MB): COCO detector for RAM tags, Second Stage Verification, retroactive processing | `DIYKEY_RAM_MODEL` | GPL-3.0 (WongKinYiu/yolov9) |
 | `export_ram_plus.py` | `ram_plus.onnx` (~1.85 GB) + `ram_plus_tags.txt` + `ram_plus_thresholds.txt`: optional RAM++ tags (clothing, gender, vehicle body...) | `DIYKEY_RAM_PLUS_MODEL` | Apache-2.0 (xinyu1205/recognize-anything) |
+| `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json`: CLIP ViT-L/14 for Find Anything without torch | not loaded by diy-key yet | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
+| `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
+| `export_gfpgan.py` | `gfpgan_1.4.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.4 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
 
 ## Setup
 
@@ -25,15 +28,28 @@ pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torch
 pip install -r scripts/model_export/requirements.txt
 ```
 
+`export_clip.py` needs a venv of its own: open_clip needs timm 1.x, RAM++ needs timm 0.4.12.
+
+```bash
+python3.11 -m venv ~/clip-export-venv
+. ~/clip-export-venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
+pip install -r scripts/model_export/requirements-clip.txt
+```
+
 ## Run
 
 ```bash
 python scripts/model_export/export_yolov9.py ~/model-export-work ~/models
 python scripts/model_export/export_ram_plus.py ~/model-export-work ~/models/ram_plus
+python scripts/model_export/export_clip.py ~/model-export-work ~/models/clip   # its own venv
+python scripts/model_export/export_osnet.py ~/model-export-work ~/models
+python scripts/model_export/export_gfpgan.py ~/model-export-work ~/models/gfpgan
 ```
 
-The first argument is a work folder for the checkouts and weights (about 3 GB with RAM++). A
-rerun reuses them; delete the folder when you are done. The second is where the model files go.
+The first argument is a work folder for the checkouts and weights (about 7 GB with RAM++, CLIP
+and GFPGAN). A rerun reuses them; delete the folder when you are done. The second is where the
+model files go.
 
 **YOLOv9-s** is Frigate's documented recipe: yolov9's own `export.py` at 320 px with a
 simplified ONNX graph. `--img-size 640` gives the 640 px model. Its log shows a `RuntimeError`
@@ -48,7 +64,52 @@ beside it; keep the three files in one folder and point `DIYKEY_RAM_PLUS_MODEL` 
 difference on a random input under 1e-4, and the same tags as upstream `inference_ram` on each
 of the repository's demo images. Expect several GB of RAM and a few minutes of CPU.
 
+**CLIP** is open_clip's `ViT-L-14-quickgelu` with the OpenAI weights, the model `clip_embed.py`
+runs with torch. Each tower is exported to ONNX and converted to OpenVINO IR with fp16 weights
+(608 MB image, 247 MB text), which OpenVINO's CPU plugin runs in f32. Both towers take a dynamic
+batch and return the 768-d embedding before normalisation. `manifest.json` lists what a runtime
+needs without open_clip: the preprocessing (224 px, bicubic resize of the short side, centre crop,
+mean/std), the tokenizer settings (BPE vocabulary beside it, context 77, start/end tokens), the
+input and output names, and the sha256 of each file. Nothing is written unless the IR, run on the
+CPU through OpenVINO, matches open_clip in torch fp32 on six crops of `rknn_convert/bus.jpg` and
+ten fixed queries: cosine at least 0.9999 for every embedding, and the same best query for each
+crop and best crop for each query. The script reads `rknn_convert/bus.jpg` from the repository,
+so run it from a checkout. Its log shows a legacy-exporter `DeprecationWarning` and an
+`aten::index` warning about negative indices; the index there is the end-of-text position, never
+negative. Expect about 6 GB of RAM and a minute of CPU.
+
+**OSNet** is the person re-ID network as diy-key's own `diykey/stage3_wss/reid_model.py` builds
+it (`_build()`), with the MSMT17 weights from Hugging Face `kaiyangzhou/osnet` at a pinned
+revision, loaded the way `reid_model` loads them; run it from a checkout. torch's dynamo exporter
+writes opset 20 (it needs `onnxscript`, already in the requirements): input `images [N, 3, 256,
+128]` (RGB, ×1/255, ImageNet mean/std, any batch), output `reid [N, 512]`, the raw vector diy-key
+sends, not unit length. `osnet_ain_x1_0_msmt17.json` beside it records the weights (URL,
+sha256), the package versions, the preprocessing, the input and output, and the model's sha256.
+Nothing is written unless onnxruntime on the CPU matches torch fp32 on three people cropped from
+`rknn_convert/bus.jpg` and five seeded random crops, one at a time and as a batch of 8: cosine at
+least 0.99999 and L2 difference at most 0.01 for every crop, and the three people's pairwise
+similarities in the same order. It uses at most 8 threads and takes a few seconds.
+
+**GFPGAN v1.4** is the "clean" architecture (no compiled CUDA ops) from the repository at tag
+v1.3.8 with the `GFPGANv1.4.pth` release weights, exported to one ONNX file (opset 18):
+input and output `[1, 3, 512, 512]`, RGB in [-1, 1]. Upstream draws new StyleGAN2 noise for
+every face; the export uses the noise stored in the checkpoint, so a face always gives the same
+result. Nothing is written unless onnxruntime matches torch on GFPGAN's four aligned demo faces
+(largest difference at most 1e-4, PSNR of the 8-bit images at least 80 dB) and the graph still
+adds the 1e-8 in each of StyleGAN2's 15 weight demodulations: onnxscript's graph optimiser drops
+it, and OpenVINO's GPU plugin then returns NaN for the whole image. The Python stack traces
+torch records in the file (local paths) are removed, so the output is the same wherever it is
+built. Expect about 3 GB of RAM and under a minute of CPU, plus a 349 MB download.
+
+diy-key runs it with onnxruntime on demand, once per face the Faces page's Enhance asks for, and
+on the CPU outside macOS (about 0.4 s per face with 8 threads on a Core Ultra 9 285K). Set `DIYKEY_FACE_ENHANCE=1` (advertises the feature) and
+`DIYKEY_FACE_ENHANCE_MODEL` to the `.onnx` file; with Docker, put both files in the folder
+mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.4.onnx` is GFPGAN's
+weights converted to ONNX, with the checkpoint's noise fixed.
+
 ## Tested
 
-Python 3.11, x86-64 Linux, CPU torch: both outputs are byte-identical across runs and to the
-copies run live with diy-key. Not tested on macOS yet.
+Python 3.11, x86-64 Linux, CPU torch: the YOLOv9 and RAM++ outputs are byte-identical across
+runs and to the copies run live with diy-key; the CLIP, OSNet and GFPGAN outputs are
+byte-identical across runs.
+Not tested on macOS yet.

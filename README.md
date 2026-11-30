@@ -41,6 +41,7 @@ pip install -r diykey/requirements.txt
 # pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
 # pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
 # pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
+#   (DIYKEY_VLM=openai needs no install: DIYKEY_VLM_URL + DIYKEY_VLM_MODEL name a VLM server)
 
 cd diykey
 sudo ~/diykey-venv/bin/python run_all.py --iface <your-interface>

@@ -17,7 +17,9 @@ unknown actions are acked with ``{}`` and logged so the console's own
 ``errors.log`` can teach us new shapes.
 """
 import argparse
+import base64
 import concurrent.futures
+import io
 import json
 import logging
 import os
@@ -28,6 +30,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import uuid
@@ -115,7 +118,7 @@ def _feature_flags(env=None):
     # Only the backends vlm_describe implements can answer a summary. With DIYKEY_VLM
     # unset we still advertise it, like the firmware; setting it to an unsupported backend
     # is an explicit override and hides the flag.
-    vlm = (env.get("DIYKEY_VLM") or "").strip().lower() in ("mlx", "transformers")
+    vlm = (env.get("DIYKEY_VLM") or "").strip().lower() in vlm_describe.RUNNERS
     return {
         "supportPoseEstimation": _feature(True),
         # Gates the Person class in Second Stage Verification: Protect builds the NVR's in-memory
@@ -236,14 +239,14 @@ def _psql_path():
     return shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
 
 
-def _pg_password_plan(new_password):
-    """(argv, stdin) that gives role ``unifi-protect`` the password Protect rotated to, or
-    (None, reason) when this host has no reachable PostgreSQL.
+def _psql_cmd(database="postgres"):
+    """(argv, None) for psql as a superuser of this instance's PostgreSQL (``database``),
+    or (None, reason) when this host has no reachable PostgreSQL.
 
     macOS service: DIYKEY_PG_SOCKET=<instance>/pg, psql runs as the login user.
     Linux system PostgreSQL: none needed -- as root psql runs as the postgres OS user over
-    /var/run/postgresql, so peer auth lets it ALTER ROLE. DIYKEY_PG_USER overrides the OS
-    user (any user that can authenticate as a superuser works).
+    /var/run/postgresql, so peer auth works. DIYKEY_PG_USER overrides the OS user (any user
+    that can authenticate as a superuser works).
     """
     sock = os.environ.get("DIYKEY_PG_SOCKET")
     user = os.environ.get("DIYKEY_PG_USER")
@@ -252,7 +255,7 @@ def _pg_password_plan(new_password):
         user = user or "postgres"
     if not sock and not user:
         return None, "no DIYKEY_PG_SOCKET/DIYKEY_PG_USER"
-    cmd = [_psql_path(), "-d", "postgres", "-q", "-v", "ON_ERROR_STOP=1"]
+    cmd = [_psql_path(), "-d", database, "-q", "-v", "ON_ERROR_STOP=1"]
     if sock:
         cmd += ["-h", sock]
     runuser = shutil.which("runuser")
@@ -260,12 +263,74 @@ def _pg_password_plan(new_password):
         cmd = [runuser, "-u", user, "--"] + cmd
     elif user and user != "root":
         cmd += ["-U", user]
+    return cmd, None
+
+
+def _pg_password_plan(new_password):
+    """(argv, stdin) that gives role ``unifi-protect`` the password Protect rotated to, or
+    (None, reason) when this host has no reachable PostgreSQL (see _psql_cmd)."""
+    cmd, reason = _psql_cmd()
+    if cmd is None:
+        return None, reason
     # The password never goes in argv (it would show in ps): quoted as a SQL literal instead,
     # doubling embedded quotes, with backslash escapes off so it is stored verbatim.
     literal = "'" + new_password.replace("'", "''") + "'"
     sql = ("SET standard_conforming_strings = on;\n"
            f'ALTER ROLE "unifi-protect" PASSWORD {literal};\n')
     return cmd, sql
+
+
+PSQL_USAGE_TTL = 300.0
+_psql_usage_cache = {"at": None, "value": None}
+# Not pg_database_size alone: VACUUM keeps freed pages, so it would never drop after Protect's
+# clean-up at 0.8 and Protect would keep deleting.
+PSQL_USED_BYTES_SQL = (
+    "CREATE EXTENSION IF NOT EXISTS pg_freespacemap;\n"
+    "SELECT pg_database_size(current_database()) - COALESCE((SELECT sum(f.avail) FROM pg_class c "
+    "CROSS JOIN LATERAL pg_freespace(c.oid) f WHERE c.relkind IN ('r', 't', 'm', 'i') "
+    "AND c.relpersistence <> 't'), 0);\n")
+
+
+PSQL_BUDGET_MAX = 32e9
+
+
+def _psql_budget_bytes():
+    """Protect already trims to recording retention and 1.2M rows; this only has to stop a
+    small disk from filling first."""
+    raw = os.environ.get("DIYKEY_PSQL_BUDGET_GB", "").strip()
+    if raw:
+        try:
+            return float(raw) * 1e9
+        except ValueError:
+            log.warning("DIYKEY_PSQL_BUDGET_GB=%r is not a number; using the default", raw)
+    try:
+        st = os.statvfs(STATE_DIR or config.DEFAULT_STATE_DIR)
+        return min(PSQL_BUDGET_MAX, st.f_frsize * st.f_blocks / 4)
+    except OSError:
+        return PSQL_BUDGET_MAX
+
+
+def _psql_usage(now=None):
+    now = time.monotonic() if now is None else now
+    at = _psql_usage_cache["at"]
+    if at is not None and now - at < PSQL_USAGE_TTL:
+        return _psql_usage_cache["value"]
+    value = None
+    budget = _psql_budget_bytes()
+    cmd, _ = _psql_cmd("unifi-protect")
+    if cmd is not None and budget > 0:
+        try:
+            r = subprocess.run(cmd + ["-At"], input=PSQL_USED_BYTES_SQL,
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                used = int(r.stdout.strip().splitlines()[-1])
+                value = round(max(0.0, min(1.0, used / budget)), 4)
+            else:
+                log.debug("PsqlUsage: psql exited %d: %s", r.returncode, r.stderr.strip())
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+            log.debug("PsqlUsage: %r", e)
+    _psql_usage_cache.update(at=now, value=value)
+    return value
 
 
 def _apply_pg_password(new_password):
@@ -328,7 +393,7 @@ def _nl_search_reply(head, body, device_info):
             return reply
     except Exception as e:  # noqa: BLE001 -- Protect waits for a reply either way
         log.warning("nl-search %s failed: %r", action, e)
-        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else {"keyTags": [], "objectTypes": []}
+        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else nl_search.empty_parse_reply(body.get("querySentence") or "")
     log.warning("nl-search: unhandled action %r", action)
     return {}
 
@@ -363,7 +428,8 @@ def _nl_search_loop(fallback_host_port, device_info):
                     head, body = records[0][2], records[1][2]
                     if head.get("type") != "request" or not head.get("id"):
                         continue
-                    reply = _nl_search_reply(head, body, device_info)
+                    # IMAGE_SEARCH fetches the query image from this console.
+                    reply = _nl_search_reply(head, body, {**device_info, "console_host": host})
                     ws.send(pack_message(
                         {"id": head["id"], "type": "response", "action": head.get("action"),
                          "timestamp": int(time.time() * 1000), "error": None, "errorCode": 0},
@@ -609,14 +675,15 @@ UNKNOWN_ACTION_CODE = -95
 # Admin actions the firmware routes (ui-websocketd + syswrapper) that DIY-Key has nothing to do
 # for; Protect expects them to succeed. locate stays an ack although supportLocate is false.
 ACK_ONLY_ACTIONS = frozenset({
-    "getSupportInfo", "setInfo", "updateTimezone", "sshService", "locate",
+    "setInfo", "updateTimezone", "sshService", "locate",
     "updateLcmSettings", "setConsoleInfo", "RequestTts"})
 # Actions handled by the if/elif chains in handle_action (the ones above are acks too).
 HANDLED_ACTIONS = frozenset({
     "getInfo", "firmwareState", "updateFirmware", "networkStatus", "changeUserPassword",
     "changeAiInferAgentSettings", "diskInfo", "systemMetrics", "getTaskQueueInfo",
     "recognizeKeyFrames", "fastReverification", "enhanceImage", "enhanceImageGroup",
-    "RequestAI", "factoryReset", "restoreDefault", "reboot"})
+    "RequestAI", "factoryReset", "restoreDefault", "reboot", "changeDescribePrompts",
+    "getSupportInfo"})
 _ack_only_logged = set()
 # Tokens are single-use: send X-Token only the first time a value is seen. Module-level so a
 # factory reset can forget them (a re-adopt may legitimately reuse nothing, but stale entries
@@ -652,12 +719,85 @@ def _factory_reset(action):
             pass
 
 
+DESCRIBE_PROMPTS_MAX_BYTES = 64000  # Protect's own limit
+# Protect does not read the reply, so the code for a refused body only has to be non-zero.
+INVALID_ARGUMENT_CODE = -22
+
+
+def _decode_b64_strings(value):
+    """Protect sends the prompt texts and schema base64-encoded; decoding keeps them readable."""
+    if isinstance(value, dict):
+        return {k: _decode_b64_strings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode_b64_strings(v) for v in value]
+    if isinstance(value, str) and value:
+        try:
+            text = base64.b64decode(value, validate=True).decode("utf-8")
+        except ValueError:  # binascii.Error and UnicodeDecodeError are ValueErrors
+            return value
+        if text and all(ch.isprintable() or ch in "\n\r\t" for ch in text):
+            return text
+    return value
+
+
+def _change_describe_prompts(body):
+    """Echoes Protect's own configHash: Protect resends the prompts until getInfo reports the same
+    value. Kept across factoryReset, since the hash always matches what is stored."""
+    body = body if isinstance(body, dict) else {}
+    prompts, config_hash = body.get("describePrompts"), body.get("configHash")
+    if prompts is None or not isinstance(config_hash, str) or not config_hash:
+        log.warning("changeDescribePrompts without describePrompts/configHash: %s",
+                    sorted(body))
+        raise ActionError(INVALID_ARGUMENT_CODE, "changeDescribePrompts: missing fields")
+    size = len(json.dumps(prompts, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    if size > DESCRIBE_PROMPTS_MAX_BYTES:
+        log.warning("changeDescribePrompts: describePrompts is %d bytes (limit %d); not stored",
+                    size, DESCRIBE_PROMPTS_MAX_BYTES)
+        raise ActionError(INVALID_ARGUMENT_CODE,
+                          f"describePrompts exceeds {DESCRIBE_PROMPTS_MAX_BYTES} bytes")
+    config.write_describe_prompts(STATE_DIR, {
+        "configHash": config_hash, "describePrompts": prompts,
+        "decoded": _decode_b64_strings(prompts), "receivedAt": int(time.time() * 1000)})
+    log.info("changeDescribePrompts: stored %d bytes, configHash %s", size, config_hash)
+    return {}
+
+
+def _support_file(device_info):
+    """Raw bytes: Protect accepts only a Buffer or a string here (ensureSupportFileReply)."""
+    info = {
+        "diykey": "DIY-Key support file",
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "type": device_info.get("type"),
+        "sysid": device_info.get("sysid") or "0xa5f0",
+        "version": _fw_version(device_info),
+        "uptime": int(time.time() - PROCESS_START),
+        "adopted": config.is_adopted(STATE_DIR),
+        "featureFlags": _feature_flags(),
+        "aiMode": _ai_mode,
+        "taskQueue": task_queue_stats(),
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+    }
+    try:
+        info["systemMetrics"] = collect_system_metrics()
+    except Exception as e:  # noqa: BLE001 -- a support file must not fail on one probe
+        info["systemMetrics"] = repr(e)
+    text = config.redact(json.dumps(info, indent=2, default=str)).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        member = tarfile.TarInfo("diy-key-support.json")
+        member.size, member.mtime = len(text), int(time.time())
+        tar.addfile(member, io.BytesIO(text))
+    return buf.getvalue()
+
+
 def handle_action(head, body, device_info):
     global _ai_mode, _latest_fw
     action = head.get("action")
     log.info("<<< controller action=%r head=%s body=%s", action, head, body)
 
     if action == "getInfo":
+        desc_hash = config.read_describe_prompts(STATE_DIR).get("configHash")
         return {
             "mac": device_info["mac_nosep"],
             "type": device_info["type"],
@@ -673,14 +813,18 @@ def handle_action(head, body, device_info):
             "adopted": config.is_adopted(STATE_DIR),
             "guid": device_info["guid"],
             "deviceId": device_info["device_id"],
+            "anonymousDeviceId": device_info["device_id"],
             # The console's host, not ours (used to build upload URLs).
             "connectionHost": device_info.get("console_host") or device_info["ip"],
             "poeType": "802.3bt",  # Protect sets requiredPoeType 802.3bt for an AI Key
             "featureFlags": {**(flags := _feature_flags()),
                              # Protect clamps anything but "deep" to basic (M/643837:72) and only
                              # sends deep to a capable key, so never echo "deep" we don't support.
-                             "aiMode": _ai_mode if flags["supportDeepMode"] else "basic"},
+                             "aiMode": _ai_mode if flags["supportDeepMode"] else "basic",
+                             **({"describeConfigHash": desc_hash} if desc_hash else {})},
         }
+    if action == "getSupportInfo":
+        return _support_file(device_info)
     if action == "firmwareState":
         _latest_fw = (body or {}).get("latestFirmwareVersion") or _latest_fw
         return {}
@@ -713,6 +857,8 @@ def handle_action(head, body, device_info):
             _ai_settings.update(settings)
             log.info("AI settings now %s", _ai_settings)
         return {}
+    if action == "changeDescribePrompts":
+        return _change_describe_prompts(body)
     if action == "diskInfo":
         # Protect parses storageSize as a numeric string into featureFlags.storageSize;
         # 128 makes it the UP-AI-KEY-128 variant, anything else the 256 GB OrinNX256.
@@ -724,8 +870,7 @@ def handle_action(head, body, device_info):
         # the percentage by 100). Protect's UsageChart plots 100*value on a 0-100 axis
         # (unifi-protect-ui-internal vantage.js, `y:100*e.value`), so raw percentages pin the
         # graph at the top. Keep the reply fractions and do not add an NPU entry: CPU, GPU
-        # and Memory are the graph series, while the firmware's PsqlUsage/curTops entries are
-        # not implemented here. system_stats holds the cached block average.
+        # and Memory are the graph series. system_stats holds the cached block average.
         raw = collect_system_metrics()
         ram_total = raw["ram"].get("totalKilobytes")
         ram_avail = raw["ram"].get("availableKilobytes")
@@ -738,6 +883,9 @@ def handle_action(head, body, device_info):
             {"name": "GPU", "value": round((raw["gpu"]["load"] or 0.0) / 100, 4)},
             {"name": "Memory", "value": round(ram_used, 4)},
         ]
+        psql = _psql_usage()
+        if psql is not None:
+            metrics.append({"name": "PsqlUsage", "value": psql})
         log.info("systemMetrics -> %s", metrics)
         reply = {"systemMetrics": metrics}
         ai_metrics = _ai_feature_metrics()
@@ -808,7 +956,8 @@ def handle_action(head, body, device_info):
         # Deep-mode describe (M/851272:218-255, timeoutMs 30 s): runs on the shared worker
         # pool; in deep mode RAM is off (M/851272:119) so that queue holds only these.
         _submit_task("describe", _handle_describe,
-                     (device_info["console_host"], device_info["mac_nosep"], body))
+                     (device_info["console_host"], device_info["mac_nosep"], body,
+                      _fw_version(device_info)))
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             EMBED_URI):
         _submit_task("generateEmbeddings", _handle_generate_embeddings,
@@ -841,7 +990,8 @@ def handle_action(head, body, device_info):
         _submit_task("RequestAI", _post_request_ai_result,
                      (device_info["console_host"], device_info["mac_nosep"], body))
     elif action == "reboot":
-        _request_restart("reboot RPC", (device_info or {}).get("ws"))
+        # Leave the socket open: Protect waits for this reply, and the delayed exit closes it.
+        _request_restart("reboot RPC")
         return {}
     elif action == "speechToText":
         # The real key has an STT model; this build does not. An empty ack would tell
@@ -981,9 +1131,12 @@ def _post_request_ai_result(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=response_body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:2000])
+        log.info("RequestAI %s %s: POST %s -> %s: %s", model_name,
+                 _result_ids(res_url, params.get("event")), url, resp.status_code,
+                 resp.text[:2000])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("RequestAI %s %s: POST %s failed: %r", model_name,
+                    _result_ids(res_url, params.get("event")), url, e)
 
 
 def _handle_fast_reverification(console_host, mac_nosep, body):
@@ -1053,9 +1206,11 @@ def _handle_fast_reverification(console_host, mac_nosep, body):
     try:
         resp = requests.post(url, headers=headers, files=files, cert=cert, verify=False,
                              timeout=30)
-        log.info("POST %s [reverification] -> %s: %s", url, resp.status_code, resp.text[:500])
+        log.info("fastReverification %s: POST %s [reverification] -> %s: %s",
+                 _result_ids(res_url, event_id), url, resp.status_code, resp.text[:500])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("fastReverification %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
 
 
 _tagger = None
@@ -1631,6 +1786,13 @@ def _abs_url(console_host, url):
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{url}"
 
 
+def _result_ids(res_url=None, event=None):
+    """'task=<id> event=<id>' for a result POST log line, '-' for what is not known."""
+    # Of Protect's result routes only descriptions/:taskId and embeddings/:taskId name the task.
+    m = re.search(r"/(?:descriptions|embeddings)/([^/?#]+)", str(res_url or ""))
+    return f"task={m.group(1) if m else '-'} event={event or '-'}"
+
+
 def _handle_enhance_image(console_host, mac_nosep, body):
     """enhanceImage: fetch reqUrl (the face JPEG), enhance it, upload to resUrl.
 
@@ -1656,7 +1818,8 @@ def _handle_enhance_image(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObject": (None, str(obj), "text/plain"),
     }
-    _post_enhanced("enhanceImage", obj, console_host, mac_nosep, res_url, files, original, jpeg)
+    _post_enhanced("enhanceImage", f"object={obj}", console_host, mac_nosep, res_url, files,
+                   original, jpeg)
 
 
 def _fetch_and_enhance(console_host, mac_nosep, req_url, name):
@@ -1683,11 +1846,11 @@ def _post_enhanced(kind, ident, console_host, mac_nosep, res_url, files, origina
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("%s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, ident,
-                 "enhanced" if jpeg is not original else "original", len(original), len(jpeg),
-                 url, resp.status_code, resp.text[:300])
+        log.info("%s %s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, _result_ids(res_url),
+                 ident, "enhanced" if jpeg is not original else "original", len(original),
+                 len(jpeg), url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("%s POST %s failed: %r", kind, url, e)
+        log.warning("%s %s: POST %s failed: %r", kind, _result_ids(res_url), url, e)
 
 
 def _handle_enhance_image_group(console_host, mac_nosep, body):
@@ -1720,8 +1883,8 @@ def _handle_enhance_image_group(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObjectGroup": (None, str(group), "text/plain"),
     }
-    _post_enhanced("enhanceImageGroup", group, console_host, mac_nosep, res_url, files,
-                   original, jpeg)
+    _post_enhanced("enhanceImageGroup", f"group={group}", console_host, mac_nosep, res_url,
+                   files, original, jpeg)
 
 
 # Deep Understanding targets (Protect M/851272:196-255).
@@ -1788,28 +1951,41 @@ def _describe_labels(img):
     return labels or None
 
 
-def _handle_describe(console_host, mac_nosep, task_body):
+def _describe_failed(payload, reason):
+    ids = [im.get("objectId") for im in payload.get("images") or []
+           if isinstance(im, dict) and im.get("objectId") is not None]
+    return [{"objectId": oid, "reason": reason} for oid in ids] or [{"reason": reason}]
+
+
+def _handle_describe(console_host, mac_nosep, task_body, version=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
-    {camera, event, pass, description, labels?, descEmbedding?, model} to resUrl
+    {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
     retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
     descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384) (protocol.md §6),
-    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted."""
+    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted.
+
+    version: Protect only checks it is a string; a real key's value is unknown, so the firmware
+    version stands in."""
     payload = (task_body or {}).get("payload") or {}
     res_url = (task_body or {}).get("resUrl")
     body = {"camera": payload.get("camera"), "event": payload.get("event"),
             "pass": payload.get("pass"), "description": "", "model": DESCRIBE_MODEL}
+    if version:
+        body["version"] = str(version)
     if not res_url or not STATE_DIR:
         log.warning("describe without resUrl (or state dir): %s", task_body)
         return
     if not vlm_describe.enabled():
-        body["failed"] = [{"reason": "AI summary is not enabled on this processor"}]
+        body["failed"] = _describe_failed(payload,
+                                          "AI summary is not enabled on this processor")
     else:
         img = _describe_frame(console_host, mac_nosep, payload)
         text = vlm_describe.describe(img) if img is not None else None
         if not text:
-            body["failed"] = [{"reason": "no frame" if img is None else "no description"}]
+            body["failed"] = _describe_failed(payload, "no frame" if img is None
+                                              else "no description")
         else:
             body["description"] = text
             labels = _describe_labels(img)
@@ -1827,10 +2003,11 @@ def _handle_describe(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("describe %s/%s: POST %s -> %s: %s", body["event"], body["pass"], url,
-                 resp.status_code, resp.text[:300])
+        log.info("describe %s pass=%s: POST %s -> %s: %s", _result_ids(res_url, body["event"]),
+                 body["pass"], url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("describe POST %s failed: %r", url, e)
+        log.warning("describe %s: POST %s failed: %r", _result_ids(res_url, body["event"]), url,
+                    e)
 
 
 def _handle_generate_embeddings(console_host, mac_nosep, task_body):
@@ -1875,10 +2052,12 @@ def _handle_generate_embeddings(console_host, mac_nosep, task_body):
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=hdr, json=body, cert=cert, verify=False, timeout=15)
-        log.info("generateEmbeddings: %d embedded, %d failed: POST %s -> %s",
-                 len(embeddings), len(failed), url, resp.status_code)
+        log.info("generateEmbeddings %s: %d embedded, %d failed: POST %s -> %s",
+                 _result_ids(res_url, body["event"]), len(embeddings), len(failed), url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("generateEmbeddings POST %s failed: %r", url, e)
+        log.warning("generateEmbeddings %s: POST %s failed: %r",
+                    _result_ids(res_url, body["event"]), url, e)
 
 
 SEGMENT_MIN_CONF = 0.5  # trt_engine.py segment(conf_threshold=0.5)
@@ -1944,13 +2123,14 @@ def _segment_video(console_host, mac_nosep, task_body):
                 except OSError:
                     pass
             shutil.rmtree(os.path.splitext(clip)[0], ignore_errors=True)
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url), headers=hdr, json=out, cert=cert,
-                             verify=False, timeout=15)
-        log.info("segment-video: %s -> %s", len(out.get("results", [])) if "results" in out
-                 else out["error"], resp.status_code)
+        resp = requests.post(url, headers=hdr, json=out, cert=cert, verify=False, timeout=15)
+        log.info("segment-video %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-video POST failed: %r", e)
+        log.warning("segment-video %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 def _segment_image(console_host, mac_nosep, task_body):
@@ -1986,15 +2166,15 @@ def _segment_image(console_host, mac_nosep, task_body):
                 os.remove(path)
             except OSError:
                 pass
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url),
-                             headers=_callback_headers(mac_nosep), json=out,
+        resp = requests.post(url, headers=_callback_headers(mac_nosep), json=out,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("segment-image: %s -> %s",
-                 len(out.get("results", [])) if "results" in out else out["error"],
+        log.info("segment-image %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
                  resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-image POST failed: %r", e)
+        log.warning("segment-image %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 # requestAi's visionToLanguage target (Protect M/490990:11).
@@ -2065,9 +2245,12 @@ def _on_demand_summary(console_host, mac_nosep, task_body):
                              headers={**_callback_headers(mac_nosep),
                                       "Content-Type": "application/json"},
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:300])
+        log.info("on-demand summary %s: POST %s -> %s: %s",
+                 _result_ids(res_url, payload.get("eventId")), url, resp.status_code,
+                 resp.text[:300])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("on-demand summary %s: POST %s failed: %r",
+                    _result_ids(res_url, payload.get("eventId")), url, e)
 
 
 def _video_objects(body, frames):
@@ -2177,10 +2360,12 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s [%s] -> %s: %s", url, ", ".join(files), resp.status_code,
+        log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
+                 _result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
                  resp.text[:2000])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("recognizeKeyFrames %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
 
 
 def _watch_for_reconnect(ws, this_connection_token, stop_event, poll_interval=2.0):
@@ -2343,8 +2528,10 @@ def _consume(ws, device_info):
                 reply_head.update(errorCode=error.code, error=error.message)
             reply = pack_message(reply_head, reply_body)
             ws.send(reply)
-            log.info(">>> replied to action=%s id=%s body=%s",
-                     head.get("action"), head["id"], reply_body)
+            log.info(">>> replied to action=%s id=%s errorCode=%s body=%s",
+                     head.get("action"), head["id"], reply_head["errorCode"],
+                     f"<{len(reply_body)} bytes>" if isinstance(reply_body, (bytes, bytearray))
+                     else reply_body)
         if _reset_pending.is_set():
             _reset_pending.clear()
             log.info("closing ucp4 connection after %s", head.get("action"))
@@ -2372,7 +2559,7 @@ def advanced_alarm_gaps(env=None):
     built-in list is a safe subset) and the nl-search socket (NL_PARSE)."""
     env = os.environ if env is None else env
     missing = []
-    if not _truthy(env.get("DIYKEY_CLIP")):
+    if not clip_embed.enabled(env):
         missing.append("DIYKEY_CLIP=1")
     if not (env.get("DIYKEY_RAM_MODEL") or "").strip():
         missing.append("DIYKEY_RAM_MODEL")
@@ -2414,6 +2601,7 @@ def main():
     paths = config.state_paths(STATE_DIR)
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
         paths["adopt_state"], paths["cert"], paths["key"])
+    clip_embed.CACHE_DIR = os.path.join(STATE_DIR, "openvino-cache")
 
     device_info = {
         "mac_nosep": config.resolve_mac(args.iface, args.mac, cfg).lower(),

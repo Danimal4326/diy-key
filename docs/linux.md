@@ -34,13 +34,16 @@ python3 -m venv ~/diykey-venv
 pip install -r diykey/requirements.txt
 # Optional AI stacks, only for the features you enable:
 # pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
+# pip install -r diykey/requirements-clip-openvino.txt  # DIYKEY_CLIP_MODEL (no torch)
 # pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
 # pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
+# pip install -r diykey/requirements-openvino.txt  # DIYKEY_ACCEL=openvino (Intel GPU)
 ```
 
 `onnxruntime` (RAM tags, verification) is a normal aarch64 wheel. `torch` + `open_clip_torch`
 live in `requirements-clip.txt` because they are large and CPU CLIP is slow; leave Find
-Anything off unless you want it on the board.
+Anything off unless you want it on the board. On x86-64, `DIYKEY_CLIP_MODEL` runs the same model
+through OpenVINO instead (CPU, or an Intel iGPU with `DIYKEY_CLIP_DEVICE=GPU`), without torch.
 
 ## PostgreSQL for AI results
 
@@ -84,6 +87,9 @@ sudo tee /path/to/diy-key/diykey/instances/main/diykey.env >/dev/null <<'EOF'
 DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # Find Anything (CLIP ViT-L/14 + the nl-search WebSocket). Optional, heavy.
 # DIYKEY_CLIP=1
+# Or the OpenVINO export of the same model (no torch); turns CLIP on by itself.
+# DIYKEY_CLIP_MODEL=/root/models/clip-vit-l-14-openvino
+# DIYKEY_CLIP_DEVICE=GPU   # Intel iGPU (needs Intel's GPU runtime); default CPU
 # DIYKEY_NL_SEARCH=1
 # DIYKEY_RAM_TAGS=/root/up/app/fixtures/ram_tags.csv
 # DIYKEY_FW_DIR=/root/diy-key-firmware
@@ -96,6 +102,13 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_FACE_ENHANCE_MODEL=/path/to/gfpgan_1.4.onnx
 # DIYKEY_VLM=transformers  # AI summary on Linux (mlx is macOS only); needs pip install transformers
 # DIYKEY_VLM_MODEL=/path/to/InternVL2.5-1B   # local checkpoint for transformers
+# DIYKEY_VLM=openai       # or a VLM server with an OpenAI-compatible chat endpoint:
+# DIYKEY_VLM_URL=http://127.0.0.1:8000/v3/chat/completions   # full URL (OVMS /v3, most others /v1)
+# DIYKEY_VLM_MODEL=<model name the server expects>
+# DIYKEY_ACCEL=openvino  # detector + RAM++ via OpenVINO; needs requirements-openvino.txt
+# DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
+# DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU
+# DIYKEY_REID_DEVICE=GPU  # re-ID on an Intel GPU via OpenVINO (pip install openvino), f32
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
 EOF

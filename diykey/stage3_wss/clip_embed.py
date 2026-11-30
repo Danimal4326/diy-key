@@ -11,6 +11,13 @@ Protect names. Like the AI Key's text encoder, short queries get "a photo of ".
 Off unless DIYKEY_CLIP=1 (torch + open_clip_torch installed; ~1.7 GB of weights
 on first use). Loaded once, used from several threads under a lock.
 
+DIYKEY_CLIP_MODEL, a directory with the OpenVINO export of the same model
+(scripts/model_export/export_clip.py: MANIFEST, the two IRs, open_clip's BPE vocab), runs CLIP
+without torch and turns CLIP on unless DIYKEY_CLIP says off. prepare_image() and clip_tokenizer
+reproduce open_clip's transform and tokenizer exactly.
+DIYKEY_CLIP_DEVICE picks CPU (default) or GPU (Intel iGPU); a device that fails falls back to
+CPU, and OpenVINO failing falls back to open_clip. DIYKEY_CLIP_FP16=1 runs the GPU in f16.
+
 DIYKEY_CLIP_FP16=1 (opt-in, MPS/CUDA only; CPU stays FP32) runs CLIP in FP16 from an FP16 copy
 of the same weights (DIYKEY_CLIP_FP16_WEIGHTS, default ~/.diy-key/models/<FP16_FILE>; written
 once from the FP32 checkpoint when missing, restart afterwards to drop that copy's memory). The
@@ -40,16 +47,27 @@ _model_key = None
 
 OPEN_CLIP_NAME = "ViT-L-14-quickgelu"
 FP16_FILE = "clip-ViT-L-14-quickgelu-openai-fp16.safetensors"
+MANIFEST = "manifest.json"
+# What prepare_image and clip_tokenizer implement; an export that differs is refused.
+OV_IMAGE_STEPS = {"resize": "shortest", "interpolation": "bicubic", "crop": "center",
+                  "mode": "RGB"}
+# Set by ucp4_client to <state dir>/openvino-cache; None compiles without a cache.
+CACHE_DIR = None
 
 
-def enabled():
-    return os.environ.get("DIYKEY_CLIP", "0").strip().lower() in ("1", "true", "yes", "on")
+def enabled(env=None):
+    """DIYKEY_CLIP=1, or DIYKEY_CLIP unset and DIYKEY_CLIP_MODEL set."""
+    env = os.environ if env is None else env
+    value = env.get("DIYKEY_CLIP")
+    if value is None:
+        return bool((env.get("DIYKEY_CLIP_MODEL") or "").strip())
+    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def fp16_wanted(device):
     """DIYKEY_CLIP_FP16=1 on a GPU device. CPU FP16 is slow and partly unsupported, so a CPU
     host keeps FP32 whatever the setting."""
-    return os.environ.get("DIYKEY_CLIP_FP16", "0") == "1" and device in ("mps", "cuda")
+    return os.environ.get("DIYKEY_CLIP_FP16", "0") == "1" and device in ("mps", "cuda", "GPU")
 
 
 def fp16_weights_path():
@@ -100,11 +118,108 @@ def _load_key():
         weights = os.path.getmtime(path) if os.path.exists(path) else None
     except OSError:
         weights = None
-    return (OPEN_CLIP_NAME, os.environ.get("DIYKEY_CLIP_FP16", "0"), weights)
+    return (OPEN_CLIP_NAME, os.environ.get("DIYKEY_CLIP_FP16", "0"), weights,
+            os.environ.get("DIYKEY_CLIP_MODEL"), os.environ.get("DIYKEY_CLIP_DEVICE"))
+
+
+def prepare_image(pil, size, mean, std):
+    """open_clip's eval transform (Resize shortest side, CenterCrop, ToTensor, Normalize) in
+    PIL/numpy: float32 [1, 3, size, size]."""
+    from PIL import Image
+    w, h = pil.size
+    # torchvision truncates the long side (int, not round); rounding changes pixels.
+    nw, nh = (size, int(size * h / w)) if w <= h else (int(size * w / h), size)
+    pil = pil.resize((nw, nh), Image.BICUBIC)
+    top, left = int(round((nh - size) / 2.0)), int(round((nw - size) / 2.0))
+    x = np.asarray(pil.crop((left, top, left + size, top + size)), np.float32) / 255.0
+    x = (x - np.asarray(mean, np.float32)) / np.asarray(std, np.float32)
+    return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
+
+
+class OpenVinoClip:
+    """The exported image and text encoders (DIYKEY_CLIP_MODEL), compiled by compile()."""
+
+    def __init__(self, path):
+        import json
+        import openvino as ov
+        import clip_tokenizer
+        with open(os.path.join(path, MANIFEST)) as f:
+            m = json.load(f)
+        image, text = m["image"], m["text"]
+        steps = {k: image.get(k) for k in OV_IMAGE_STEPS}
+        if int(m["embedding"]["dim"]) != DIM or steps != OV_IMAGE_STEPS \
+                or text.get("clean") != "lower":
+            raise ValueError(f"{path}: unsupported export (dim {m['embedding']['dim']}, "
+                             f"image {steps}, text clean {text.get('clean')!r})")
+        self.path, self.manifest = path, m
+        self.size, self.mean, self.std = int(image["size"]), image["mean"], image["std"]
+        self.tokenizer = clip_tokenizer.SimpleTokenizer(os.path.join(path, text["vocab"]),
+                                                        int(text["context_length"]))
+        self.core = ov.Core()
+
+    def compile(self, device):
+        core, m = self.core, self.manifest
+        kind = device.split(".")[0]
+        if not any(d.split(".")[0] == kind for d in core.available_devices):
+            raise RuntimeError(f"no {device} device in {core.available_devices}")
+        # Explicit f32: the CPU plugin defaults to bf16 on AMX/AVX512-BF16 hosts, the GPU to f16.
+        config = {"PERFORMANCE_HINT": "LATENCY",
+                  "INFERENCE_PRECISION_HINT": "f16" if fp16_wanted(kind) else "f32"}
+        if kind == "GPU":
+            # LOW lets a shared iGPU run the NVR detector first: its detections create the events.
+            supported = core.get_property(device, "SUPPORTED_PROPERTIES")
+            config.update({k: "LOW" for k in ("GPU_QUEUE_PRIORITY", "GPU_QUEUE_THROTTLE")
+                           if k in supported})
+            # GPU only: a 2-5 s compile loads in <1 s; a CPU cache costs ~0.8 GB to save ~0.5 s.
+            if CACHE_DIR:
+                config["CACHE_DIR"] = CACHE_DIR
+        encoders = {}
+        for name in ("image", "text"):
+            tower = m[name]
+            compiled = core.compile_model(os.path.join(self.path, tower["xml"]), device, config)
+            port = compiled.input(tower["input"])
+            encoders[name] = (compiled.create_infer_request(), port,
+                              port.get_element_type().to_dtype(), compiled.output(tower["output"]))
+        self._encoders = encoders
+        used = list(compiled.get_property("EXECUTION_DEVICES"))
+        precision = compiled.get_property("INFERENCE_PRECISION_HINT")
+        # A GPU model loaded from CACHE_DIR reports the hint as a str, a fresh compile as a Type.
+        precision = precision if isinstance(precision, str) else precision.to_string()
+        self.description = "OpenVINO %s (%s, %s%s)" % (
+            ",".join(used), core.get_property(used[0], "FULL_DEVICE_NAME"), precision,
+            "".join(f", {k}={v}" for k, v in config.items() if k.startswith("GPU_")))
+        return self
+
+    def _run(self, name, x):
+        request, port, dtype, out = self._encoders[name]
+        with _lock:
+            return request.infer({port: x.astype(dtype, copy=False)})[out].copy()
+
+    def image(self, pil):
+        return self._run("image", prepare_image(pil, self.size, self.mean, self.std))
+
+    def text(self, phrase):
+        return self._run("text", self.tokenizer([phrase]))
+
+
+def _load_openvino(path):
+    """OpenVinoClip compiled for DIYKEY_CLIP_DEVICE, else for the CPU; None when neither works."""
+    try:
+        clip = OpenVinoClip(path)
+    except Exception as e:  # noqa: BLE001 -- open_clip may still work
+        log.warning("CLIP: OpenVINO unavailable for %s (%r); trying open_clip", path, e)
+        return None
+    device = (os.environ.get("DIYKEY_CLIP_DEVICE") or "CPU").strip().upper()
+    for dev in dict.fromkeys((device, "CPU")):
+        try:
+            return clip.compile(dev)
+        except Exception as e:  # noqa: BLE001 -- the CPU or open_clip may still work
+            log.warning("CLIP: OpenVINO %s failed for %s (%r)", dev, path, e)
+    return None
 
 
 def _load():
-    """(model, preprocess, tokenizer, device), or None when unavailable."""
+    """An OpenVinoClip, or (model, preprocess, tokenizer, device); None when unavailable."""
     global _model, _model_key
     key = _load_key()
     with _lock:
@@ -113,9 +228,18 @@ def _load():
             _model = None
         if _model is None:
             _model_key = key
+            path = os.path.expanduser((os.environ.get("DIYKEY_CLIP_MODEL") or "").strip())
+            if path:
+                _model = _load_openvino(path)
+                if _model:
+                    log.info("CLIP ViT-L-14 (openai) loaded on %s from %s",
+                             _model.description, path)
+                    return _model
             try:
                 import open_clip
                 import torch
+                from core import config
+                torch.set_num_threads(config.torch_threads())
                 if torch.backends.mps.is_available():
                     device = "mps"
                 elif torch.cuda.is_available():
@@ -151,10 +275,12 @@ def image_embed(img_bgr):
     loaded = _load()
     if not loaded:
         return None
-    model, preprocess, _, device = loaded
-    import torch
     from PIL import Image
     pil = Image.fromarray(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB))
+    if isinstance(loaded, OpenVinoClip):
+        return _unit(loaded.image(pil))
+    model, preprocess, _, device = loaded
+    import torch
     with _lock, torch.no_grad():
         x = preprocess(pil).unsqueeze(0)
         feats = model.encode_image(x.to(device, next(model.parameters()).dtype))
@@ -168,11 +294,13 @@ def text_embed(text):
     loaded = _load()
     if not loaded:
         return None
-    model, _, tokenizer, device = loaded
-    import torch
     phrase = text.strip()
     if len(phrase.split()) < 3:
         phrase = "a photo of " + phrase
+    if isinstance(loaded, OpenVinoClip):
+        return _unit(loaded.text(phrase))
+    model, _, tokenizer, device = loaded
+    import torch
     with _lock, torch.no_grad():
         feats = model.encode_text(tokenizer([phrase]).to(device))
     return _unit(feats.float().cpu().numpy())

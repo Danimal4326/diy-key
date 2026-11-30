@@ -97,6 +97,16 @@ def load_config(path=None):
     return cfg
 
 
+def torch_threads(env=None):
+    """DIYKEY_TORCH_THREADS, else at most 8: torch's default of one thread per core collapses
+    when other models or containers share the CPU."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_TORCH_THREADS") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(8, os.cpu_count() or 1))
+
+
 def get_bool(cfg, key):
     return str(cfg.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
 
@@ -435,6 +445,25 @@ def pinned_fw_version(state_dir=None):
 
 def pin_fw_version(state_dir, version):
     atomic_write_json(fw_version_path(state_dir), {"version": version})
+
+
+def describe_prompts_path(state_dir=None):
+    return os.path.join(state_dir_path(state_dir), "describe_prompts.json")
+
+
+def read_describe_prompts(state_dir=None):
+    try:
+        with open(describe_prompts_path(state_dir)) as f:
+            record = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(record, dict) or not isinstance(record.get("configHash"), str):
+        return {}
+    return record
+
+
+def write_describe_prompts(state_dir, record):
+    atomic_write_json(describe_prompts_path(state_dir), record)
 
 
 def effective_fw_version(cfg, state_dir=None):
