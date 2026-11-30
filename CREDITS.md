@@ -16,3 +16,36 @@ plumbing imported from the sibling **pi-port** project (also by hutchx86) is:
 Those files carry `SPDX-License-Identifier: AGPL-3.0-or-later` and
 `Copyright (C) 2026 hutchx86`. The repository as a whole is licensed
 AGPL-3.0-or-later (see `LICENSE`); no vendor code or binaries are redistributed.
+
+## Third-party code
+
+`_build()` in `diykey/stage3_wss/reid_model.py` re-implements the OSNet-AIN x1.0 network of
+**torchreid** (KaiyangZhou/deep-person-reid, `torchreid/models/osnet_ain.py`), with the same
+module names so its published checkpoints load unchanged. torchreid is under the MIT licence:
+
+```
+MIT License
+
+Copyright (c) 2018 Kaiyang Zhou
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+The OSNet-AIN MSMT17 weights (Hugging Face `kaiyangzhou/osnet`, MIT) are downloaded by the user
+or by `scripts/model_export/export_osnet.py`; no weights are in this repository.
