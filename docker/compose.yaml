@@ -3,14 +3,16 @@
 # DIY-Key on a Linux x86-64 Docker host: the AI Key on its own LAN address, plus the PostgreSQL
 # + pgvector database a real AI Key carries. Setup and limits: docs/docker.md.
 #
+#   net       holds the key's own IP and fixed MAC on a macvlan network, because Protect
+#             discovers and identifies the device by them. diykey and postgres join its network
+#             namespace; it never restarts, so they survive each other's restarts.
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
-#             nl-search :7443, callbacks :7444. Own IP and fixed MAC on a macvlan network,
-#             because Protect discovers and identifies the device by them.
+#             nl-search :7443, callbacks :7444.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
 #             "unifi-protect" and migrates its AI-result schema there (confirmed live). Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
-#             diykey's network namespace and its /var/run/postgresql socket, over which diy-key
-#             applies the password Protect rotates to.
+#             diykey's /var/run/postgresql socket, over which diy-key applies the password
+#             Protect rotates to.
 #
 #   cp .env.example .env && cp diykey.env.example diykey.env   # then edit both
 #   openssl rand -hex 24 > pg_superuser.secret
@@ -21,6 +23,17 @@
 name: diy-key
 
 services:
+  net:
+    image: alpine:3.22
+    hostname: diy-key
+    restart: unless-stopped
+    init: true
+    command: ["tail", "-f", "/dev/null"]
+    mac_address: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+    networks:
+      lan:
+        ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
+
   diykey:
     build:
       context: ..
@@ -28,7 +41,10 @@ services:
       args:
         WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
     image: diy-key:local
-    hostname: diy-key
+    # Reboot and firmware update restart this container; a namespace of its own would leave
+    # postgres on a dead one.
+    network_mode: "service:net"
+    depends_on: [net]
     restart: unless-stopped
     init: true
     env_file: diykey.env
@@ -38,10 +54,6 @@ services:
       DIYKEY_DEVICE_ID: ${DIYKEY_DEVICE_ID:?set DIYKEY_DEVICE_ID in .env}
       DIYKEY_GUID: ${DIYKEY_GUID:?set DIYKEY_GUID in .env}
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
-    mac_address: ${DIYKEY_MAC}
-    networks:
-      lan:
-        ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
     volumes:
       - state:/state
       - pgsock:/var/run/postgresql
@@ -50,8 +62,8 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.0-pg17
     restart: unless-stopped
-    network_mode: "service:diykey"
-    depends_on: [diykey]
+    network_mode: "service:net"
+    depends_on: [net]
     environment:
       # Local superuser; Protect uses the role made by init/10-unifi-protect.sql.
       POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser

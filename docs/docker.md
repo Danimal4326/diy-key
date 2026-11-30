@@ -47,9 +47,10 @@ own address and a fixed MAC on the console's LAN: compose puts it on a **macvlan
 - The container runs as root (`run_all.py` scopes sockets to `eth0`) with Docker's default
   capabilities; it does not need `NET_ADMIN` or `privileged`.
 
-PostgreSQL shares the key's network namespace (`network_mode: service:diykey`), so `:5432` is on
-the key's address like on the real device. If you recreate the `diykey` container on its own,
-recreate `postgres` too (`docker compose up -d` does both).
+The key's address and MAC belong to a small `net` container that only holds the network
+namespace. `diykey` and PostgreSQL both join it (`network_mode: service:net`), so `:5432` is on the
+key's address like on the real device. `diykey` restarts itself on a reboot or firmware update
+from Protect; with the namespace held elsewhere, PostgreSQL stays reachable through that.
 
 ## Setup
 
