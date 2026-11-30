@@ -236,14 +236,14 @@ def _psql_path():
     return shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
 
 
-def _pg_password_plan(new_password):
-    """(argv, stdin) that gives role ``unifi-protect`` the password Protect rotated to, or
-    (None, reason) when this host has no reachable PostgreSQL.
+def _psql_cmd(database="postgres"):
+    """(argv, None) for psql as a superuser of this instance's PostgreSQL (``database``),
+    or (None, reason) when this host has no reachable PostgreSQL.
 
     macOS service: DIYKEY_PG_SOCKET=<instance>/pg, psql runs as the login user.
     Linux system PostgreSQL: none needed -- as root psql runs as the postgres OS user over
-    /var/run/postgresql, so peer auth lets it ALTER ROLE. DIYKEY_PG_USER overrides the OS
-    user (any user that can authenticate as a superuser works).
+    /var/run/postgresql, so peer auth works. DIYKEY_PG_USER overrides the OS user (any user
+    that can authenticate as a superuser works).
     """
     sock = os.environ.get("DIYKEY_PG_SOCKET")
     user = os.environ.get("DIYKEY_PG_USER")
@@ -252,7 +252,7 @@ def _pg_password_plan(new_password):
         user = user or "postgres"
     if not sock and not user:
         return None, "no DIYKEY_PG_SOCKET/DIYKEY_PG_USER"
-    cmd = [_psql_path(), "-d", "postgres", "-q", "-v", "ON_ERROR_STOP=1"]
+    cmd = [_psql_path(), "-d", database, "-q", "-v", "ON_ERROR_STOP=1"]
     if sock:
         cmd += ["-h", sock]
     runuser = shutil.which("runuser")
@@ -260,12 +260,74 @@ def _pg_password_plan(new_password):
         cmd = [runuser, "-u", user, "--"] + cmd
     elif user and user != "root":
         cmd += ["-U", user]
+    return cmd, None
+
+
+def _pg_password_plan(new_password):
+    """(argv, stdin) that gives role ``unifi-protect`` the password Protect rotated to, or
+    (None, reason) when this host has no reachable PostgreSQL (see _psql_cmd)."""
+    cmd, reason = _psql_cmd()
+    if cmd is None:
+        return None, reason
     # The password never goes in argv (it would show in ps): quoted as a SQL literal instead,
     # doubling embedded quotes, with backslash escapes off so it is stored verbatim.
     literal = "'" + new_password.replace("'", "''") + "'"
     sql = ("SET standard_conforming_strings = on;\n"
            f'ALTER ROLE "unifi-protect" PASSWORD {literal};\n')
     return cmd, sql
+
+
+PSQL_USAGE_TTL = 300.0
+_psql_usage_cache = {"at": None, "value": None}
+# Not pg_database_size alone: VACUUM keeps freed pages, so it would never drop after Protect's
+# clean-up at 0.8 and Protect would keep deleting.
+PSQL_USED_BYTES_SQL = (
+    "CREATE EXTENSION IF NOT EXISTS pg_freespacemap;\n"
+    "SELECT pg_database_size(current_database()) - COALESCE((SELECT sum(f.avail) FROM pg_class c "
+    "CROSS JOIN LATERAL pg_freespace(c.oid) f WHERE c.relkind IN ('r', 't', 'm', 'i') "
+    "AND c.relpersistence <> 't'), 0);\n")
+
+
+PSQL_BUDGET_MAX = 32e9
+
+
+def _psql_budget_bytes():
+    """Protect already trims to recording retention and 1.2M rows; this only has to stop a
+    small disk from filling first."""
+    raw = os.environ.get("DIYKEY_PSQL_BUDGET_GB", "").strip()
+    if raw:
+        try:
+            return float(raw) * 1e9
+        except ValueError:
+            log.warning("DIYKEY_PSQL_BUDGET_GB=%r is not a number; using the default", raw)
+    try:
+        st = os.statvfs(STATE_DIR or config.DEFAULT_STATE_DIR)
+        return min(PSQL_BUDGET_MAX, st.f_frsize * st.f_blocks / 4)
+    except OSError:
+        return PSQL_BUDGET_MAX
+
+
+def _psql_usage(now=None):
+    now = time.monotonic() if now is None else now
+    at = _psql_usage_cache["at"]
+    if at is not None and now - at < PSQL_USAGE_TTL:
+        return _psql_usage_cache["value"]
+    value = None
+    budget = _psql_budget_bytes()
+    cmd, _ = _psql_cmd("unifi-protect")
+    if cmd is not None and budget > 0:
+        try:
+            r = subprocess.run(cmd + ["-At"], input=PSQL_USED_BYTES_SQL,
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                used = int(r.stdout.strip().splitlines()[-1])
+                value = round(max(0.0, min(1.0, used / budget)), 4)
+            else:
+                log.debug("PsqlUsage: psql exited %d: %s", r.returncode, r.stderr.strip())
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+            log.debug("PsqlUsage: %r", e)
+    _psql_usage_cache.update(at=now, value=value)
+    return value
 
 
 def _apply_pg_password(new_password):
@@ -724,8 +786,7 @@ def handle_action(head, body, device_info):
         # the percentage by 100). Protect's UsageChart plots 100*value on a 0-100 axis
         # (unifi-protect-ui-internal vantage.js, `y:100*e.value`), so raw percentages pin the
         # graph at the top. Keep the reply fractions and do not add an NPU entry: CPU, GPU
-        # and Memory are the graph series, while the firmware's PsqlUsage/curTops entries are
-        # not implemented here. system_stats holds the cached block average.
+        # and Memory are the graph series. system_stats holds the cached block average.
         raw = collect_system_metrics()
         ram_total = raw["ram"].get("totalKilobytes")
         ram_avail = raw["ram"].get("availableKilobytes")
@@ -738,6 +799,9 @@ def handle_action(head, body, device_info):
             {"name": "GPU", "value": round((raw["gpu"]["load"] or 0.0) / 100, 4)},
             {"name": "Memory", "value": round(ram_used, 4)},
         ]
+        psql = _psql_usage()
+        if psql is not None:
+            metrics.append({"name": "PsqlUsage", "value": psql})
         log.info("systemMetrics -> %s", metrics)
         reply = {"systemMetrics": metrics}
         ai_metrics = _ai_feature_metrics()

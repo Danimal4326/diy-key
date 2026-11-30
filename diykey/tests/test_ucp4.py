@@ -713,6 +713,86 @@ class TestPgPasswordPlan(unittest.TestCase):
         self.assertIn("PASSWORD 'a''b'", sql)
 
 
+class TestPsqlUsage(unittest.TestCase):
+    """systemMetrics PsqlUsage: Protect trims the key's ramDetections at >= 0.8."""
+
+    def setUp(self):
+        ucp4_client._psql_usage_cache.update(at=None, value=None)
+        self.addCleanup(ucp4_client._psql_usage_cache.update, at=None, value=None)
+
+    def _usage(self, stdout="32000000000\n", rc=0, budget="64", cmd=(["psql"], None), now=0.0):
+        run = mock.Mock(return_value=mock.Mock(returncode=rc, stdout=stdout, stderr="x"))
+        with mock.patch.dict(os.environ, {"DIYKEY_PSQL_BUDGET_GB": budget}), \
+                mock.patch.object(ucp4_client, "_psql_cmd", return_value=cmd), \
+                mock.patch.object(ucp4_client.subprocess, "run", run):
+            return ucp4_client._psql_usage(now=now), run
+
+    def test_used_bytes_over_budget(self):
+        value, run = self._usage()
+        self.assertEqual(value, 0.5)
+        # Asked in Protect's database, size minus reusable free space (falls after VACUUM).
+        sql = run.call_args.kwargs["input"]
+        self.assertIn("pg_freespace", sql)
+        self.assertIn("pg_database_size(current_database())", sql)
+
+    def test_runs_in_protects_database(self):
+        cmd = mock.Mock(return_value=(["psql"], None))
+        with mock.patch.object(ucp4_client, "_psql_cmd", cmd), \
+                mock.patch.object(ucp4_client.subprocess, "run",
+                                  return_value=mock.Mock(returncode=0, stdout="1\n", stderr="")):
+            ucp4_client._psql_usage(now=0.0)
+        cmd.assert_called_once_with("unifi-protect")
+
+    def test_last_line_is_the_value(self):
+        # psql -q still prints nothing for CREATE EXTENSION, but tolerate a leading line.
+        self.assertEqual(self._usage(stdout="CREATE EXTENSION\n16000000000\n")[0], 0.25)
+
+    def test_capped_at_one(self):
+        self.assertEqual(self._usage(stdout="900000000000\n")[0], 1.0)
+
+    def test_none_without_postgres_or_budget(self):
+        self.assertIsNone(self._usage(cmd=(None, "no DIYKEY_PG_SOCKET"))[0])
+        ucp4_client._psql_usage_cache.update(at=None)
+        self.assertIsNone(self._usage(budget="0")[0])
+        ucp4_client._psql_usage_cache.update(at=None)
+        self.assertIsNone(self._usage(rc=2)[0])
+
+    def _budget(self, env, disk_bytes=None):
+        st = mock.Mock(f_frsize=4096, f_blocks=(disk_bytes or 0) // 4096)
+        statvfs = (mock.Mock(return_value=st) if disk_bytes
+                   else mock.Mock(side_effect=OSError("no disk")))
+        clean = {k: v for k, v in os.environ.items() if k != "DIYKEY_PSQL_BUDGET_GB"}
+        clean.update(env)
+        with mock.patch.dict(os.environ, clean, clear=True), \
+                mock.patch.object(ucp4_client.os, "statvfs", statvfs):
+            return ucp4_client._psql_budget_bytes()
+
+    def test_default_budget_is_a_quarter_of_the_disk(self):
+        self.assertEqual(self._budget({}, disk_bytes=32 * 2**30), 8 * 2**30)
+
+    def test_default_budget_is_capped(self):
+        self.assertEqual(self._budget({}, disk_bytes=2 * 10**12), 32e9)
+        self.assertEqual(self._budget({}), 32e9)  # disk size unknown
+
+    def test_env_budget_wins(self):
+        self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "10"}, disk_bytes=32 * 2**30), 10e9)
+        self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "0"}, disk_bytes=32 * 2**30), 0)
+        with self.assertLogs("ucp4-client", "WARNING"):
+            self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "lots"},
+                                          disk_bytes=32 * 2**30), 8 * 2**30)
+
+    def test_cached_between_polls(self):
+        self._usage(now=100.0)
+        value, run = self._usage(stdout="0\n", now=100.0 + ucp4_client.PSQL_USAGE_TTL - 1)
+        self.assertEqual(value, 0.5)
+        run.assert_not_called()
+
+    def test_system_metrics_reports_it(self):
+        with mock.patch.object(ucp4_client, "_psql_usage", return_value=0.81):
+            reply = ucp4_client.handle_action({"action": "systemMetrics"}, {}, {})
+        self.assertIn({"name": "PsqlUsage", "value": 0.81}, reply["systemMetrics"])
+
+
 class TestTaggerConfig(unittest.TestCase):
     def test_missing_model_is_reported_once(self):
         clean = {k: v for k, v in os.environ.items() if k != "DIYKEY_RAM_MODEL"}
