@@ -15,7 +15,8 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Licence plates | yes | fast-alpr, models fetched at build time |
 | RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
-| Find Anything (CLIP), AI summary (VLM), face enhancement | no | no torch / VLM / GFPGAN in the image; summary and enhancement are hidden from Protect in the example settings |
+| Find Anything (CLIP), face enhancement | no | no torch / GFPGAN in the image; enhancement is hidden from Protect in the example settings |
+| AI summary (VLM) | optional | a second container on an Intel GPU: [AI Summary (VLM)](#ai-summary-vlm); otherwise hidden from Protect |
 
 Everything runs on the CPU (onnxruntime), or the detector and RAM++ on an Intel GPU: see
 [Intel GPU (OpenVINO)](#intel-gpu-openvino).
@@ -31,6 +32,9 @@ docker/
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
+├── compose.vlm.yaml         # optional: AI Summary (VLM) server on the Intel GPU
+├── fetch-vlm.sh             # downloads and checks its model
+├── vlm/                     # its OVMS graph and the model's checksums
 └── init/10-unifi-protect.sql
 ```
 
@@ -181,6 +185,68 @@ docker compose up -d --build         # after git pull
 
 Roll back: remove the AI Key in Protect, then `docker compose down`. `down -v` also deletes the
 database and the adopted identity; the next start is a new device that must be adopted again.
+
+## AI Summary (VLM)
+
+Protect shows an AI Summary on each event: a sentence about one still of it. diy-key writes it
+with a vision-language model, which in Docker runs in a second container: OpenVINO Model Server
+(OVMS) with OpenVINO's int4 export of Qwen3-VL-2B-Instruct, on the host's Intel GPU.
+`compose.vlm.yaml` adds it:
+
+- `vlm` joins the key's network namespace, like `postgres`, but listens on `127.0.0.1:8000`
+  only: nothing on the LAN, the console included, can reach it.
+- diykey sends each still as a 448 px JPEG to `/v3/chat/completions` (OpenAI chat format), with
+  `DIYKEY_VLM=openai`, `DIYKEY_VLM_URL` and `DIYKEY_VLM_MODEL` set by the override.
+- It runs at low GPU queue priority, so a detector on the same GPU (Frigate, for example) is
+  served first.
+- Compiled GPU kernels are kept in the `vlm-cache` volume (1.7 GB), so only the first start
+  compiles.
+
+**Host.** An Intel GPU bound to `i915` or `xe`, which gives it a render node `/dev/dri/renderD*`.
+Find the Intel one (vendor `0x8086`) and its group, and pass in only that node (a second GPU,
+NVIDIA for example, has its own node; leave it out):
+
+```bash
+for d in /sys/class/drm/renderD*; do echo "$d $(cat $d/device/vendor)"; done
+stat -c %g /dev/dri/renderD128
+```
+
+**Turn it on.** Fetch the model (1.7 GB, into `docker/models/Qwen3-VL-2B-Instruct-int4-ov`):
+
+```bash
+cd docker
+./fetch-vlm.sh
+```
+
+It downloads a pinned revision from Hugging Face and checks every file against
+`vlm/Qwen3-VL-2B-Instruct-int4-ov.sha256`; run again, it fetches only files that do not match.
+The model is not in the image or the repository. To keep it elsewhere, pass the folder
+(`./fetch-vlm.sh /srv/models/qwen3-vl`) and set the same one as `DIYKEY_VLM_DIR` in `.env`.
+Then in `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.vlm.yaml
+DIYKEY_RENDER_DEVICE=/dev/dri/renderD128
+DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render group
+```
+
+and `docker compose up -d`. `docker compose logs -f vlm` shows the model load.
+
+**Cost**, measured on a Core Ultra 9 285K (Arrow Lake iGPU):
+
+| | |
+|---|---|
+| Memory | about 2.5 GB of system RAM while running (0.6 GB process, 1.9 GB GPU buffers); about 4.4 GB while the first start compiles |
+| Start | 12 s the first time, 2.4 s with the compile cache |
+| Summary | 0.8-1.1 s per still, the first after a start about 1.4 s; 1.6-1.9 s while a detector keeps the GPU busy |
+
+**Turn it off.** Drop `compose.vlm.yaml` from `COMPOSE_FILE` and `docker compose up -d
+--remove-orphans`. diykey then falls back to `DIYKEY_VLM=off` from `diykey.env` and does not
+advertise AI Summary to Protect. `docker volume rm diy-key_vlm-cache` frees the compile cache.
+
+**Licences.** Qwen3-VL-2B-Instruct is Apache-2.0 (Alibaba Qwen), as is OpenVINO's export of it
+and OpenVINO Model Server (Intel). Both are fetched from their publishers; neither is
+redistributed here.
 
 ## Tests
 
