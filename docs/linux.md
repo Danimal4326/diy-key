@@ -36,6 +36,7 @@ pip install -r diykey/requirements.txt
 # pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
 # pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
 # pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
+# pip install -r diykey/requirements-openvino.txt  # DIYKEY_ACCEL=openvino (Intel GPU)
 ```
 
 `onnxruntime` (RAM tags, verification) is a normal aarch64 wheel. `torch` + `open_clip_torch`
@@ -96,6 +97,8 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_FACE_ENHANCE_MODEL=/path/to/gfpgan_1.4.onnx
 # DIYKEY_VLM=transformers  # AI summary on Linux (mlx is macOS only); needs pip install transformers
 # DIYKEY_VLM_MODEL=/path/to/InternVL2.5-1B   # local checkpoint for transformers
+# DIYKEY_ACCEL=openvino  # detector + RAM++ via OpenVINO; needs requirements-openvino.txt
+# DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
 EOF
