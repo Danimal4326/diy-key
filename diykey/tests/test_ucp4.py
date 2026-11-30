@@ -2052,5 +2052,95 @@ class TestNlSearchReply(unittest.TestCase):
                          "https://10.0.0.5:7444/internal/image/i1")
 
 
+class TestReplyLog(unittest.TestCase):
+    """The reply line a log reader counts error replies from (census.py reads action=(\\S+))."""
+
+    def _replied(self, action, device=None):
+        frames = [ucp4_client.pack_message({"type": "request", "action": action, "id": "r1"}, {})]
+        ws = mock.Mock(send=lambda _b: None)
+        ws.__iter__ = lambda self: iter(frames)
+        with self.assertLogs("ucp4-client", "INFO") as cm, \
+                mock.patch.object(ucp4_client, "collect_system_metrics", return_value={}):
+            ucp4_client._consume(ws, device or {})
+        return [m.split(":", 2)[2] for m in cm.output if ">>> replied" in m]
+
+    def test_success_has_error_code_zero(self):
+        self.assertEqual(self._replied("locate"),
+                         [">>> replied to action=locate id=r1 errorCode=0 body={}"])
+
+    def test_error_reply_carries_its_code(self):
+        self.assertEqual(self._replied("bogus"),
+                         [">>> replied to action=bogus id=r1 errorCode=-95 body={}"])
+
+    def test_binary_body_is_logged_as_a_size(self):
+        [line] = self._replied("getSupportInfo", dict(TestSupportInfo.DEVICE))
+        self.assertRegex(line, r"^>>> replied to action=getSupportInfo id=r1 errorCode=0 "
+                               r"body=<\d+ bytes>$")
+
+
+class TestResultPostLog(unittest.TestCase):
+    def setUp(self):
+        self.post = mock.Mock(return_value=mock.Mock(status_code=200, text="ok"))
+        p = mock.patch.object(ucp4_client.requests, "post", self.post)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _info(self, fn, *args):
+        with self.assertLogs("ucp4-client", "INFO") as cm:
+            fn("10.0.0.5", "fcecdaaabbcc", *args)
+        return [m.split(":", 2)[2] for m in cm.output if "POST" in m]
+
+    def test_recognize(self):
+        lines = self._info(ucp4_client._post_recognize_result,
+                           "/internal/aiprocessors/recognize-anything", "cam1", "ev1",
+                           {"description": "a person"})
+        self.assertEqual(lines, ["recognizeKeyFrames task=- event=ev1: POST "
+                                 "https://10.0.0.5:7444/internal/aiprocessors/recognize-anything"
+                                 " [ram] -> 200: ok"])
+
+    def test_describe_takes_the_task_from_res_url(self):
+        task = {"resUrl": "/internal/aiprocessors/descriptions/t1",
+                "payload": {"camera": "cam1", "event": "ev1", "pass": "close"}}
+        with mock.patch.object(ucp4_client, "STATE_DIR", "/tmp/x"), \
+                mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=False):
+            lines = self._info(ucp4_client._handle_describe, task)
+        self.assertEqual(lines, ["describe task=t1 event=ev1 pass=close: POST "
+                                 "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1"
+                                 " -> 200: ok"])
+
+    def test_embeddings_takes_the_task_from_res_url(self):
+        task = {"resUrl": "/internal/aiprocessors/embeddings/t9",
+                "payload": {"camera": "cam1", "event": "ev1",
+                            "images": [{"objectId": "o1", "thumbnailId": "i1"}]}}
+        with mock.patch.object(ucp4_client.reid_model, "enabled", return_value=False):
+            lines = self._info(ucp4_client._handle_generate_embeddings, task)
+        self.assertEqual(lines, ["generateEmbeddings task=t9 event=ev1: 0 embedded, 1 failed: "
+                                 "POST https://10.0.0.5:7444/internal/aiprocessors/embeddings/t9"
+                                 " -> 200"])
+
+    def test_request_ai_names_the_event_of_its_params(self):
+        task = {"resUrl": "/internal/aiprocessors/x",
+                "targetUri": ":7788/v1/models/second_verifier_mlabel/inference",
+                "payload": {"action": "classify", "params": {"event": "ev1"}}}
+        with mock.patch.object(ucp4_client, "_verify_from_clip", return_value=None):
+            [line] = self._info(ucp4_client._post_request_ai_result, task)
+        self.assertTrue(line.startswith("RequestAI second_verifier_mlabel task=- event=ev1: "
+                                        "POST "), line)
+
+    def test_failed_post_keeps_the_ids(self):
+        self.post.side_effect = ucp4_client.requests.ConnectionError("down")
+        with self.assertLogs("ucp4-client", "WARNING") as cm:
+            ucp4_client._post_recognize_result("10.0.0.5", "fec", "/r", "cam1", "ev1",
+                                               {"description": "a person"})
+        self.assertIn("recognizeKeyFrames task=- event=ev1: POST https://10.0.0.5:7444/r failed",
+                      cm.output[0])
+
+    def test_task_id_ignores_a_query_string(self):
+        self.assertEqual(ucp4_client._result_ids("/internal/aiprocessors/embeddings/t9?x=1", "e"),
+                         "task=t9 event=e")
+        self.assertEqual(ucp4_client._result_ids("/internal/aiprocessors/image/enhanced"),
+                         "task=- event=-")
+
+
 if __name__ == "__main__":
     unittest.main()

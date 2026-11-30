@@ -1014,9 +1014,12 @@ def _post_request_ai_result(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=response_body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:2000])
+        log.info("RequestAI %s %s: POST %s -> %s: %s", model_name,
+                 _result_ids(res_url, params.get("event")), url, resp.status_code,
+                 resp.text[:2000])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("RequestAI %s %s: POST %s failed: %r", model_name,
+                    _result_ids(res_url, params.get("event")), url, e)
 
 
 def _handle_fast_reverification(console_host, mac_nosep, body):
@@ -1086,9 +1089,11 @@ def _handle_fast_reverification(console_host, mac_nosep, body):
     try:
         resp = requests.post(url, headers=headers, files=files, cert=cert, verify=False,
                              timeout=30)
-        log.info("POST %s [reverification] -> %s: %s", url, resp.status_code, resp.text[:500])
+        log.info("fastReverification %s: POST %s [reverification] -> %s: %s",
+                 _result_ids(res_url, event_id), url, resp.status_code, resp.text[:500])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("fastReverification %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
 
 
 _tagger = None
@@ -1664,6 +1669,13 @@ def _abs_url(console_host, url):
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{url}"
 
 
+def _result_ids(res_url=None, event=None):
+    """'task=<id> event=<id>' for a result POST log line, '-' for what is not known."""
+    # Of Protect's result routes only descriptions/:taskId and embeddings/:taskId name the task.
+    m = re.search(r"/(?:descriptions|embeddings)/([^/?#]+)", str(res_url or ""))
+    return f"task={m.group(1) if m else '-'} event={event or '-'}"
+
+
 def _handle_enhance_image(console_host, mac_nosep, body):
     """enhanceImage: fetch reqUrl (the face JPEG), enhance it, upload to resUrl.
 
@@ -1689,7 +1701,8 @@ def _handle_enhance_image(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObject": (None, str(obj), "text/plain"),
     }
-    _post_enhanced("enhanceImage", obj, console_host, mac_nosep, res_url, files, original, jpeg)
+    _post_enhanced("enhanceImage", f"object={obj}", console_host, mac_nosep, res_url, files,
+                   original, jpeg)
 
 
 def _fetch_and_enhance(console_host, mac_nosep, req_url, name):
@@ -1716,11 +1729,11 @@ def _post_enhanced(kind, ident, console_host, mac_nosep, res_url, files, origina
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("%s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, ident,
-                 "enhanced" if jpeg is not original else "original", len(original), len(jpeg),
-                 url, resp.status_code, resp.text[:300])
+        log.info("%s %s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, _result_ids(res_url),
+                 ident, "enhanced" if jpeg is not original else "original", len(original),
+                 len(jpeg), url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("%s POST %s failed: %r", kind, url, e)
+        log.warning("%s %s: POST %s failed: %r", kind, _result_ids(res_url), url, e)
 
 
 def _handle_enhance_image_group(console_host, mac_nosep, body):
@@ -1753,8 +1766,8 @@ def _handle_enhance_image_group(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObjectGroup": (None, str(group), "text/plain"),
     }
-    _post_enhanced("enhanceImageGroup", group, console_host, mac_nosep, res_url, files,
-                   original, jpeg)
+    _post_enhanced("enhanceImageGroup", f"group={group}", console_host, mac_nosep, res_url,
+                   files, original, jpeg)
 
 
 # Deep Understanding targets (Protect M/851272:196-255).
@@ -1860,10 +1873,11 @@ def _handle_describe(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("describe %s/%s: POST %s -> %s: %s", body["event"], body["pass"], url,
-                 resp.status_code, resp.text[:300])
+        log.info("describe %s pass=%s: POST %s -> %s: %s", _result_ids(res_url, body["event"]),
+                 body["pass"], url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("describe POST %s failed: %r", url, e)
+        log.warning("describe %s: POST %s failed: %r", _result_ids(res_url, body["event"]), url,
+                    e)
 
 
 def _handle_generate_embeddings(console_host, mac_nosep, task_body):
@@ -1908,10 +1922,12 @@ def _handle_generate_embeddings(console_host, mac_nosep, task_body):
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=hdr, json=body, cert=cert, verify=False, timeout=15)
-        log.info("generateEmbeddings: %d embedded, %d failed: POST %s -> %s",
-                 len(embeddings), len(failed), url, resp.status_code)
+        log.info("generateEmbeddings %s: %d embedded, %d failed: POST %s -> %s",
+                 _result_ids(res_url, body["event"]), len(embeddings), len(failed), url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("generateEmbeddings POST %s failed: %r", url, e)
+        log.warning("generateEmbeddings %s: POST %s failed: %r",
+                    _result_ids(res_url, body["event"]), url, e)
 
 
 SEGMENT_MIN_CONF = 0.5  # trt_engine.py segment(conf_threshold=0.5)
@@ -1977,13 +1993,14 @@ def _segment_video(console_host, mac_nosep, task_body):
                 except OSError:
                     pass
             shutil.rmtree(os.path.splitext(clip)[0], ignore_errors=True)
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url), headers=hdr, json=out, cert=cert,
-                             verify=False, timeout=15)
-        log.info("segment-video: %s -> %s", len(out.get("results", [])) if "results" in out
-                 else out["error"], resp.status_code)
+        resp = requests.post(url, headers=hdr, json=out, cert=cert, verify=False, timeout=15)
+        log.info("segment-video %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-video POST failed: %r", e)
+        log.warning("segment-video %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 def _segment_image(console_host, mac_nosep, task_body):
@@ -2019,15 +2036,15 @@ def _segment_image(console_host, mac_nosep, task_body):
                 os.remove(path)
             except OSError:
                 pass
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url),
-                             headers=_callback_headers(mac_nosep), json=out,
+        resp = requests.post(url, headers=_callback_headers(mac_nosep), json=out,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("segment-image: %s -> %s",
-                 len(out.get("results", [])) if "results" in out else out["error"],
+        log.info("segment-image %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
                  resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-image POST failed: %r", e)
+        log.warning("segment-image %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 # requestAi's visionToLanguage target (Protect M/490990:11).
@@ -2098,9 +2115,12 @@ def _on_demand_summary(console_host, mac_nosep, task_body):
                              headers={**_callback_headers(mac_nosep),
                                       "Content-Type": "application/json"},
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:300])
+        log.info("on-demand summary %s: POST %s -> %s: %s",
+                 _result_ids(res_url, payload.get("eventId")), url, resp.status_code,
+                 resp.text[:300])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("on-demand summary %s: POST %s failed: %r",
+                    _result_ids(res_url, payload.get("eventId")), url, e)
 
 
 def _video_objects(body, frames):
@@ -2210,10 +2230,12 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s [%s] -> %s: %s", url, ", ".join(files), resp.status_code,
+        log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
+                 _result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
                  resp.text[:2000])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("recognizeKeyFrames %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
 
 
 def _watch_for_reconnect(ws, this_connection_token, stop_event, poll_interval=2.0):
@@ -2376,8 +2398,8 @@ def _consume(ws, device_info):
                 reply_head.update(errorCode=error.code, error=error.message)
             reply = pack_message(reply_head, reply_body)
             ws.send(reply)
-            log.info(">>> replied to action=%s id=%s body=%s",
-                     head.get("action"), head["id"],
+            log.info(">>> replied to action=%s id=%s errorCode=%s body=%s",
+                     head.get("action"), head["id"], reply_head["errorCode"],
                      f"<{len(reply_body)} bytes>" if isinstance(reply_body, (bytes, bytearray))
                      else reply_body)
         if _reset_pending.is_set():
