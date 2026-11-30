@@ -2372,7 +2372,7 @@ def advanced_alarm_gaps(env=None):
     built-in list is a safe subset) and the nl-search socket (NL_PARSE)."""
     env = os.environ if env is None else env
     missing = []
-    if not _truthy(env.get("DIYKEY_CLIP")):
+    if not clip_embed.enabled(env):
         missing.append("DIYKEY_CLIP=1")
     if not (env.get("DIYKEY_RAM_MODEL") or "").strip():
         missing.append("DIYKEY_RAM_MODEL")
@@ -2414,6 +2414,7 @@ def main():
     paths = config.state_paths(STATE_DIR)
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
         paths["adopt_state"], paths["cert"], paths["key"])
+    clip_embed.CACHE_DIR = os.path.join(STATE_DIR, "openvino-cache")
 
     device_info = {
         "mac_nosep": config.resolve_mac(args.iface, args.mac, cfg).lower(),
