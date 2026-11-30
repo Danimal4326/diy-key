@@ -17,7 +17,9 @@ Inputs come from open_clip's own preprocess and tokenizer.
 
 Writes clip-vit-l-14-image.{xml,bin} (~610 MB), clip-vit-l-14-text.{xml,bin} (~250 MB),
 open_clip's BPE vocabulary bpe_simple_vocab_16e6.txt.gz and manifest.json (preprocessing,
-tokenizer, input/output names, sha256 of each file); keep them in one folder. Needs the packages
+tokenizer, input/output names, sha256 of each file); keep them in one folder. Beside them go the
+MIT notices: CLIP-LICENSE, OpenAI's (the weights and the vocabulary; github.com/openai/CLIP at
+d05afc4), and OPEN_CLIP-LICENSE, copied from the installed open_clip_torch. Needs the packages
 in requirements-clip.txt beside this script (see README.md), a 1.7 GB download and about 6 GB
 of RAM.
 """
@@ -63,6 +65,29 @@ QUERIES = [
     "a man in a long black coat", "a man wearing sunglasses", "a person in a patterned jacket",
     "a photo of a truck", "a photo of a bicycle", "a photo of a cat", "a photo of night",
 ]
+OPENAI_LICENSE = """MIT License
+
+Copyright (c) 2021 OpenAI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+"""
 TOWERS = {"image": ("pixel_values", [-1, 3, 224, 224], "float32"),
           "text": ("input_ids", [-1, 77], "int64")}
 
@@ -127,6 +152,11 @@ def main():
     ap.add_argument("work_dir", help="for the weights (reused on a rerun) and the export")
     ap.add_argument("out_dir")
     args = ap.parse_args()
+
+    licence = [f for f in importlib.metadata.distribution("open_clip_torch").files or ()
+               if f.name == "LICENSE"]
+    if len(licence) != 1:
+        sys.exit(f"open_clip_torch's LICENSE not found in its metadata ({licence})")
 
     os.makedirs(args.work_dir, exist_ok=True)
     weights = fetch(WEIGHTS, os.path.join(args.work_dir, "open_clip_model.safetensors"),
@@ -196,10 +226,15 @@ def main():
         json.dump(manifest, f, indent=1)
         f.write("\n")
 
+    with open(os.path.join(stage, "CLIP-LICENSE"), "w", encoding="utf-8", newline="") as f:
+        f.write(OPENAI_LICENSE)
+    shutil.copyfile(licence[0].locate(), os.path.join(stage, "OPEN_CLIP-LICENSE"))
+
     os.makedirs(args.out_dir, exist_ok=True)
-    for name in (*files, "manifest.json"):
+    for name in (*files, "manifest.json", "CLIP-LICENSE", "OPEN_CLIP-LICENSE"):
         shutil.move(os.path.join(stage, name), os.path.join(args.out_dir, name))
-    print(f"wrote {', '.join(files)} and manifest.json to {args.out_dir}")
+    print(f"wrote {', '.join(files)}, manifest.json, CLIP-LICENSE and OPEN_CLIP-LICENSE to "
+          f"{args.out_dir}")
 
 
 if __name__ == "__main__":

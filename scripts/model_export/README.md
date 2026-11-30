@@ -11,8 +11,8 @@ writing anything. Use the output on Linux, macOS or the Orange Pi.
 |---|---|---|---|
 | `export_yolov9.py` | `yolov9-s-320.onnx` (~28 MB): COCO detector for RAM tags, Second Stage Verification, retroactive processing | `DIYKEY_RAM_MODEL` | GPL-3.0 (WongKinYiu/yolov9) |
 | `export_ram_plus.py` | `ram_plus.onnx` (~1.85 GB) + `ram_plus_tags.txt` + `ram_plus_thresholds.txt`: optional RAM++ tags (clothing, gender, vehicle body...) | `DIYKEY_RAM_PLUS_MODEL` | Apache-2.0 (xinyu1205/recognize-anything) |
-| `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json`: CLIP ViT-L/14 for Find Anything without torch | not loaded by diy-key yet | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
-| `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
+| `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json` + `CLIP-LICENSE` + `OPEN_CLIP-LICENSE`: CLIP ViT-L/14 for Find Anything without torch | not loaded by diy-key yet | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
+| `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json` + `OSNET-LICENSE`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
 | `export_gfpgan.py` | `gfpgan_1.4.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.4 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
 
 ## Setup
@@ -76,7 +76,9 @@ ten fixed queries: cosine at least 0.9999 for every embedding, and the same best
 crop and best crop for each query. The script reads `rknn_convert/bus.jpg` from the repository,
 so run it from a checkout. Its log shows a legacy-exporter `DeprecationWarning` and an
 `aten::index` warning about negative indices; the index there is the end-of-text position, never
-negative. Expect about 6 GB of RAM and a minute of CPU.
+negative. Expect about 6 GB of RAM and a minute of CPU. Keep `CLIP-LICENSE` (OpenAI's MIT
+notice, for the weights and the vocabulary) and `OPEN_CLIP-LICENSE` (open_clip's, copied from the
+installed package) with the model.
 
 **OSNet** is the person re-ID network as diy-key's own `diykey/stage3_wss/reid_model.py` builds
 it (`_build()`), with the MSMT17 weights from Hugging Face `kaiyangzhou/osnet` at a pinned
@@ -88,7 +90,8 @@ sha256), the package versions, the preprocessing, the input and output, and the 
 Nothing is written unless onnxruntime on the CPU matches torch fp32 on three people cropped from
 `rknn_convert/bus.jpg` and five seeded random crops, one at a time and as a batch of 8: cosine at
 least 0.99999 and L2 difference at most 0.01 for every crop, and the three people's pairwise
-similarities in the same order. It uses at most 8 threads and takes a few seconds.
+similarities in the same order. It uses at most 8 threads and takes a few seconds. Keep
+`OSNET-LICENSE` (torchreid's MIT notice; its author published the weights) with the model.
 
 **GFPGAN v1.4** is the "clean" architecture (no compiled CUDA ops) from the repository at tag
 v1.3.8 with the `GFPGANv1.4.pth` release weights, exported to one ONNX file (opset 18):
