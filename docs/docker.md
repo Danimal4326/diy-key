@@ -26,6 +26,7 @@ docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
 ├── Dockerfile.dockerignore  # only diykey/ and scripts/model_export/ go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
+├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
 └── init/10-unifi-protect.sql
@@ -62,7 +63,7 @@ docker compose logs -f diykey
 
 Then click **Adopt** on the `AI Key` in Protect.
 
-`.env`, `diykey.env`, `pg_superuser.secret` and `models/` are git-ignored.
+`.env`, `diykey.env`, `pg_superuser.secret`, `models/` and `pg-ssl/` are git-ignored.
 
 **Identity.** Set `DIYKEY_MAC` (Ubiquiti OUI `FC:EC:DA` plus three bytes unique on your LAN),
 `DIYKEY_DEVICE_ID` and `DIYKEY_GUID` (two `uuidgen` values) once. Protect pins them, and the TLS
@@ -70,11 +71,27 @@ keypair in the `state` volume, at adoption: do not change them or drop the volum
 
 **PostgreSQL.** `init/10-unifi-protect.sql` creates the `unifi-protect` superuser role and
 database the console expects, with the real device's default password, on the first start of an
-empty volume. Protect connects over SSL (a self-signed certificate is made on first start; the
-console does not check it), runs its own schema migration and later rotates the password;
-DIY-Key applies the new one as OS user `postgres` over the shared `/var/run/postgresql` socket.
-`pg_superuser.secret` is the local `postgres` superuser's password; the image's default
-`pg_hba.conf` accepts password logins from any address, so keep it strong.
+empty volume. Protect connects over SSL, runs its own schema migration and later rotates the
+password; DIY-Key applies the new one as OS user `postgres` over the shared
+`/var/run/postgresql` socket.
+
+Access matches upstream's `scripts/diykey_pg_init.sh`. On every start, `pg-entrypoint.sh` sets
+`ssl = on` and writes `pg_hba.conf` from `DIYKEY_CONSOLE_HOST`:
+
+```
+local   all            all                          trust          # diy-key, over the shared socket
+hostssl unifi-protect  unifi-protect  <console>/32  scram-sha-256  # Protect, SSL only
+```
+
+Nothing else is admitted over TCP: no connection without SSL, from another address, to another
+database, or as the `postgres` superuser (`pg_superuser.secret` is then only the local
+superuser's password, which the image requires). The file lives outside the data volume, so
+after changing `DIYKEY_CONSOLE_HOST` a `docker compose up -d` applies it.
+
+The console does not check the server certificate (confirmed live), so a self-signed one
+(`CN=diy-key`, 10 years) is made the first time the container starts, and again if the
+container is recreated. To use your own, put `server.crt` and `server.key` in `docker/pg-ssl/`
+(or the folder named by `DIYKEY_PG_SSL_DIR` in `.env`); they are copied in on every start.
 
 ## Models
 

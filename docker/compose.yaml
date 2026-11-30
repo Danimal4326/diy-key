@@ -7,7 +7,8 @@
 #             nl-search :7443, callbacks :7444. Own IP and fixed MAC on a macvlan network,
 #             because Protect discovers and identifies the device by them.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
-#             "unifi-protect" and migrates its AI-result schema there (confirmed live). It shares
+#             "unifi-protect" and migrates its AI-result schema there (confirmed live). Only
+#             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
 #             diykey's network namespace and its /var/run/postgresql socket, over which diy-key
 #             applies the password Protect rotates to.
 #
@@ -54,27 +55,16 @@ services:
     environment:
       # Local superuser; Protect uses the role made by init/10-unifi-protect.sql.
       POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser
+      # pg-entrypoint.sh admits only this address over TCP (SSL, role unifi-protect).
+      DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST}
     secrets: [pg_superuser]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - pgsock:/var/run/postgresql
       - ./init:/docker-entrypoint-initdb.d:ro
-    # Protect connects with SSL but does not check the certificate: make a self-signed one on
-    # first start.
-    entrypoint:
-      - bash
-      - -c
-      - |
-        set -e
-        d=/var/lib/postgresql/ssl
-        if [ ! -f "$$d/server.key" ]; then
-          mkdir -p "$$d"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=diy-key" \
-            -keyout "$$d/server.key" -out "$$d/server.crt" 2>/dev/null
-          chown -R postgres:postgres "$$d"; chmod 600 "$$d/server.key"
-        fi
-        exec docker-entrypoint.sh postgres -c listen_addresses='*' -c ssl=on \
-          -c ssl_cert_file="$$d/server.crt" -c ssl_key_file="$$d/server.key"
+      - ./pg-entrypoint.sh:/usr/local/bin/diykey-pg-entrypoint.sh:ro
+      - ${DIYKEY_PG_SSL_DIR:-./pg-ssl}:/etc/diy-key/pg-ssl:ro
+    entrypoint: ["bash", "/usr/local/bin/diykey-pg-entrypoint.sh"]
 
 secrets:
   pg_superuser:
