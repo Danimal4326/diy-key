@@ -19,6 +19,12 @@ AGPL-3.0-or-later (see `LICENSE`); no vendor code or binaries are redistributed.
 
 ## Third-party code
 
+Third-party code under its own licence:
+
+| File | Origin | Licence |
+|---|---|---|
+| `diykey/stage3_wss/clip_tokenizer.py` | `SimpleTokenizer` from open_clip 4.2.2 (`open_clip/tokenizer.py`), itself from OpenAI's CLIP; trimmed to encoding, numpy output, ftfy/regex optional | MIT, Copyright (c) 2021 OpenAI and (c) 2012-2021 Gabriel Ilharco et al.; notice kept in the file |
+
 `_build()` in `diykey/stage3_wss/reid_model.py` re-implements the OSNet-AIN x1.0 network of
 **torchreid** (KaiyangZhou/deep-person-reid, `torchreid/models/osnet_ain.py`), with the same
 module names so its published checkpoints load unchanged. torchreid is under the MIT licence:

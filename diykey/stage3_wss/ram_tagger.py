@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 import clip_embed
+import ov_session
 import reid_model
 
 log = logging.getLogger("diykey.ram")
@@ -205,8 +206,8 @@ class RamPlus:
     Next to the model: ram_plus_tags.txt (RAM++'s ram_tag_list.txt) and ram_plus_thresholds.txt
     (its ram_tag_list_threshold.txt, one per-class threshold per line; a tag is output when its
     probability exceeds its own threshold, not a global one). Lazy: the session loads on first use
-    (CoreML on Apple Silicon, else CPU), under one lock. Names are lowercased and only tags that
-    are enabled rows of Protect's ram_tags.csv are kept."""
+    (CoreML on Apple Silicon, OpenVINO with DIYKEY_ACCEL=openvino, else CPU), under one lock.
+    Names are lowercased and only tags that are enabled rows of Protect's ram_tags.csv are kept."""
     SIZE = 384
     MEAN = np.array([0.485, 0.456, 0.406], np.float32)
     STD = np.array([0.229, 0.224, 0.225], np.float32)
@@ -239,7 +240,7 @@ class RamPlus:
             provs.insert(0, ("CoreMLExecutionProvider", {
                 "ModelFormat": "MLProgram", "MLComputeUnits": "ALL",
                 "ModelCacheDirectory": os.path.join(d, ".coreml_cache")}))
-        self._session = ort.InferenceSession(self.model_path, providers=provs)
+        self._session = ov_session.session(self.model_path, provs)
         log.info("RAM++: %s (%s, %d of %d tags in Protect's vocabulary)", self.model_path,
                  self._session.get_providers()[0], int(self.keep.sum()), len(names))
 
@@ -347,10 +348,9 @@ def plus_filter(plus_tags, object_type):
 
 class RamTagger:
     def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None):
-        import onnxruntime as ort
         plus_path = plus_path if plus_path is not None else os.environ.get("DIYKEY_RAM_PLUS_MODEL")
         self.plus = RamPlus(plus_path) if plus_path else None
-        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])

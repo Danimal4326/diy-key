@@ -118,6 +118,13 @@ class TestHandleAction(_StateDirTest):
         self.assertEqual(reply["connectionHost"], "10.0.0.5")
         self.assertEqual(reply["poeType"], "802.3bt")
 
+    def test_get_info_anonymous_device_id(self):
+        # Protect's shared getInfo stores anonymousDeviceId from the reply; it must be the
+        # same device ID discovery (TLV 0x20) and /api/info report.
+        reply = self._call("getInfo")
+        self.assertEqual(reply["anonymousDeviceId"], self.DEVICE["device_id"])
+        self.assertEqual(reply["anonymousDeviceId"], reply["deviceId"])
+
     def test_get_info_adopted_is_live(self):
         reply = self._call("getInfo")
         self.assertFalse(reply["adopted"])
@@ -349,6 +356,14 @@ class TestHandleAction(_StateDirTest):
         with mock.patch.object(ucp4_client, "_request_restart") as restart:
             self.assertEqual(ucp4_client.handle_action({"action": "reboot"}, {}, device), {})
         restart.assert_called_once()
+
+    def test_reboot_replies_before_the_socket_closes(self):
+        ws = mock.Mock()
+        device = {**self.DEVICE, "ws": ws}
+        with mock.patch.object(ucp4_client.threading, "Thread") as thread:
+            self.assertEqual(ucp4_client.handle_action({"action": "reboot"}, {}, device), {})
+        ws.close.assert_not_called()
+        thread.return_value.start.assert_called_once()
 
     def test_unknown_action_is_an_error(self):
         with self.assertLogs("ucp4-client", "WARNING"), \
@@ -711,6 +726,86 @@ class TestPgPasswordPlan(unittest.TestCase):
                 mock.patch.object(ucp4_client.sys, "platform", "darwin"):
             _, sql = ucp4_client._pg_password_plan("a'b")
         self.assertIn("PASSWORD 'a''b'", sql)
+
+
+class TestPsqlUsage(unittest.TestCase):
+    """systemMetrics PsqlUsage: Protect trims the key's ramDetections at >= 0.8."""
+
+    def setUp(self):
+        ucp4_client._psql_usage_cache.update(at=None, value=None)
+        self.addCleanup(ucp4_client._psql_usage_cache.update, at=None, value=None)
+
+    def _usage(self, stdout="32000000000\n", rc=0, budget="64", cmd=(["psql"], None), now=0.0):
+        run = mock.Mock(return_value=mock.Mock(returncode=rc, stdout=stdout, stderr="x"))
+        with mock.patch.dict(os.environ, {"DIYKEY_PSQL_BUDGET_GB": budget}), \
+                mock.patch.object(ucp4_client, "_psql_cmd", return_value=cmd), \
+                mock.patch.object(ucp4_client.subprocess, "run", run):
+            return ucp4_client._psql_usage(now=now), run
+
+    def test_used_bytes_over_budget(self):
+        value, run = self._usage()
+        self.assertEqual(value, 0.5)
+        # Asked in Protect's database, size minus reusable free space (falls after VACUUM).
+        sql = run.call_args.kwargs["input"]
+        self.assertIn("pg_freespace", sql)
+        self.assertIn("pg_database_size(current_database())", sql)
+
+    def test_runs_in_protects_database(self):
+        cmd = mock.Mock(return_value=(["psql"], None))
+        with mock.patch.object(ucp4_client, "_psql_cmd", cmd), \
+                mock.patch.object(ucp4_client.subprocess, "run",
+                                  return_value=mock.Mock(returncode=0, stdout="1\n", stderr="")):
+            ucp4_client._psql_usage(now=0.0)
+        cmd.assert_called_once_with("unifi-protect")
+
+    def test_last_line_is_the_value(self):
+        # psql -q still prints nothing for CREATE EXTENSION, but tolerate a leading line.
+        self.assertEqual(self._usage(stdout="CREATE EXTENSION\n16000000000\n")[0], 0.25)
+
+    def test_capped_at_one(self):
+        self.assertEqual(self._usage(stdout="900000000000\n")[0], 1.0)
+
+    def test_none_without_postgres_or_budget(self):
+        self.assertIsNone(self._usage(cmd=(None, "no DIYKEY_PG_SOCKET"))[0])
+        ucp4_client._psql_usage_cache.update(at=None)
+        self.assertIsNone(self._usage(budget="0")[0])
+        ucp4_client._psql_usage_cache.update(at=None)
+        self.assertIsNone(self._usage(rc=2)[0])
+
+    def _budget(self, env, disk_bytes=None):
+        st = mock.Mock(f_frsize=4096, f_blocks=(disk_bytes or 0) // 4096)
+        statvfs = (mock.Mock(return_value=st) if disk_bytes
+                   else mock.Mock(side_effect=OSError("no disk")))
+        clean = {k: v for k, v in os.environ.items() if k != "DIYKEY_PSQL_BUDGET_GB"}
+        clean.update(env)
+        with mock.patch.dict(os.environ, clean, clear=True), \
+                mock.patch.object(ucp4_client.os, "statvfs", statvfs):
+            return ucp4_client._psql_budget_bytes()
+
+    def test_default_budget_is_a_quarter_of_the_disk(self):
+        self.assertEqual(self._budget({}, disk_bytes=32 * 2**30), 8 * 2**30)
+
+    def test_default_budget_is_capped(self):
+        self.assertEqual(self._budget({}, disk_bytes=2 * 10**12), 32e9)
+        self.assertEqual(self._budget({}), 32e9)  # disk size unknown
+
+    def test_env_budget_wins(self):
+        self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "10"}, disk_bytes=32 * 2**30), 10e9)
+        self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "0"}, disk_bytes=32 * 2**30), 0)
+        with self.assertLogs("ucp4-client", "WARNING"):
+            self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "lots"},
+                                          disk_bytes=32 * 2**30), 8 * 2**30)
+
+    def test_cached_between_polls(self):
+        self._usage(now=100.0)
+        value, run = self._usage(stdout="0\n", now=100.0 + ucp4_client.PSQL_USAGE_TTL - 1)
+        self.assertEqual(value, 0.5)
+        run.assert_not_called()
+
+    def test_system_metrics_reports_it(self):
+        with mock.patch.object(ucp4_client, "_psql_usage", return_value=0.81):
+            reply = ucp4_client.handle_action({"action": "systemMetrics"}, {}, {})
+        self.assertIn({"name": "PsqlUsage", "value": 0.81}, reply["systemMetrics"])
 
 
 class TestTaggerConfig(unittest.TestCase):
@@ -1765,7 +1860,7 @@ class TestDeepDescribe(_StateDirTest):
                                     "objects": [{"ts": 2000}, {"ts": 4000}, {"ts": 3000}]}]}}
 
     def _run(self, task=None, text="A person walks.", env=None, tags=None, vec=None,
-             clip="/c.mp4", frame=True):
+             clip="/c.mp4", frame=True, version=None, vlm=True):
         import numpy as np
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         tagger = mock.Mock()
@@ -1778,7 +1873,7 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "prune"), \
                 mock.patch("cv2.imread", return_value=np.zeros((4, 4, 3), "uint8")
                            if frame else None), \
-                mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=True), \
+                mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=vlm), \
                 mock.patch.object(ucp4_client.vlm_describe, "describe",
                                   mock.Mock(return_value=text)), \
                 mock.patch.object(ucp4_client, "_get_tagger",
@@ -1786,12 +1881,13 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_embed, "text_embed",
                                   mock.Mock(return_value=vec)), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK)
+            ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK,
+                                         **({"version": version} if version else {}))
         self.fetch_clip, self.extract = fc, ef
         return post
 
     def test_describes_middle_object_frame(self):
-        post = self._run(tags=["person", "night"])
+        post = self._run(tags=["person", "night"], version="2.2.8")
         self.assertEqual(post.call_args.args[0],
                          "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1")
         self.assertEqual(self.extract.call_args.args[1:], (1000, [3000]))  # median ts
@@ -1799,7 +1895,7 @@ class TestDeepDescribe(_StateDirTest):
         body = post.call_args.kwargs["json"]
         self.assertEqual(body, {"camera": "cam1", "event": "ev1", "pass": "close",
                                 "description": "A person walks.", "model": "diykey-vlm",
-                                "labels": ["person", "night"]})
+                                "version": "2.2.8", "labels": ["person", "night"]})
 
     def test_desc_embedding_needs_clip_and_opt_in(self):
         env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
@@ -1838,9 +1934,53 @@ class TestDeepDescribe(_StateDirTest):
         self.assertEqual((body["description"], body["failed"][0]["reason"]),
                          ("", "no description"))
 
+    IMAGES_TASK = {**TASK, "payload": {"camera": "cam1", "event": "ev1", "pass": "open",
+                                       "images": [{"reqUrl": "/internal/aiprocessors/image/i1",
+                                                   "thumbnailId": "i1", "objectId": "o1"},
+                                                  {"reqUrl": "/internal/aiprocessors/image/i2",
+                                                   "thumbnailId": "i2", "objectId": "o2"},
+                                                  {"reqUrl": "/internal/aiprocessors/image/i3",
+                                                   "thumbnailId": "i3"}]}}
+
+    def test_failed_echoes_request_image_object_ids(self):
+        # An image without an objectId is left out rather than sent as null.
+        with mock.patch.object(ucp4_client.clip_fetch, "fetch_image",
+                               mock.Mock(return_value=None)):
+            body = self._run(task=self.IMAGES_TASK, frame=False).call_args.kwargs["json"]
+        self.assertEqual(body["description"], "")
+        self.assertEqual(body["failed"], [{"objectId": "o1", "reason": "no frame"},
+                                          {"objectId": "o2", "reason": "no frame"}])
+        body = self._run(task=self.IMAGES_TASK, vlm=False).call_args.kwargs["json"]
+        self.assertEqual([f.get("objectId") for f in body["failed"]], ["o1", "o2"])
+        self.assertTrue(all(f["reason"] for f in body["failed"]))
+
+    def test_failed_without_image_object_ids_keeps_reason_only(self):
+        # videos variant: no objectId to echo.
+        body = self._run(text=None).call_args.kwargs["json"]
+        self.assertEqual(body["failed"], [{"reason": "no description"}])
+
+    def test_version_is_a_string_on_success_and_failure(self):
+        # Protect only accepts a string here.
+        self.assertEqual(self._run(version="2.2.8").call_args.kwargs["json"]["version"],
+                         "2.2.8")
+        body = self._run(text=None, version="2.2.8").call_args.kwargs["json"]
+        self.assertEqual((body["version"], body["description"]), ("2.2.8", ""))
+        self.assertNotIn("version", self._run().call_args.kwargs["json"])
+
+    def test_dispatch_passes_reported_firmware_version(self):
+        submit = mock.Mock(return_value=True)
+        device = {"console_host": "192.0.2.1", "mac_nosep": "fcecdaaabbcc",
+                  "version": "2.2.8"}
+        with mock.patch.object(ucp4_client, "_submit_task", submit), \
+                mock.patch.object(ucp4_client.config, "pinned_fw_version",
+                                  return_value=None):
+            ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
+        self.assertEqual(submit.call_args.args[2],
+                         ("192.0.2.1", "fcecdaaabbcc", self.TASK, "2.2.8"))
+
     def test_action_dispatch(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc", "version": "2.2.8"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
             ucp4_client.handle_action(
@@ -2000,6 +2140,36 @@ class TestSegmentImage(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"], {"error": "no re-ID model"})
 
 
+class TestNlSearchLoop(unittest.TestCase):
+    """The loop hands its console host to the reply, which IMAGE_SEARCH needs for imgUri."""
+
+    def test_reply_gets_the_console_host(self):
+        frame = ucp4_client.pack_message({"action": "IMAGE_SEARCH", "id": "r1", "type": "request"},
+                                         {"imgUri": "/internal/image/i1"})
+        ws = mock.MagicMock()
+        ws.__enter__.return_value = ws
+        ws.__iter__.return_value = iter([frame])
+        seen = {}
+
+        def reply(head, body, device_info):
+            seen.update(device_info)
+            return {"imgEmbed": [0.0] * 768}
+
+        class Stop(BaseException):
+            pass
+
+        with mock.patch.object(ucp4_client, "_console_host", return_value="192.0.2.1"), \
+                mock.patch.object(ucp4_client.config, "is_adopted", return_value=True), \
+                mock.patch.object(ucp4_client, "connect", return_value=ws), \
+                mock.patch.object(ucp4_client, "build_ssl_context"), \
+                mock.patch.object(ucp4_client, "_nl_search_reply", side_effect=reply), \
+                mock.patch.object(ucp4_client.time, "sleep", side_effect=Stop):
+            with self.assertRaises(Stop):
+                ucp4_client._nl_search_loop("192.0.2.1:7442", {"mac_nosep": "fcecda000001"})
+        self.assertEqual(seen.get("console_host"), "192.0.2.1")
+        ws.send.assert_called_once()
+
+
 class TestNlSearchReply(unittest.TestCase):
     def test_image_search_absolutises_img_uri(self):
         resp = mock.Mock(status_code=200, content=b"")
@@ -2013,6 +2183,34 @@ class TestNlSearchReply(unittest.TestCase):
         self.assertEqual(reply, {"imgEmbed": []})
         self.assertEqual(get.call_args.args[0],
                          "https://10.0.0.5:7444/internal/image/i1")
+
+    def test_nl_parse_failure_keeps_required_fields(self):
+        # Protect 7.3.74's schema requires keyTags and txtEmbed even when the parse fails.
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")):
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "red car"}, {})
+        self.assertEqual(reply["keyTags"], [])
+        self.assertIsInstance(reply["txtEmbed"], list)
+        self.assertEqual(reply["model"], "clip-ViT-L-14")
+
+    def test_nl_parse_failure_still_sends_the_clip_embedding(self):
+        # A cached or alarm-rule copy of the failure reply should still match by vector.
+        vec = [0.5] * 768
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")), \
+                mock.patch.object(ucp4_client.nl_search.clip_embed, "text_embed",
+                                  return_value=vec) as embed:
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "Red  Car"}, {})
+        self.assertEqual(reply["txtEmbed"], vec)
+        embed.assert_called_once_with("red car")
+
+    def test_nl_parse_failure_survives_a_clip_failure(self):
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")), \
+                mock.patch.object(ucp4_client.nl_search.clip_embed, "text_embed",
+                                  side_effect=RuntimeError("no gpu")):
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "car"}, {})
+        self.assertEqual(reply["txtEmbed"], [])
 
 
 if __name__ == "__main__":
