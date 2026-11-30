@@ -220,6 +220,39 @@ class AlignmentQualityTest(unittest.TestCase):
         self.assertEqual(face_recog.alignment_quality([float("nan")] * 10), (None, None))
 
 
+class InferTest(unittest.TestCase):
+    """_infer on stub YuNet/SFace objects, so its own cv2 calls run (sharpness, alignment)."""
+
+    def _models(self, landmarks):
+        row = np.zeros(15, dtype=np.float32)
+        row[:4] = (10, 12, 60, 60)
+        row[4:14] = np.asarray(landmarks, dtype=np.float32).reshape(10)
+        row[14] = 0.93
+        yunet, sface = mock.Mock(), mock.Mock()
+        yunet.detect.return_value = (1, row.reshape(1, 15))
+        texture = np.random.default_rng(0).integers(0, 255, (112, 112, 3), dtype=np.uint8)
+        sface.alignCrop.return_value = texture
+        sface.feature.return_value = np.ones((1, 128), dtype=np.float32)
+        m = face_recog._Models()
+        m._yunet, m._sface = yunet, sface
+        return m
+
+    def test_aligned_sharp_face_is_kept(self):
+        m = self._models(face_recog.ARCFACE_DST[[1, 0, 2, 4, 3]])
+        out = m._infer(np.zeros((100, 100, 3), dtype=np.uint8))
+        self.assertEqual(len(out), 1)
+        box, score, emb = out[0]
+        self.assertEqual(box, (10.0, 12.0, 60.0, 60.0))
+        self.assertAlmostEqual(score, 0.93, places=5)
+        self.assertEqual(emb.shape, (1, 128))
+
+    def test_misaligned_face_is_dropped(self):
+        pts = face_recog.ARCFACE_DST[[1, 0, 2, 4, 3]].copy()
+        pts[2, 0] += 120.0
+        m = self._models(pts)
+        self.assertEqual(m._infer(np.zeros((100, 100, 3), dtype=np.uint8)), [])
+
+
 class FaceMetaTest(unittest.TestCase):
     def setUp(self):  # these use small synthetic faces; FaceMinSizeTest covers the limit
         patcher = mock.patch.object(face_recog, "FACE_MIN_PX", 0)

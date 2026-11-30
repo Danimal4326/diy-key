@@ -24,7 +24,8 @@ brew install postgresql@17 pgvector ffmpeg python@3.14
 ```
 
 - A COCO object detector exported to ONNX in the Ultralytics anchor-free layout
-  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`.
+  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`; `scripts/model_export/` builds it
+  (and the optional RAM++ model).
 - Optional, for Find Anything: ~2 GB of disk for torch and the CLIP ViT-L/14 weights (downloaded
   from Hugging Face on first use).
 - Optional, for query tags: Protect's `app/fixtures/ram_tags.csv` from your console's Protect
@@ -75,6 +76,8 @@ restart           touch to restart DIY-Key
 | `DIYKEY_CONSOLE_HOST` | Console address (tokenless reconnect, PostgreSQL access rule) |
 | `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
 | `DIYKEY_CLIP=1` | CLIP ViT-L/14 embeddings: per-object rows for search, query embeddings |
+| `DIYKEY_CLIP_MODEL` | Directory with the OpenVINO export of the same CLIP (`manifest.json`, `clip-vit-l-14-{image,text}.xml/.bin`, `bpe_simple_vocab_16e6.txt.gz`): runs CLIP without torch and turns it on unless `DIYKEY_CLIP` is off. Needs `requirements-clip-openvino.txt` |
+| `DIYKEY_CLIP_DEVICE` | OpenVINO device for `DIYKEY_CLIP_MODEL`: `CPU` (default) or `GPU` (Intel iGPU, low queue priority; falls back to CPU). `DIYKEY_CLIP_FP16=1` runs the GPU in f16 (~2.7x faster, <= 0.7 similarity points) |
 | `DIYKEY_FACE`, `DIYKEY_LPR`, `DIYKEY_FACE_ENHANCE` | `1` to advertise face recognition, licence plates, face enhancement (default off) |
 | `DIYKEY_VLM` | AI summary backend, `mlx` or `transformers`; unset, `off` or `0` = not advertised |
 | `DIYKEY_VLM_MODEL` | AI summary model: an mlx-community repo (`mlx`) or a local InternVL2-style checkpoint path (`transformers`) |

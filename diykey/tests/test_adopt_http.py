@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -50,6 +51,26 @@ class TestPersistAdopt(unittest.TestCase):
         self.assertEqual(config.read_token(self.d), "old")
 
 
+class TestInfoPayload(unittest.TestCase):
+    """GET/POST /api/info: the fields Protect reads before adoption."""
+
+    def _payload(self):
+        cfg = {"mac": "02:00:00:00:00:01", "platform": "UP-AI-KEY", "sysid": 0xa5f0,
+               "hostname": "diy-key", "fw_version": "2.2.8", "guid": "g", "device_id": "d",
+               "ip": "192.0.2.18"}
+        handler = mock.Mock(server=mock.Mock(diykey_config=cfg))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(adopt_http, "STATE_DIR", d):
+            return adopt_http.Handler._info_payload(handler)
+
+    def test_version_is_sent_for_protects_reader(self):
+        info = self._payload()
+        self.assertEqual(info["version"], "2.2.8")
+        self.assertEqual(info["firmwareVersion"], info["version"])
+        self.assertEqual(info["sysid"], "0xa5f0")
+
+
 class TestEnsureCert(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -68,6 +89,38 @@ class TestEnsureCert(unittest.TestCase):
         before = os.stat(cert).st_mtime_ns
         adopt_http.ensure_cert(self.d)
         self.assertEqual(os.stat(cert).st_mtime_ns, before)
+
+
+class TestInfoPoeType(unittest.TestCase):
+    """/api/info poeType: Protect reads it while the key is not connected."""
+
+    CFG = {
+        "mac": "02:00:00:00:00:01",
+        "platform": "UP-AI-KEY",
+        "sysid": 0xa5f0,
+        "hostname": "diy-key",
+        "fw_version": "2.2.6",
+        "guid": "00000000-0000-4000-8000-000000000002",
+        "device_id": "00000000-0000-4000-8000-000000000001",
+        "ip": "192.0.2.18",
+    }
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        orig = adopt_http.STATE_DIR
+        adopt_http.STATE_DIR = d
+        self.addCleanup(setattr, adopt_http, "STATE_DIR", orig)
+
+    def _info(self):
+        handler = adopt_http.Handler.__new__(adopt_http.Handler)
+        handler.server = type("S", (), {"diykey_config": dict(self.CFG)})()
+        return handler._info_payload()
+
+    def test_poe_type_matches_get_info(self):
+        # Protect's getInfo falls back to /api/info while the key is not connected and
+        # stores poeType from either reply; ucp4 getInfo sends 802.3bt.
+        self.assertEqual(self._info()["poeType"], "802.3bt")
 
 
 if __name__ == "__main__":
