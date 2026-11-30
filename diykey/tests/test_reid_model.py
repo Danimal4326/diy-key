@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""reid_model: raw, zero-padded OSNet vectors; reidEmbed on people only; segment-video."""
+"""reid_model: raw, zero-padded OSNet vectors; ONNX backends; reidEmbed on people only;
+segment-video."""
 import importlib.util
 import os
 import sys
+import tempfile
+import types
 import unittest
 from unittest import mock
 
+import cv2
 import numpy as np
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +23,8 @@ import ucp4_client  # noqa: E402
 
 ENV = {"DIYKEY_REID_MODEL": "/m.pth"}
 HAS_TORCH = importlib.util.find_spec("torch") is not None
+HAS_ONNX = importlib.util.find_spec("onnx") is not None
+HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
 
 
 class EmbedTest(unittest.TestCase):
@@ -27,74 +33,20 @@ class EmbedTest(unittest.TestCase):
             self.assertIsNone(reid_model.embed(np.zeros((8, 8, 3), np.uint8)))
 
     def test_model_failure_returns_none_instead_of_raising(self):
-        class _Tensor:
-            def unsqueeze(self, n):
-                return self
-
-            def to(self, device):
-                return self
-
-        class _Torch:
-            @staticmethod
-            def from_numpy(x):
-                return _Tensor()
-
-            class no_grad:
-                def __enter__(self):
-                    return None
-
-                def __exit__(self, *args):
-                    return False
-
-        class _Model:
-            def __call__(self, tensor):
-                raise RuntimeError("mps oom")
+        def run(x):
+            raise RuntimeError("mps oom")
 
         img = np.zeros((32, 16, 3), np.uint8)
         with mock.patch.dict(os.environ, ENV), \
-                mock.patch.object(reid_model, "_load", return_value=(_Model(), "cpu", _Torch)), \
+                mock.patch.object(reid_model, "_load", return_value=run), \
                 self.assertLogs("diykey.reid", "WARNING"):
             self.assertIsNone(reid_model.embed(img))
 
     def test_raw_vector_is_model_native_and_embed_pads_to_1024(self):
-        class _Vec:
-            def float(self):
-                return self
-
-            def cpu(self):
-                return self
-
-            @staticmethod
-            def numpy():
-                return np.full((1, 512), 0.5, np.float32)
-
-        class _Tensor:
-            def unsqueeze(self, n):
-                return self
-
-            def to(self, device):
-                return self
-
-        class _Torch:
-            @staticmethod
-            def from_numpy(x):
-                return _Tensor()
-
-            class no_grad:
-                def __enter__(self):
-                    return None
-
-                def __exit__(self, *args):
-                    return False
-
-        class _Model:
-            def __call__(self, tensor):
-                return _Vec()
-
         img = np.zeros((32, 16, 3), np.uint8)
         with mock.patch.dict(os.environ, ENV), \
                 mock.patch.object(reid_model, "_load",
-                                  return_value=(_Model(), "cpu", _Torch)):
+                                  return_value=lambda x: np.full((1, 512), 0.5, np.float32)):
             raw = reid_model.embed_raw(img)
             padded = reid_model.embed(img)
         self.assertEqual(len(raw), 512)
@@ -108,13 +60,188 @@ class EmbedTest(unittest.TestCase):
         for m in model.modules():  # a norm large enough to tell raw from unit length
             if isinstance(m, torch.nn.BatchNorm1d):
                 torch.nn.init.constant_(m.bias, 5.0)
+
+        def run(x):
+            with torch.no_grad():
+                return model(torch.from_numpy(x)).numpy()
+
         img = np.random.default_rng(1).integers(0, 255, (300, 120, 3), np.uint8)
         with mock.patch.dict(os.environ, ENV), \
-                mock.patch.object(reid_model, "_load", return_value=(model, "cpu", torch)):
+                mock.patch.object(reid_model, "_load", return_value=run):
             vec = reid_model.embed(img)
         self.assertEqual(len(vec), 1024)
         self.assertEqual(set(vec[512:]), {0.0})
         self.assertGreater(float(np.linalg.norm(vec)), 2.0)  # Protect's limit is L2 20-30
+
+
+def _expected_input(img):
+    rgb = cv2.cvtColor(cv2.resize(img, (128, 256), interpolation=cv2.INTER_LINEAR),
+                       cv2.COLOR_BGR2RGB)
+    x = (rgb.astype(np.float32) / 255.0 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]
+    return x.astype(np.float32).transpose(2, 0, 1)[None]
+
+
+def _fake_ort(out):
+    """An onnxruntime module whose session records what it was given and returns out."""
+    seen = {"feeds": []}
+
+    class SessionOptions:
+        intra_op_num_threads = 0
+
+    class InferenceSession:
+        def __init__(self, path, opts, providers):
+            seen.update(path=path, threads=opts.intra_op_num_threads, providers=providers)
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="images")]
+
+        def run(self, names, feed):
+            seen["feeds"].append(feed)
+            return [out]
+
+    return types.SimpleNamespace(SessionOptions=SessionOptions,
+                                 InferenceSession=InferenceSession), seen
+
+
+def _fake_openvino(fail=None):
+    """An openvino module recording read_model/reshape/compile_model; fail raises in compile."""
+    seen = {"feeds": []}
+
+    class Model:
+        def reshape(self, shape):
+            seen["shape"] = shape
+
+    class Request:
+        def infer(self, feed):
+            seen["feeds"].append(feed)
+            return {0: np.full((1, 512), 2.0, np.float32)}
+
+    class Core:
+        def read_model(self, path):
+            seen["path"] = path
+            return Model()
+
+        def compile_model(self, model, device, config):
+            seen.update(device=device, config=config)
+            if fail:
+                raise fail
+            return types.SimpleNamespace(create_infer_request=Request)
+
+    return types.SimpleNamespace(Core=Core), seen
+
+
+ONNX_ENV = {"DIYKEY_REID_MODEL": "/m/osnet.onnx", "DIYKEY_REID_DEVICE": ""}
+
+
+class OnnxBackendTest(unittest.TestCase):
+    def setUp(self):
+        reid_model._loaded, reid_model._loaded_key = None, None
+        self.addCleanup(setattr, reid_model, "_loaded", None)
+        self.img = np.random.default_rng(3).integers(0, 255, (300, 120, 3), np.uint8)
+
+    def _embed(self, env, modules):
+        with mock.patch.dict(os.environ, {**ONNX_ENV, **env}), \
+                mock.patch.dict(sys.modules, {"torch": None, **modules}):
+            return reid_model.embed_raw(self.img), reid_model.embed(self.img)
+
+    def test_onnx_runs_on_onnxruntime_cpu_without_torch(self):
+        ort, seen = _fake_ort(np.arange(512, dtype=np.float32)[None])
+        raw, padded = self._embed({}, {"onnxruntime": ort, "openvino": None})
+        self.assertEqual(seen["path"], "/m/osnet.onnx")
+        self.assertEqual(seen["providers"], ["CPUExecutionProvider"])
+        self.assertTrue(1 <= seen["threads"] <= 8)
+        self.assertEqual(raw, [float(i) for i in range(512)])
+        self.assertEqual(len(padded), 1024)
+        self.assertEqual(padded[:512], raw)
+        self.assertEqual(set(padded[512:]), {0.0})
+
+    def test_preprocessing_unchanged(self):
+        ort, seen = _fake_ort(np.ones((1, 512), np.float32))
+        self._embed({}, {"onnxruntime": ort, "openvino": None})
+        x = seen["feeds"][0]["images"]
+        self.assertEqual(x.shape, (1, 3, 256, 128))
+        self.assertEqual(x.dtype, np.float32)
+        self.assertTrue(x.flags["C_CONTIGUOUS"])
+        np.testing.assert_allclose(x, _expected_input(self.img), rtol=0, atol=1e-6)
+
+    def test_preprocessing_is_rgb_imagenet_normalised(self):
+        ort, seen = _fake_ort(np.ones((1, 512), np.float32))
+        self.img = np.zeros((40, 20, 3), np.uint8)
+        self.img[..., 2] = 255  # pure red in BGR
+        self._embed({}, {"onnxruntime": ort, "openvino": None})
+        x = seen["feeds"][0]["images"][0]
+        np.testing.assert_allclose(x[:, 0, 0], [(1 - 0.485) / 0.229, -0.456 / 0.224,
+                                                -0.406 / 0.225], rtol=1e-6)
+
+    def test_openvino_gpu_in_f32_without_cache(self):
+        ov, seen = _fake_openvino()
+        ort, ort_seen = _fake_ort(np.zeros((1, 512), np.float32))
+        raw, padded = self._embed({"DIYKEY_REID_DEVICE": "gpu"},
+                                  {"openvino": ov, "onnxruntime": ort})
+        self.assertEqual(seen["device"], "GPU")
+        self.assertEqual(seen["config"], {"INFERENCE_PRECISION_HINT": "f32",
+                                          "GPU_QUEUE_PRIORITY": "LOW", "GPU_QUEUE_THROTTLE": "LOW"})
+        self.assertEqual(seen["shape"], [1, 3, 256, 128])
+        np.testing.assert_allclose(seen["feeds"][0][0], _expected_input(self.img),
+                                   rtol=0, atol=1e-6)
+        self.assertNotIn("path", ort_seen)
+        self.assertEqual(raw, [2.0] * 512)
+        self.assertEqual(len(padded), 1024)
+
+    def test_openvino_cpu_capped_threads(self):
+        ov, seen = _fake_openvino()
+        self._embed({"DIYKEY_REID_DEVICE": "CPU-OV"}, {"openvino": ov, "onnxruntime": None})
+        self.assertEqual(seen["device"], "CPU")
+        self.assertEqual(seen["config"]["INFERENCE_PRECISION_HINT"], "f32")
+        self.assertTrue(1 <= seen["config"]["INFERENCE_NUM_THREADS"] <= 8)
+
+    def test_falls_back_to_onnxruntime_once_without_openvino(self):
+        ort, seen = _fake_ort(np.ones((1, 512), np.float32))
+        with self.assertLogs("diykey.reid", "WARNING") as logs:
+            raw, _ = self._embed({"DIYKEY_REID_DEVICE": "GPU"},
+                                 {"openvino": None, "onnxruntime": ort})
+        self.assertEqual(len(raw), 512)
+        self.assertEqual(seen["providers"], ["CPUExecutionProvider"])
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("OpenVINO GPU unavailable", logs.output[0])
+
+    def test_falls_back_to_onnxruntime_when_the_device_is_missing(self):
+        ov, _ = _fake_openvino(fail=RuntimeError("no GPU device"))
+        ort, seen = _fake_ort(np.ones((1, 512), np.float32))
+        with self.assertLogs("diykey.reid", "WARNING") as logs:
+            raw, padded = self._embed({"DIYKEY_REID_DEVICE": "GPU"},
+                                      {"openvino": ov, "onnxruntime": ort})
+        self.assertEqual((len(raw), len(padded)), (512, 1024))
+        self.assertEqual(len(seen["feeds"]), 2)
+        self.assertEqual(len(logs.records), 1)
+
+    @unittest.skipUnless(HAS_ONNX and HAS_ORT, "onnx or onnxruntime not installed")
+    def test_real_onnxruntime_on_a_tiny_model(self):
+        import onnxruntime  # noqa: F401 - imported before patch.dict(sys.modules) snapshots it
+        from onnx import TensorProto, helper, numpy_helper
+        w = np.random.default_rng(0).standard_normal((3, 512)).astype(np.float32)
+        graph = helper.make_graph(
+            [helper.make_node("GlobalAveragePool", ["images"], ["pooled"]),
+             helper.make_node("Flatten", ["pooled"], ["flat"]),
+             helper.make_node("MatMul", ["flat", "w"], ["reid"])],
+            "tiny", [helper.make_tensor_value_info("images", TensorProto.FLOAT,
+                                                   ["N", 3, 256, 128])],
+            [helper.make_tensor_value_info("reid", TensorProto.FLOAT, ["N", 512])],
+            [numpy_helper.from_array(w, "w")])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+        model.ir_version = 8
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tiny.onnx")
+            with open(path, "wb") as f:
+                f.write(model.SerializeToString())
+            with mock.patch.dict(os.environ, {**ONNX_ENV, "DIYKEY_REID_MODEL": path}), \
+                    mock.patch.dict(sys.modules, {"torch": None, "openvino": None}):
+                raw = reid_model.embed_raw(self.img)
+                padded = reid_model.embed(self.img)
+        want = _expected_input(self.img).mean(axis=(2, 3)) @ w
+        np.testing.assert_allclose(raw, want[0], rtol=1e-4, atol=1e-4)
+        self.assertEqual(len(padded), 1024)
+        self.assertEqual(set(padded[512:]), {0.0})
 
 
 class FakeTagger:
