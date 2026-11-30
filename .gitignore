@@ -10,6 +10,13 @@ fw-download/
 *.crt
 .env
 
+# docker/: local settings, secret, mounted models and PostgreSQL certificate (the *.example
+# files are committed)
+docker/diykey.env
+docker/*.secret
+docker/models/
+docker/pg-ssl/
+
 # Runtime state: identity tokens/certs and instance leases
 diykey/adopt_state.json
 diykey/adopt_state.json.*.tmp

@@ -1,0 +1,144 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# DIY-Key in Docker (Linux x86-64, CPU)
+
+A container image and a compose file for running DIY-Key on an ordinary x86-64 Linux host with
+Docker, next to its PostgreSQL. The image is built from this checkout; nothing vendor-made is in
+it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
+[`macos.md`](macos.md).
+
+## What you get
+
+| Feature | In the image | Notes |
+|---|---|---|
+| Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
+| Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
+| Licence plates | yes | fast-alpr, models fetched at build time |
+| RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
+| RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
+| Find Anything (CLIP), AI summary (VLM), face enhancement | no | no torch / VLM / GFPGAN in the image; summary and enhancement are hidden from Protect in the example settings |
+
+Everything runs on the CPU (onnxruntime).
+
+## Layout
+
+```
+docker/
+├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
+├── Dockerfile.dockerignore  # only diykey/ and scripts/model_export/ go into the build
+├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
+├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
+├── .env.example             # network + identity (compose variables)
+├── diykey.env.example       # AI settings (container environment)
+└── init/10-unifi-protect.sql
+```
+
+## Network
+
+Protect finds the AI Key by UDP discovery and identifies it by MAC, so the container needs its
+own address and a fixed MAC on the console's LAN: compose puts it on a **macvlan** network.
+
+- Pick a free address outside the DHCP pool; Docker assigns it without asking the DHCP server.
+- The console must reach the key on UDP 10001 (discovery), TCP 8080 (adoption) and TCP 5432
+  (PostgreSQL); the key connects out to the console on 7442 (ucp4), 7443 (nl-search) and 7444.
+- With macvlan the Docker host itself cannot reach the container's address (a macvlan
+  limitation); other LAN hosts and the console can.
+- The container runs as root (`run_all.py` scopes sockets to `eth0`) with Docker's default
+  capabilities; it does not need `NET_ADMIN` or `privileged`.
+
+The key's address and MAC belong to a small `net` container that only holds the network
+namespace. `diykey` and PostgreSQL both join it (`network_mode: service:net`), so `:5432` is on the
+key's address like on the real device. `diykey` restarts itself on a reboot or firmware update
+from Protect; with the namespace held elsewhere, PostgreSQL stays reachable through that.
+
+## Setup
+
+```bash
+cd docker
+cp .env.example .env                 # network, console address, identity
+cp diykey.env.example diykey.env     # AI settings
+openssl rand -hex 24 > pg_superuser.secret
+mkdir -p models                      # optional files, see below
+docker compose up -d --build
+docker compose logs -f diykey
+```
+
+Then click **Adopt** on the `AI Key` in Protect.
+
+`.env`, `diykey.env`, `pg_superuser.secret`, `models/` and `pg-ssl/` are git-ignored.
+
+**Identity.** Set `DIYKEY_MAC` (Ubiquiti OUI `FC:EC:DA` plus three bytes unique on your LAN),
+`DIYKEY_DEVICE_ID` and `DIYKEY_GUID` (two `uuidgen` values) once. Protect pins them, and the TLS
+keypair in the `state` volume, at adoption: do not change them or drop the volume while adopted.
+
+**PostgreSQL.** `init/10-unifi-protect.sql` creates the `unifi-protect` superuser role and
+database the console expects, with the real device's default password, on the first start of an
+empty volume. Protect connects over SSL, runs its own schema migration and later rotates the
+password; DIY-Key applies the new one as OS user `postgres` over the shared
+`/var/run/postgresql` socket.
+
+Access matches upstream's `scripts/diykey_pg_init.sh`. On every start, `pg-entrypoint.sh` sets
+`ssl = on` and writes `pg_hba.conf` from `DIYKEY_CONSOLE_HOST`:
+
+```
+local   all            all                          trust          # diy-key, over the shared socket
+hostssl unifi-protect  unifi-protect  <console>/32  scram-sha-256  # Protect, SSL only
+```
+
+Nothing else is admitted over TCP: no connection without SSL, from another address, to another
+database, or as the `postgres` superuser (`pg_superuser.secret` is then only the local
+superuser's password, which the image requires). The file lives outside the data volume, so
+after changing `DIYKEY_CONSOLE_HOST` a `docker compose up -d` applies it.
+
+The console does not check the server certificate (confirmed live), so a self-signed one
+(`CN=diy-key`, 10 years) is made the first time the container starts, and again if the
+container is recreated. To use your own, put `server.crt` and `server.key` in `docker/pg-ssl/`
+(or the folder named by `DIYKEY_PG_SSL_DIR` in `.env`); they are copied in on every start.
+
+## Models
+
+The image build runs [`scripts/model_export/`](../scripts/model_export/README.md) in a separate
+stage: it downloads the pinned YOLOv9 code and weights, exports the detector and checks it, and
+only the ~28 MB ONNX file reaches the image. The first build downloads torch and takes a few
+minutes; later builds reuse Docker's cache. With `DIYKEY_WITH_RAM_PLUS=1` in `.env` the same
+stage also builds RAM++ (~1.85 GB in the image, several GB of RAM while building); uncomment
+`DIYKEY_RAM_PLUS_MODEL` in `diykey.env` to use it.
+
+A host folder is mounted read-only at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR`
+in `.env`) for files that are not built in:
+
+| File | Setting | Source |
+|---|---|---|
+| `ram_tags.csv` | `DIYKEY_RAM_TAGS` | Protect's tag list, copied from your own console (optional; do not redistribute) |
+| your own detector or RAM++ export | `DIYKEY_RAM_MODEL` / `DIYKEY_RAM_PLUS_MODEL` | replaces the built-in one |
+
+**RAM++ and `ram_tags.csv`.** Protect keeps a tag only if it is an enabled row of its own
+`ram_tags.csv` and drops the rest. That file is Ubiquiti's, so it is not in the image or the
+repository. Without it, diy-key keeps only a built-in set of about 30 RAM++ tags that Protect
+is known to accept. RAM++ then costs about 2.8 GB of memory and 2.5 s per task on the CPU for a
+few extra tags, which is why the image builds it only on request. With the file copied from
+your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
+`DIYKEY_RAM_TAGS=/models/ram_tags.csv`), about 2,600 of RAM++'s 4,585 tags get through, and
+RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not depend on the file.
+
+Restart after changing settings: `docker compose restart diykey`. After changing
+`DIYKEY_WITH_RAM_PLUS`, rebuild: `docker compose up -d --build`.
+
+## Operations
+
+```bash
+docker compose ps
+docker compose logs -f diykey
+docker compose up -d --build         # after git pull
+```
+
+Roll back: remove the AI Key in Protect, then `docker compose down`. `down -v` also deletes the
+database and the adopted identity; the next start is a new device that must be adopted again.
+
+## Tests
+
+The unit tests run in the built image:
+
+```bash
+docker build -f docker/Dockerfile -t diy-key .
+docker run --rm --network none diy-key python -m unittest discover -s tests
+```
