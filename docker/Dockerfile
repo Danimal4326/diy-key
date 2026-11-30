@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# DIY-Key for a Linux x86-64 host, CPU only. Build from the repository root:
+# DIY-Key for a Linux x86-64 host. Build from the repository root:
 #   docker build -f docker/Dockerfile -t diy-key .
+# --build-arg ACCEL=openvino adds Intel's GPU runtime and OpenVINO (DIYKEY_ACCEL=openvino).
 #
 # Protect's ram_tags.csv is Ubiquiti's, so it is never in the image: mount it under /models and
 # set DIYKEY_RAM_TAGS (see docs/docker.md).
+
+ARG ACCEL=cpu
 
 FROM python:3.11-bookworm AS models
 ARG WITH_RAM_PLUS=0
@@ -18,7 +21,7 @@ RUN if [ "$WITH_RAM_PLUS" = 1 ]; then \
         python /export/export_ram_plus.py /work /out/ram_plus; \
     fi
 
-FROM python:3.11-slim-bookworm
+FROM python:3.11-slim-bookworm AS base-cpu
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -49,6 +52,35 @@ RUN mkdir -p models \
        0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 models/face_recognition_sface_2021dec.onnx \
        | sha256sum -c -
 
+FROM base-cpu AS base-openvino
+# Debian 12's intel-opencl-icd predates Arrow Lake, and Intel's releases after 25.13 need
+# glibc 2.38. OpenVINO's GPU plugin uses OpenCL only, so no Level Zero.
+ARG NEO=https://github.com/intel/compute-runtime/releases/download/25.13.33276.16
+ARG IGC=https://github.com/intel/intel-graphics-compiler/releases/download/v2.10.8
+RUN d=$(mktemp -d) && cd "$d" \
+    && curl -fsSLO "$NEO/intel-opencl-icd_25.13.33276.16_amd64.deb" \
+    && curl -fsSLO "$NEO/libigdgmm12_22.7.0_amd64.deb" \
+    && curl -fsSLO "$IGC/intel-igc-core-2_2.10.8+18926_amd64.deb" \
+    && curl -fsSLO "$IGC/intel-igc-opencl-2_2.10.8+18926_amd64.deb" \
+    && printf '%s  %s\n' \
+       db5245e061a2eb043af655f298b045a4ead5973b8e5d8f385a1d2887deb309b0 intel-opencl-icd_25.13.33276.16_amd64.deb \
+       1c20bcbfbc3cc293e3a2ef7f8876ae771e0b9458f95a13bc80d2d69cf0bbef23 libigdgmm12_22.7.0_amd64.deb \
+       85bb185f5c9f0700321c6ce9362a4aa85b6cdf02f74a7b8685424d0be024fb0e intel-igc-core-2_2.10.8+18926_amd64.deb \
+       21e5ee9f0b5798335d82a88f98e80bccd9539380782e60893d6d050eb801d322 intel-igc-opencl-2_2.10.8+18926_amd64.deb \
+       | sha256sum -c - \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./*.deb \
+    && rm -rf /var/lib/apt/lists/* "$d"
+COPY diykey/requirements*.txt ./
+RUN if [ ! -f requirements-openvino.txt ]; then \
+        echo "ACCEL=openvino: diykey/requirements-openvino.txt is missing; this checkout has no OpenVINO support" >&2; \
+        exit 1; \
+    fi \
+    && pip install --no-cache-dir -r requirements-openvino.txt
+# openvino-telemetry 2026.5.0 and later honour this (its README, "Consent"); older ones ignore it.
+ENV OPENVINO_TELEMETRY_OPTOUT=1
+
+FROM base-${ACCEL}
 COPY diykey/ ./
 COPY --from=models /out/ models/
 

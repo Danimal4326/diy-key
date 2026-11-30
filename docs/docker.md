@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-# DIY-Key in Docker (Linux x86-64, CPU)
+# DIY-Key in Docker (Linux x86-64)
 
 A container image and a compose file for running DIY-Key on an ordinary x86-64 Linux host with
 Docker, next to its PostgreSQL. The image is built from this checkout; nothing vendor-made is in
@@ -17,7 +17,8 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP), AI summary (VLM), face enhancement | no | no torch / VLM / GFPGAN in the image; summary and enhancement are hidden from Protect in the example settings |
 
-Everything runs on the CPU (onnxruntime).
+Everything runs on the CPU (onnxruntime), or the detector and RAM++ on an Intel GPU: see
+[Intel GPU (OpenVINO)](#intel-gpu-openvino).
 
 ## Layout
 
@@ -26,6 +27,7 @@ docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
 ├── Dockerfile.dockerignore  # only diykey/ and scripts/model_export/ go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
+├── compose.igpu.yaml        # optional: detector and RAM++ on the Intel GPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
@@ -121,6 +123,52 @@ RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not de
 
 Restart after changing settings: `docker compose restart diykey`. After changing
 `DIYKEY_WITH_RAM_PLUS`, rebuild: `docker compose up -d --build`.
+
+## Intel GPU (OpenVINO)
+
+On a host with an Intel GPU, the detector and RAM++ can run on it through OpenVINO, which takes
+their load off the CPU. On an Arrow Lake iGPU the detector took about 11 ms and RAM++ about
+0.27 s per image. diy-key asks for low GPU priority, so an NVR detector on the same iGPU
+(Frigate, for example) is scheduled first. Face recognition and licence plates stay on the CPU.
+
+The iGPU image also carries Intel's GPU compute runtime (OpenCL, compute-runtime 25.13 with
+IGC 2.10, from Intel's GitHub releases, sha256-pinned) and OpenVINO: about 450 MB more.
+
+**Host.** The kernel must bind the GPU to `i915` or `xe`, which creates a render node
+`/dev/dri/renderD*`. Find the Intel one (vendor `0x8086`) and its group:
+
+```bash
+for d in /sys/class/drm/renderD*; do
+  echo "$d $(cat $d/device/vendor) $(basename "$(readlink $d/device/driver)")"
+done
+stat -c %g /dev/dri/renderD128       # the numeric group of the Intel node
+```
+
+Pass in only the Intel node. With a second GPU (NVIDIA, for example), that card has its own
+render node; leave it out.
+
+**Turn it on.** In `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.igpu.yaml
+DIYKEY_RENDER_DEVICE=/dev/dri/renderD128
+DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render group
+```
+
+then `docker compose up -d --build`. The override builds the image with `ACCEL=openvino`, passes
+the device, adds the group and sets `DIYKEY_ACCEL=openvino` (`DIYKEY_OPENVINO_DEVICE` defaults
+to `GPU`). Check the log:
+
+```
+OpenVINO: /opt/diy-key/diykey/models/yolov9-s-320.onnx on GPU.0 (Intel(R) Graphics (iGPU), f16, ...)
+```
+
+If the GPU cannot be opened, diy-key logs `OpenVINO GPU unavailable ...; using onnxruntime` and
+runs on the CPU. OpenVINO's telemetry is turned off in the image (`OPENVINO_TELEMETRY_OPTOUT=1`).
+
+**Fall back to the CPU.** Remove the `COMPOSE_FILE` line (or stop passing `-f compose.igpu.yaml`)
+and run `docker compose up -d`. Without `DIYKEY_ACCEL` the same image runs everything on the CPU,
+so no rebuild is needed.
 
 ## Operations
 
