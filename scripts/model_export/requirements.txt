@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Packages for export_yolov9.py and export_ram_plus.py, at the versions the exports were
-# validated with (2026-11-28). A separate venv from diy-key's own: these pull in torch.
+# Packages for export_yolov9.py, export_ram_plus.py and export_gfpgan.py, at the versions the
+# exports were validated with (2026-11-28; GFPGAN 2026-11-30). A separate venv from diy-key's
+# own: these pull in torch.
 # On Linux, install the CPU build of torch first (see README.md).
 torch==2.15.0
 torchvision==0.29.2
 onnx==1.23.2
 onnxruntime==1.32.0
+# torch.onnx's dynamo exporter (export_gfpgan.py)
+onnxscript==0.7.2
 numpy==2.4.6
 pillow==13.0.0
 opencv-python-headless==5.1.0.95
@@ -13,7 +16,6 @@ opencv-python-headless==5.1.0.95
 # export.py checks for onnx-simplifier but imports onnxsim, which onnx-simplifier pulls in
 onnx-simplifier==0.5.0
 onnxsim==0.8.1
-onnxscript==0.7.2
 pandas==3.1.1
 pyyaml==6.0.4
 ipython==9.19.1

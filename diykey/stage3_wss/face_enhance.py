@@ -14,12 +14,10 @@ syswrapper.sh:1623-1628, "Face Enhance download image" / "upload image"). This
 module keeps the same contract: ``enhance()`` always returns JPEG bytes, the
 enhanced face when it can, otherwise the input unchanged.
 
-Model: GFPGAN v1.4 (TencentARC, Apache-2.0, github.com/TencentARC/GFPGAN). Use an
-ONNX export of GFPGANv1.4.pth, e.g. the community export in
-github.com/facefusion/facefusion-assets releases ("gfpgan_1.4.onnx") or produce
-one yourself with the GFPGAN repo's torch.onnx.export at 1x3x512x512. Contract
-assumed here: input 1x3x512x512 float32 RGB in [-1, 1], output the same shape and
-range. Point DIYKEY_FACE_ENHANCE_MODEL at the .onnx file; unset or missing means
+Model: GFPGAN v1.4 (TencentARC, Apache-2.0, github.com/TencentARC/GFPGAN), built
+from GFPGANv1.4.pth by scripts/model_export/export_gfpgan.py. Contract assumed
+here: input 1x3x512x512 float32 RGB in [-1, 1], output the same shape and range.
+Point DIYKEY_FACE_ENHANCE_MODEL at the .onnx file; unset or missing means
 enhancement is a pass-through. Keep the Apache-2.0 notice with the weights.
 
 Do NOT swap in CodeFormer or GPEN: CodeFormer is under the S-Lab License 1.0 and
