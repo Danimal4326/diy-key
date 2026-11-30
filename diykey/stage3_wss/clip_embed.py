@@ -116,6 +116,8 @@ def _load():
             try:
                 import open_clip
                 import torch
+                from core import config
+                torch.set_num_threads(config.torch_threads())
                 if torch.backends.mps.is_available():
                     device = "mps"
                 elif torch.cuda.is_available():
