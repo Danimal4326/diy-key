@@ -2132,6 +2132,34 @@ class TestNlSearchReply(unittest.TestCase):
         self.assertEqual(get.call_args.args[0],
                          "https://10.0.0.5:7444/internal/image/i1")
 
+    def test_nl_parse_failure_keeps_required_fields(self):
+        # Protect 7.3.74's schema requires keyTags and txtEmbed even when the parse fails.
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")):
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "red car"}, {})
+        self.assertEqual(reply["keyTags"], [])
+        self.assertIsInstance(reply["txtEmbed"], list)
+        self.assertEqual(reply["model"], "clip-ViT-L-14")
+
+    def test_nl_parse_failure_still_sends_the_clip_embedding(self):
+        # A cached or alarm-rule copy of the failure reply should still match by vector.
+        vec = [0.5] * 768
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")), \
+                mock.patch.object(ucp4_client.nl_search.clip_embed, "text_embed",
+                                  return_value=vec) as embed:
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "Red  Car"}, {})
+        self.assertEqual(reply["txtEmbed"], vec)
+        embed.assert_called_once_with("red car")
+
+    def test_nl_parse_failure_survives_a_clip_failure(self):
+        with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")), \
+                mock.patch.object(ucp4_client.nl_search.clip_embed, "text_embed",
+                                  side_effect=RuntimeError("no gpu")):
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "car"}, {})
+        self.assertEqual(reply["txtEmbed"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

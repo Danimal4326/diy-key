@@ -390,7 +390,7 @@ def _nl_search_reply(head, body, device_info):
             return reply
     except Exception as e:  # noqa: BLE001 -- Protect waits for a reply either way
         log.warning("nl-search %s failed: %r", action, e)
-        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else {"keyTags": [], "objectTypes": []}
+        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else nl_search.empty_parse_reply(body.get("querySentence") or "")
     log.warning("nl-search: unhandled action %r", action)
     return {}
 
