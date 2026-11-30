@@ -83,7 +83,8 @@ it (`_build()`), with the MSMT17 weights from Hugging Face `kaiyangzhou/osnet` a
 revision, loaded the way `reid_model` loads them; run it from a checkout. torch's dynamo exporter
 writes opset 20 (it needs `onnxscript`, already in the requirements): input `images [N, 3, 256,
 128]` (RGB, ×1/255, ImageNet mean/std, any batch), output `reid [N, 512]`, the raw vector diy-key
-sends, not unit length. `osnet_ain_x1_0_msmt17.json` beside it records the weights (URL,
+sends, not unit length. The Python stack traces torch records in the file (local paths) are
+removed, as for GFPGAN. `osnet_ain_x1_0_msmt17.json` beside it records the weights (URL,
 sha256), the package versions, the preprocessing, the input and output, and the model's sha256.
 Nothing is written unless onnxruntime on the CPU matches torch fp32 on three people cropped from
 `rknn_convert/bus.jpg` and five seeded random crops, one at a time and as a batch of 8: cosine at
@@ -107,9 +108,8 @@ on the CPU outside macOS (about 0.4 s per face with 8 threads on a Core Ultra 9 
 mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.4.onnx` is GFPGAN's
 weights converted to ONNX, with the checkpoint's noise fixed.
 
-## Tested
+## Requirements
 
-Python 3.11, x86-64 Linux, CPU torch: the YOLOv9 and RAM++ outputs are byte-identical across
-runs and to the copies run live with diy-key; the CLIP, OSNet and GFPGAN outputs are
-byte-identical across runs.
-Not tested on macOS yet.
+Python 3.11 on x86-64 Linux, with the CPU build of torch. Each script gives the same file every
+time, wherever it is built, so its output can be checked against another build's sha256. Not
+tried on macOS yet.
