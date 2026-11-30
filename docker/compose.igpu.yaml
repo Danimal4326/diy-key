@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Detector and RAM++ on the host's Intel GPU (OpenVINO), over compose.yaml. docs/docker.md,
+# "Intel GPU (OpenVINO)":
+#
+#   docker compose -f compose.yaml -f compose.igpu.yaml up -d --build
+services:
+  diykey:
+    build:
+      args:
+        ACCEL: openvino
+    environment:
+      DIYKEY_ACCEL: openvino
+    devices:
+      - ${DIYKEY_RENDER_DEVICE:-/dev/dri/renderD128}
+    group_add:
+      - "${DIYKEY_RENDER_GID:?set DIYKEY_RENDER_GID in .env (stat -c %g on the render device)}"
