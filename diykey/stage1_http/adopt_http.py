@@ -109,13 +109,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _info_payload(self):
         cfg = self.server.diykey_config
         adopted = config.is_adopted(STATE_DIR)
+        fw = config.effective_fw_version(cfg, STATE_DIR)
         return {
             "mac": cfg["mac"],
             "type": cfg["platform"],
             "sysid": f"0x{cfg['sysid']:04x}",
             "name": cfg["hostname"],
             "model": cfg["platform"],
-            "firmwareVersion": config.effective_fw_version(cfg, STATE_DIR),
+            # Protect reads `version`; firmwareVersion stays for older readers.
+            "version": fw,
+            "firmwareVersion": fw,
             "adopted": adopted,
             "isAdopted": adopted,
             "guid": cfg["guid"],
