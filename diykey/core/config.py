@@ -447,6 +447,25 @@ def pin_fw_version(state_dir, version):
     atomic_write_json(fw_version_path(state_dir), {"version": version})
 
 
+def describe_prompts_path(state_dir=None):
+    return os.path.join(state_dir_path(state_dir), "describe_prompts.json")
+
+
+def read_describe_prompts(state_dir=None):
+    try:
+        with open(describe_prompts_path(state_dir)) as f:
+            record = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(record, dict) or not isinstance(record.get("configHash"), str):
+        return {}
+    return record
+
+
+def write_describe_prompts(state_dir, record):
+    atomic_write_json(describe_prompts_path(state_dir), record)
+
+
 def effective_fw_version(cfg, state_dir=None):
     """Short version for /api/info, getInfo and ucp4 X-Version (e.g. "2.2.8")."""
     return pinned_fw_version(state_dir) or cfg["fw_version"]
