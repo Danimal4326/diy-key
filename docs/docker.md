@@ -12,7 +12,7 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 |---|---|---|
 | Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
 | Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
-| Licence plates | yes | fast-alpr, models fetched at build time |
+| Licence plates | yes | fast-alpr, models fetched at build time; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](models.md#licence-plates)) |
 | RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP) | yes | CLIP ViT-L/14 as OpenVINO IR, no torch; `DIYKEY_WITH_CLIP=0` in `.env` leaves it out |
@@ -112,6 +112,8 @@ downloads torch twice and 1.7 GB of CLIP weights, and needs about 6 GB of RAM fo
 export; later builds reuse Docker's cache.
 
 ### Models in the image
+
+Every model, its setting and how to get it without Docker: [models.md](models.md).
 
 | Model | Build (`.env`) | Size in the image | Settings (`diykey.env`) | CPU / Intel GPU |
 |---|---|---|---|---|

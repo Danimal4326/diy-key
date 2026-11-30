@@ -61,8 +61,12 @@ WORKDIR /opt/diy-key/diykey
 COPY diykey/requirements.txt diykey/requirements-lpr.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-lpr.txt
 
-# Plate models fetched at build time, so plate tasks never download them.
-RUN python -c "from fast_alpr import ALPR; ALPR(detector_providers=['CPUExecutionProvider'], ocr_providers=['CPUExecutionProvider'])"
+# Plate models fetched at build time, so plate tasks never download them. Names only: a local
+# OCR model is set at run time (DIYKEY_LPR_OCR_MODEL, docs/models.md).
+ARG LPR_OCR_MODEL=cct-s-v2-global-model
+ARG LPR_DETECTOR_MODEL=yolo-v9-t-384-license-plate-end2end
+ENV DIYKEY_LPR_OCR_MODEL=${LPR_OCR_MODEL} DIYKEY_LPR_DETECTOR_MODEL=${LPR_DETECTOR_MODEL}
+RUN python -c "from fast_alpr import ALPR; ALPR(ocr_model='${LPR_OCR_MODEL}', detector_model='${LPR_DETECTOR_MODEL}', detector_providers=['CPUExecutionProvider'], ocr_providers=['CPUExecutionProvider'])"
 
 # Face models: OpenCV zoo, MIT / Apache-2.0.
 ARG OPENCV_ZOO_REF=48b10fa505aeb51fbd127fc60a5c660040e823b7

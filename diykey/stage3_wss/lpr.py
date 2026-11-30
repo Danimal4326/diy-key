@@ -38,6 +38,29 @@ PLATE_MIN_PX = int(os.environ.get("DIYKEY_LPR_MIN_PX") or 60)
 # enrich.py CROP_MARGIN 1.3 grows the box 15% each side (the frame can lag the box).
 CROP_MARGIN = 0.15
 TOP_K = 5
+# fast-plate-ocr's default (cct-xs-v2) reads Q as O on real plates; cct-s-v2 doesn't, at about
+# 1.6x the time per crop. The defaults must match docker/Dockerfile's LPR_* build args.
+OCR_MODEL_DEFAULT = "cct-s-v2-global-model"
+DETECTOR_MODEL_DEFAULT = "yolo-v9-t-384-license-plate-end2end"
+OCR_MODEL = os.environ.get("DIYKEY_LPR_OCR_MODEL", "").strip() or OCR_MODEL_DEFAULT
+DETECTOR_MODEL = os.environ.get("DIYKEY_LPR_DETECTOR_MODEL", "").strip() or DETECTOR_MODEL_DEFAULT
+
+
+def ocr_model_kwargs(value=None):
+    """ALPR keywords for DIYKEY_LPR_OCR_MODEL: a fast-plate-ocr model name, or a local model (a
+    folder with one .onnx and one *config.yaml, or the .onnx with that .yaml beside it)."""
+    value = os.path.expanduser(value or OCR_MODEL)
+    if not (os.path.isdir(value) or value.lower().endswith(".onnx")):
+        return {"ocr_model": value}
+    folder = value if os.path.isdir(value) else os.path.dirname(value) or "."
+    onnx = [value] if not os.path.isdir(value) else sorted(
+        os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".onnx"))
+    yaml = sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                  if f.lower().endswith("config.yaml"))
+    if len(onnx) != 1 or len(yaml) != 1:
+        raise ValueError(f"DIYKEY_LPR_OCR_MODEL={value}: needs one .onnx and one *config.yaml, "
+                         f"found {len(onnx)} and {len(yaml)}")
+    return {"ocr_model": None, "ocr_model_path": onnx[0], "ocr_config_path": yaml[0]}
 
 # vehicleMeta says "vehicle"; legacy roiMeta names the body type (car/truck/...). Both are
 # vehicles for plate reading; person/animal are not.
@@ -164,7 +187,8 @@ def _alpr_reader(crop):
             from fast_alpr import ALPR
             # Both on CPU: the CCT OCR graph and the YOLOv9 dynamic NMS output don't work
             # under Core ML (enrich.py:244-247).
-            _alpr = ALPR(detector_providers=["CPUExecutionProvider"],
+            _alpr = ALPR(detector_model=DETECTOR_MODEL, **ocr_model_kwargs(),
+                         detector_providers=["CPUExecutionProvider"],
                          ocr_providers=["CPUExecutionProvider"])
         results = _alpr.predict(crop)
     for r in results:

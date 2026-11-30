@@ -98,6 +98,7 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_FACE=0          # hide face recognition
 # DIYKEY_FACE_MODELS=/path/to/models
 # DIYKEY_LPR=0           # hide licence plate recognition
+# DIYKEY_LPR_OCR_MODEL=cct-s-v2-global-model  # or a local model folder: docs/models.md
 # DIYKEY_FACE_ENHANCE=0  # hide face enhancement
 # DIYKEY_FACE_ENHANCE_MODEL=/path/to/gfpgan_1.4.onnx
 # DIYKEY_VLM=transformers  # AI summary on Linux (mlx is macOS only); needs pip install transformers

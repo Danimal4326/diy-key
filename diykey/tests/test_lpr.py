@@ -2,7 +2,9 @@
 """Unit tests for stage3_wss/lpr.py with a mocked plate reader (no fast-alpr needed)."""
 import importlib.util
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -164,6 +166,48 @@ class BuildLprTest(unittest.TestCase):
             self.assertIsNone(lpr.build_lpr("c", "e", {1: _frame()}, [_meta(1, 1)]))
             self.assertIsNone(lpr.build_lpr("c", "e", {1: _frame()}, [_meta(1, 1)]))
         self.assertEqual(len(cm.output), 1)
+
+
+class OcrModelTest(unittest.TestCase):
+    def test_reader_passes_both_models(self):
+        alpr_cls = mock.Mock(return_value=mock.Mock(predict=mock.Mock(return_value=[])))
+        with mock.patch.dict(sys.modules, {"fast_alpr": mock.Mock(ALPR=alpr_cls)}), \
+                mock.patch.object(lpr, "_alpr", None):
+            self.assertEqual(lpr._alpr_reader(np.zeros((32, 64, 3), np.uint8)), [])
+        kw = alpr_cls.call_args.kwargs
+        self.assertEqual(kw["detector_model"], lpr.DETECTOR_MODEL)
+        self.assertEqual(kw["ocr_model"], lpr.OCR_MODEL)
+
+    def test_a_name_goes_to_the_hub(self):
+        self.assertEqual(lpr.ocr_model_kwargs("cct-xs-v2-global-model"),
+                         {"ocr_model": "cct-xs-v2-global-model"})
+
+    def _local_model(self, files):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for f in files:
+            open(os.path.join(d, f), "w").close()
+        return d
+
+    def test_a_folder_or_onnx_path_loads_the_local_model(self):
+        d = self._local_model(["m.onnx", "m_plate_config.yaml"])
+        want = {"ocr_model": None, "ocr_model_path": os.path.join(d, "m.onnx"),
+                "ocr_config_path": os.path.join(d, "m_plate_config.yaml")}
+        self.assertEqual(lpr.ocr_model_kwargs(d), want)
+        self.assertEqual(lpr.ocr_model_kwargs(os.path.join(d, "m.onnx")), want)
+
+    def test_a_folder_without_its_config_is_refused(self):
+        with self.assertRaises(ValueError):
+            lpr.ocr_model_kwargs(self._local_model(["m.onnx"]))
+
+    def test_docker_build_defaults_match(self):
+        dockerfile = os.path.join(os.path.dirname(_ROOT), "docker", "Dockerfile")
+        if not os.path.exists(dockerfile):
+            self.skipTest("no docker/Dockerfile beside diykey/")
+        with open(dockerfile) as f:
+            text = f.read()
+        self.assertIn(f"ARG LPR_OCR_MODEL={lpr.OCR_MODEL_DEFAULT}\n", text)
+        self.assertIn(f"ARG LPR_DETECTOR_MODEL={lpr.DETECTOR_MODEL_DEFAULT}\n", text)
 
 
 if __name__ == "__main__":
