@@ -24,7 +24,8 @@ brew install postgresql@17 pgvector ffmpeg python@3.14
 ```
 
 - A COCO object detector exported to ONNX in the Ultralytics anchor-free layout
-  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`.
+  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`; `scripts/model_export/` builds it
+  (and the optional RAM++ model).
 - Optional, for Find Anything: ~2 GB of disk for torch and the CLIP ViT-L/14 weights (downloaded
   from Hugging Face on first use).
 - Optional, for query tags: Protect's `app/fixtures/ram_tags.csv` from your console's Protect
