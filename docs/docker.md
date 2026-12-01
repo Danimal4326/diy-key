@@ -146,7 +146,9 @@ hides it too.
 **Face enhancement** is opt-in: GFPGAN is ~340 MB and runs only when someone clicks Enhance on
 the Faces page (0.4 to 1.3 s per face on the CPU). After building it in, remove
 `DIYKEY_FACE_ENHANCE=0` from `diykey.env` and uncomment `DIYKEY_FACE_ENHANCE_MODEL`. Its
-`GFPGAN-LICENSE` sits next to the model.
+`GFPGAN-LICENSE` sits next to the model. The enhanced face comes back twice the size of
+Protect's crop; `DIYKEY_FACE_ENHANCE_SCALE` (1 to 4) changes that. A crop in which no face can
+be found goes back unchanged.
 
 **RAM++**: uncomment `DIYKEY_RAM_PLUS_MODEL` in `diykey.env` after building it in. It needs
 several GB of RAM while building.
