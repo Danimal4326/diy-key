@@ -19,6 +19,7 @@ for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
 
 import clip_embed  # noqa: E402
 import nl_search  # noqa: E402
+import package_detect  # noqa: E402
 import ram_tagger  # noqa: E402
 import ucp4_client  # noqa: E402
 
@@ -137,10 +138,15 @@ class TestObjectTagOverlap(_VocabCase):
         """Every object word gets a tag the tagger emits for its type, and every tag the
         tagger can emit for a type is reachable from that type's umbrella."""
         for obj_type, words in nl_search.OBJECT_WORDS.items():
-            emitted = nl_search._detectable(obj_type) | {ram_tagger.UMBRELLA[obj_type]}
+            if obj_type == "package":  # package_detect makes and tags these objects itself
+                emitted = set(package_detect.TAGS)
+            else:
+                emitted = nl_search._detectable(obj_type) | {ram_tagger.UMBRELLA[obj_type]}
             for w in words:
                 with self.subTest(word=w):
                     self.assertTrue(_rule_tags(nl_search.parse(w)) & emitted, w)
+            if obj_type == "package":
+                continue
             for det in nl_search._detectable(obj_type):
                 tags = _object_tags([det], {"objectType": obj_type, "confidence": 80})
                 self.assertIn(ram_tagger.UMBRELLA[obj_type], tags)

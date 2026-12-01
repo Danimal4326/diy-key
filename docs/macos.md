@@ -60,7 +60,7 @@ restart           touch to restart DIY-Key
    sudo ifconfig en0 alias 192.0.2.18 255.255.255.255
    ```
 2. **Write `~/.diy-key/<name>/diykey.env`** from `scripts/diykey.env.example`: a new MAC
-   (`FCECDA` + 6 random hex digits), device ID and GUID (`uuidgen | tr A-Z a-z`), the bind IP and
+   (`FCECDA` + 6 random hex digits), device ID (`uuidgen | tr A-Z a-z`), the bind IP and
    the console address. Keep the identity fixed once adopted.
 3. **Create the instance's PostgreSQL** (listens on the bind IP, admits only the console over SSL):
    ```bash
@@ -71,7 +71,7 @@ restart           touch to restart DIY-Key
 
 | Key | Purpose |
 |---|---|
-| `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_GUID`, `DIYKEY_HOSTNAME` | Identity (required except hostname) |
+| `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_HOSTNAME` | Identity (required except hostname). A `DIYKEY_GUID` line is ignored: Protect looks up the AI Key's guid itself |
 | `DIYKEY_BIND_IP` | The instance's own address: listeners, outbound ucp4 and nl-search, PostgreSQL |
 | `DIYKEY_CONSOLE_HOST` | Console address (tokenless reconnect, PostgreSQL access rule) |
 | `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
@@ -86,7 +86,9 @@ restart           touch to restart DIY-Key
 | `DIYKEY_STT_URL`, `DIYKEY_STT_MODEL` | The server's full transcription URL, e.g. `http://127.0.0.1:8001/v3/audio/transcriptions` (OpenVINO Model Server; most others `/v1/audio/transcriptions`), and the model name it expects. 300 s timeout |
 | `DIYKEY_STT_CAMERAS` | Comma-separated Protect camera ids that may be transcribed; any other camera's task is refused before its audio is fetched. Unset = every camera Protect sends |
 | `DIYKEY_STT_LANGUAGE` | ISO 639-1 code (`en`, `de`, ...) passed to the server; unset = the model detects the language |
-| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and (with `DIYKEY_CLIP=1` and `DIYKEY_DESC_EMBED=1`) a CLIP text embedding. `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
+| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and, with `DIYKEY_E5_MODEL`, the description's e5 vector (`descEmbedding`). `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
+| `DIYKEY_E5_MODEL` | Folder with multilingual-e5-small (`.onnx` + `tokenizer.json`, from `docker/fetch-session-search.sh`): the 384-d vectors Deep Analysis search uses for searches and descriptions. Unset = off. `DIYKEY_DESC_EMBED=0` keeps them off descriptions; `DIYKEY_E5_DEVICE` as in [models.md](models.md#deep-analysis-search) |
+| `DIYKEY_RERANK_MODEL` | Folder with the reranker (ms-marco-MiniLM-L6-v2) that Protect's `rerank()` calls on `127.0.0.1:8123`; the first instance on the Mac to start serves all of them. Session search also needs PostgreSQL extensions that have no macOS packages (see Notes). `DIYKEY_RERANK_MIDPOINT`, `DIYKEY_RERANK_TEMPERATURE`, `DIYKEY_RERANK_DEVICE`: [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
 | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4 ONNX for face enhancement; unset = the original face is uploaded. It also needs the YuNet file from `DIYKEY_FACE_MODELS` to line the face up; a face it cannot find goes back unchanged |
 | `DIYKEY_FACE_ENHANCE_SCALE` | Size of the enhanced face as a multiple of Protect's crop, 1 to 4 (default 2, at most 1024 px a side). Night (black-and-white) faces stay black and white |
@@ -95,6 +97,10 @@ restart           touch to restart DIY-Key
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
 | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17: person re-ID vectors and tap-to-find. The `.pth` checkpoint runs with torch (Apple GPU); an `.onnx` from `scripts/model_export/export_osnet.py` runs with onnxruntime on the CPU, no torch |
 | `DIYKEY_REID_DEVICE` | With an `.onnx` re-ID model: `GPU` (Intel GPU) or `CPU-OV` runs it with OpenVINO in f32 (needs the `openvino` package); unset = onnxruntime, also the fallback if OpenVINO or the device is missing |
+| `DIYKEY_PACKAGE_MODEL` | OWLv2 ONNX from `scripts/model_export/export_owlv2.py`: adds a package detection (tile, search row, AI Trigger "package") to events of the cameras in `DIYKEY_PACKAGE_CAMERAS`, once per delivery. Not Protect's own Package detection. Unset = off; see [docker.md](docker.md#package-detection) |
+| `DIYKEY_PACKAGE_CAMERAS` | Comma-separated Protect camera ids package detection runs on; unset = none |
+| `DIYKEY_PACKAGE_MIN`, `DIYKEY_PACKAGE_FRAMES` | Detector score a parcel needs (default 0.25; 0.1 more without RAM++) and how many of the event's last key frames are searched (default 2, about 1.4 s each on 8 CPU threads) |
+| `DIYKEY_PACKAGE_DEVICE` | `CPU-OV` or `GPU` runs the package model with OpenVINO (needs the `openvino` package); unset = onnxruntime on the CPU |
 | `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
 | `DIYKEY_PREFETCH_WORKERS` | Threads that download each event's clip and grab its frames as soon as the task arrives (default 2, `0` = off, download on the task worker). The task worker then only runs the models, so a slow download doesn't hold up the next event. In the timing line, `clip=`/`frames=` are then the prefetch times and `fetchwait=` is what the worker still waited |
 | `DIYKEY_VLM_QUEUE` | `0` to write automatic summaries on the main task worker. Default on: they have their own queue and worker, so tags aren't held up |
@@ -172,7 +178,7 @@ DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
    - Protect's `ram_tags.csv` → path in `DIYKEY_RAM_TAGS`;
    - optional: `~/.diy-key/firmware/` (only to skip re-downloading offered firmware);
    - the CLIP weights download again on first use (or copy `~/.cache/huggingface/hub/`).
-4. Configure an instance (above) with a **new** MAC, device ID, GUID and a free IP; don't reuse
+4. Configure an instance (above) with a **new** MAC, device ID and a free IP; don't reuse
    the old identity, or the console may treat it as the old, pinned device.
 5. Run, then adopt in Protect. Retroactive processing starts again for the new AI Key record.
 
@@ -186,5 +192,10 @@ DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
 - Firmware Protect offers is kept in `~/.diy-key/firmware` with its md5; never commit vendor
   firmware. `<aikey-fw>/fetch.sh` (outside the repo) fetches any version from
   `fw-update.ui.com` the way Protect does.
+- Deep Analysis search is supported in Docker only. Protect also needs VectorChord-bm25,
+  pg_tokenizer and PL/Python in the instance's PostgreSQL, plus the e5 `tokenizer.json` at
+  `/usr/local/lib/e5-small/`. The two extensions have no macOS builds; building them from
+  source (Rust, cargo-pgrx) against Homebrew's `postgresql@17` is untested. Without them,
+  setting `DIYKEY_E5_MODEL` and `DIYKEY_RERANK_MODEL` changes nothing you can see.
 - PostgreSQL statement logging may be on for debugging:
   `psql -h ~/.diy-key/<name>/pg -d postgres -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()"`.

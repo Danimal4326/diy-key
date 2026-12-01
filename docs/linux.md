@@ -64,6 +64,29 @@ sudo systemctl restart postgresql
 The console runs its own schema migration. The default password is the real device's default;
 change it on both sides if the network is not isolated.
 
+**Deep Analysis search (optional, x86-64 Debian/Ubuntu with PostgreSQL 17).** Protect returns
+no session search results unless this database also has VectorChord-bm25, pg_tokenizer and
+PL/Python, and diy-key runs the two text models (`DIYKEY_E5_MODEL`, `DIYKEY_RERANK_MODEL`,
+[models.md](models.md#deep-analysis-search)). `docker/postgres-hybrid/Dockerfile` has the pinned
+package versions and their sha256; on the host the same steps are:
+
+```bash
+sudo apt install ./postgresql-17-vchord-bm25_<version>-1_amd64.deb \
+    ./postgresql-17-pg-tokenizer_<version>-1_amd64.deb postgresql-plpython3-17
+docker/fetch-session-search.sh multilingual-e5-small /opt/diy-key-models/multilingual-e5-small
+sudo install -D -m 644 /opt/diy-key-models/multilingual-e5-small/tokenizer.json \
+    /usr/local/lib/e5-small/tokenizer.json   # Protect reads it from this path
+# postgresql.conf:
+#   shared_preload_libraries = 'vchord_bm25,pg_tokenizer'
+#   search_path = '"$user", public, tokenizer_catalog, bm25_catalog'
+sudo systemctl restart postgresql
+```
+
+Protect creates its search objects the next time the key connects. The reranker listens on
+`127.0.0.1:8123`, which the database reaches because it runs on the same host. VectorChord-bm25
+is AGPL-3.0 or ELv2 (used under the AGPL); the rest is Apache-2.0, MIT or the PostgreSQL licence.
+The RK3588 board has no packages for these extensions.
+
 ## Configure an instance
 
 Create the unit as before (identity is fixed at creation):
@@ -115,6 +138,15 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
 # DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU
 # DIYKEY_REID_DEVICE=GPU  # re-ID on an Intel GPU via OpenVINO (pip install openvino), f32
+# DIYKEY_E5_MODEL=/opt/diy-key-models/multilingual-e5-small     # Deep Analysis search (deep mode)
+# DIYKEY_RERANK_MODEL=/opt/diy-key-models/ms-marco-MiniLM-L6-v2  # its reranker on 127.0.0.1:8123
+# Package detection (off by default; docker.md, "Package detection"): adds package objects to
+# events of the listed cameras only. export_owlv2.py builds the model.
+# DIYKEY_PACKAGE_MODEL=/root/models/package/owlv2-package.onnx
+# DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>   # unset = no camera
+# DIYKEY_PACKAGE_MIN=0.25   # detector score a parcel needs; +0.1 without RAM++
+# DIYKEY_PACKAGE_FRAMES=2   # last key frames searched per event, ~1.4 s each on the CPU
+# DIYKEY_PACKAGE_DEVICE=CPU-OV  # OpenVINO CPU, or GPU; default onnxruntime CPU
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
 EOF

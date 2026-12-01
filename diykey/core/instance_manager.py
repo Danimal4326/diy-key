@@ -120,13 +120,10 @@ def list_instances():
 
 
 def _build_unit(entry):
-    # Older registry entries predate per-instance GUIDs; mint one and keep it stable.
-    entry.setdefault("guid", str(uuid.uuid4()))
     common_args = [
         "--iface", entry["iface"],
         "--mac", entry["mac"],
         "--device-id", entry["device_id"],
-        "--guid", entry["guid"],
         "--hostname", entry["hostname"],
         "--state-dir", entry["state_dir"],
     ]
@@ -227,10 +224,6 @@ def refresh_instance(name):
     entry = reg.get(name)
     if not entry:
         raise InstanceError(f"no such instance {name!r}")
-    if not entry.get("guid"):
-        entry["guid"] = str(uuid.uuid4())
-        reg[name] = entry
-        _save_registry(reg)
     _write_and_start_unit(entry)
     _systemctl("restart", _unit_name(name))
     return {**entry, "name": name, "running": True}
@@ -282,7 +275,6 @@ def create_instance(name, parent_iface=None, ip=None, netmask=None, gateway=None
         "parent_iface": parent_iface,
         "mac": mac_clean,
         "device_id": str(device_id) if device_id else str(uuid.uuid4()),
-        "guid": str(uuid.uuid4()),
         "hostname": f"{cfg['hostname']}-{name}",
         "state_dir": state_dir,
         "netmode": netmode,
@@ -371,7 +363,6 @@ def register_physical_instance(name, iface, mac, device_id, hostname, state_dir)
         "mac": mac,
         "mac_display": _mac_with_colons(mac),
         "device_id": device_id,
-        "guid": str(uuid.uuid4()),
         "hostname": hostname,
         "state_dir": state_dir,
         "created": time.time(),

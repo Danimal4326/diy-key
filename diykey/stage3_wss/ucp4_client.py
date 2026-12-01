@@ -52,6 +52,8 @@ import firmware  # noqa: E402
 import ram_tagger  # noqa: E402
 import nl_search  # noqa: E402
 import clip_embed  # noqa: E402
+import e5_embed  # noqa: E402
+import rerank_server  # noqa: E402
 import reid_model  # noqa: E402
 import second_verifier  # noqa: E402
 import face_recog  # noqa: E402
@@ -59,6 +61,7 @@ import lpr  # noqa: E402
 import face_enhance  # noqa: E402
 import vlm_describe  # noqa: E402
 import scene_memory  # noqa: E402
+import package_detect  # noqa: E402
 import speech_to_text  # noqa: E402
 from ucp4_wire import (  # noqa: E402,F401 -- re-exported for callers and tests
     RECORD_FORMAT_JSON, RECORD_FORMAT_RAW, RECORD_TYPE_BODY, RECORD_TYPE_HEAD,
@@ -377,6 +380,11 @@ def _nl_search_reply(head, body, device_info):
     action = head.get("action")
     body = body or {}
     try:
+        if action == "NL_PARSE" and e5_embed.enabled() and e5_embed.requested(body.get("model")):
+            reply = nl_search.parse_e5(body.get("querySentence") or "")
+            log.info("NL_PARSE %r (model %s) -> e5 embed %d", body.get("querySentence"),
+                     body.get("model"), len(reply["txtEmbed"]))
+            return reply
         if action == "NL_PARSE":
             reply = nl_search.parse(body.get("querySentence") or "")
             log.info("NL_PARSE %r (model %s) -> tags %s types %s time %s embed %d",
@@ -818,7 +826,6 @@ def handle_action(head, body, device_info):
             "version": _fw_version(device_info),
             # Read live so ResetToDefaults/readopt can't leave this stale.
             "adopted": config.is_adopted(STATE_DIR),
-            "guid": device_info["guid"],
             "deviceId": device_info["device_id"],
             "anonymousDeviceId": device_info["device_id"],
             # The console's host, not ours (used to build upload URLs).
@@ -1340,6 +1347,10 @@ def _warm_models():
         # The not-an-animal labels: ~90 text encodings, otherwise paid by the first animal crop.
         _warm_one("CLIP labels", lambda: clip_embed.label_matrix(
             ram_tagger.ANIMAL_LABELS + ram_tagger.NOT_ANIMAL))
+    if e5_embed.enabled():
+        _warm_one("e5", lambda: e5_embed.query_embed("warm up"))
+    if rerank_server.enabled():
+        _warm_one("rerank", rerank_server.warm_up)
     if vlm_describe.enabled():
         _warm_one("VLM", lambda: vlm_describe.describe(blank))
     if speech_to_text.enabled():
@@ -1353,6 +1364,8 @@ def _warm_models():
                   lambda: face_enhance.enhance(cv2.imencode(".jpg", blank)[1].tobytes()))
     if _enabled(os.environ, "DIYKEY_LPR") and lpr.lpr_available():
         _warm_one("LPR", lambda: lpr._alpr_reader(blank))
+    if package_detect.enabled():
+        _warm_one("package", package_detect.warm_up)
     _warm_ram_plus()
 
 
@@ -1524,6 +1537,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
     result = None
     parts, images, frames = {}, {}, {}
     scene = None
+    delivery = package_detect.Delivery()
     req_url = body.get("reqUrl")
     if body.get("ramType") in ("image", "multipleImages") and STATE_DIR:
         # Retroactive processing (and image RAM): cropped JPEGs by imageId, no clip.
@@ -1569,16 +1583,22 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                 timer.mark("scene")
                 ram_tagger.prof_reset()
                 try:
+                    delivery = package_detect.observe(STATE_DIR, camera_id, event_id, ram_frames,
+                                                      _package_blockers(body), tagger)
                     # Only Protect's key moments/thumbnails: a keyMomentsTags row per extra
                     # face/plate grab would be a key moment Protect never asked about.
                     result = ram_tagger.build_result(
                         tagger, camera_id, event_id, ram_frames,
                         pre_ms=(time.monotonic() - t0) * 1000,
-                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"))
+                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"),
+                        packages=delivery.packages)
                     result = scene_memory.filter_result(result, scene)
                     log.info("event %s: %s", event_id, result["description"])
+                    _merge_images(images, package_detect.images(delivery.packages), "package",
+                                  event_id)
                 except Exception as e:  # noqa: BLE001
                     log.warning("RAM tagging failed for event %s: %r", event_id, e)
+                    delivery = package_detect.Delivery()
                 timer.mark("tags")
                 timer.detail = ram_tagger.prof_format(ram_tagger.prof_take())
             if metas:
@@ -1586,8 +1606,11 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                               face_meta=face_meta)
                 timer.mark("face")
         clip_fetch.prune(clips_dir)
-    _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id, event_id,
-                           result, parts=parts or None, images=images or None)
+    accepted = _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id,
+                                      event_id, result, parts=parts or None,
+                                      images=images or None)
+    if accepted and result:
+        delivery.commit()  # not before: a package Protect never got is sent at the next event
     timer.mark("post")
     if body.get("postVLM") and vlm_describe.enabled():
         if _truthy(os.environ.get("DIYKEY_VLM_QUEUE", "1")):
@@ -1689,8 +1712,9 @@ def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
 
 def _merge_images(images, new, source, event_id):
     """Add `new` JPEGs ({key: bytes}) to `images` without replacing one already there: the
-    multipart field is the snapshot trackerID, and face (+100000) / plate (+200000) ids are
-    offset to stay clear of RAM's tracker ids, so a collision means an id scheme broke."""
+    multipart field is the snapshot trackerID, and face (+100000), plate (+200000) and package
+    (+300000) ids are offset to stay clear of RAM's tracker ids, so a collision means an id
+    scheme broke."""
     for key, jpeg in (new or {}).items():
         key = str(key)
         if key in images:
@@ -1755,6 +1779,32 @@ def _event_triggers(body):
         if found:
             return found
     return []
+
+
+def _package_blockers(body):
+    """[{ts, coord}] person and vehicle boxes Protect sent with the task (thumbnailMeta, roiMeta,
+    personMeta, vehicleMeta), ts as wall-clock ms: a box inside one of them is being carried."""
+    out = []
+    metas = {k: _flatten_meta(body.get(k)) for k in ("personMeta", "vehicleMeta")}
+    meta_start = _meta_start_ms(metas, int(body.get("start") or 0))
+    for key in ("thumbnailMeta", "roiMeta", "personMeta", "vehicleMeta"):
+        entries = metas.get(key) or _flatten_meta(body.get(key))
+        for entry in entries:
+            roi = entry["roi"]
+            coord = _valid_coord(roi.get("coord"))
+            otype = roi.get("objectType") or (roi.get("attributes") or {}).get("objectType")
+            kind = ram_tagger.normalise_object_type(otype) or (
+                "person" if key == "personMeta" else "vehicle" if key == "vehicleMeta" else "")
+            if not coord or kind not in ("person", "vehicle"):
+                continue
+            try:
+                ts = int(float(entry["ts"]))
+            except (TypeError, ValueError):
+                continue
+            if key in metas:
+                ts = _meta_wall_ms(ts, meta_start)
+            out.append({"ts": ts, "coord": coord})
+    return out
 
 
 def _vlm_box_is_clear(coord):
@@ -2028,14 +2078,32 @@ def _describe_failed(payload, reason):
     return [{"objectId": oid, "reason": reason} for oid in ids] or [{"reason": reason}]
 
 
+def _desc_embedding(text):
+    """The description's e5 vector for descEmbedding, or None when e5 is off or fails."""
+    if not e5_embed.enabled():
+        if _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
+            log.warning("DIYKEY_DESC_EMBED needs DIYKEY_E5_MODEL (multilingual-e5-small); "
+                        "descEmbedding omitted")
+        return None
+    if not _enabled(os.environ, "DIYKEY_DESC_EMBED"):
+        return None
+    try:
+        vec = e5_embed.passage_embed(text)
+    except Exception as e:  # noqa: BLE001 -- the description still goes out
+        log.warning("describe: e5 embedding failed: %r", e)
+        return None
+    return vec if vec and len(vec) == e5_embed.DIM else None
+
+
 def _handle_describe(console_host, mac_nosep, task_body, version=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
     {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
     retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
-    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384) (protocol.md §6),
-    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted.
+    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384), the column session
+    search ranks by (readRankedSessionIds): e5_embed's passage vector, sent
+    when DIYKEY_E5_MODEL is set unless DIYKEY_DESC_EMBED=0. Without it no session is ever found.
 
     version: Protect only checks it is a string; a real key's value is unknown, so the firmware
     version stands in."""
@@ -2062,14 +2130,9 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
             labels = _describe_labels(img)
             if labels:
                 body["labels"] = labels
-            if clip_embed.enabled() and _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
-                vec = clip_embed.text_embed(text)
-                if vec and len(vec) == 384:
-                    body["descEmbedding"] = vec
-                elif vec:
-                    log.warning("DIYKEY_DESC_EMBED: %d-d vector cannot fill "
-                                "smartDetectSessionsSearch.descEmbedding (384); omitting",
-                                len(vec))
+            vec = _desc_embedding(text)
+            if vec:
+                body["descEmbedding"] = vec
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=body,
@@ -2404,10 +2467,12 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     instead (M/618986:51). With no JSON part at all nothing is POSTed: an empty upload has
     no eventId, so Protect's save returns before touching the task (M/618986:46-55) -- the
     POST would change nothing, and the task simply times out on Protect's side as before.
+
+    Returns True when Protect answered 2xx.
     """
     if not res_url:
         log.warning("recognizeKeyFrames task had no resUrl, nothing to post")
-        return
+        return False
     json_parts = {}
     for name, part in (("ram", result), *((parts or {}).items())):
         if not part:
@@ -2420,7 +2485,7 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
         json_parts[name] = part
     if not json_parts:
         log.info("event %s: no ram/face/lpr result; nothing to POST to %s", event_id, res_url)
-        return
+        return False
     url = res_url if res_url.startswith("http") else \
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{res_url}"
     files = {name: (f"{name}.json", json.dumps(part), "application/json")
@@ -2434,9 +2499,11 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
         log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
                  _result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
                  resp.text[:2000])
+        return 200 <= resp.status_code < 300
     except requests.RequestException as e:
         log.warning("recognizeKeyFrames %s: POST %s failed: %r", _result_ids(res_url, event_id),
                     url, e)
+        return False
 
 
 def _watch_for_reconnect(ws, this_connection_token, stop_event, poll_interval=2.0):
@@ -2469,8 +2536,9 @@ def run(host: str, port: int, token: str, send_token_header: bool, device_info: 
         "X-Ip": device_info["ip"],
         "X-Device-Id": device_info["device_id"],
         "X-Version": _fw_version(device_info),
-        "X-Guid": device_info["guid"],
     }
+    # No X-Guid: Protect stores any it gets (verifyUcpClientHttp, Protect 7.3.74); without
+    # one it looks up the AI Key's product guid by sysid (updateDeviceFromDiscoveryPacket).
     if send_token_header:
         headers["X-Token"] = token
 
@@ -2656,7 +2724,7 @@ def main():
                     help="catalog model string (ucp4 X-Type)")
     ap.add_argument("--version", default=cfg["fw_version"])
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"])
+    ap.add_argument("--guid", help=argparse.SUPPRESS)  # accepted from older units, unused
     ap.add_argument("--fallback-host-port", default=None,
                     help="host:port to reconnect to (tokenless) if no fresh adopt POST "
                          "shows up within --fallback-after seconds")
@@ -2673,13 +2741,13 @@ def main():
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
         paths["adopt_state"], paths["cert"], paths["key"])
     clip_embed.CACHE_DIR = os.path.join(STATE_DIR, "openvino-cache")
+    package_detect.set_state_dir(STATE_DIR)
 
     device_info = {
         "mac_nosep": config.resolve_mac(args.iface, args.mac, cfg).lower(),
         "type": args.type,
         "version": args.version,
         "device_id": args.device_id,
-        "guid": args.guid,
         "ip": config.advertised_ip(config.resolve_ip(args.iface, cfg, args.bind_ip)),
         "bind_ip": args.bind_ip,
         "sysid": f"0x{config.sysid_int(cfg):04x}",
@@ -2690,6 +2758,8 @@ def main():
         log.warning("AI Key Advanced alarms (natural-language Alarm Manager rules) won't fire "
                     "reliably -- missing: %s", ", ".join(missing))
     threading.Thread(target=_warm_models, daemon=True, name="diykey-warm").start()
+    # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
+    rerank_server.start()
     # Keep the 1 s samples running from process start so Protect's 5-minute poll always
     # gets a block average instead of a value sampled inside the RPC.
     start_system_metrics_sampler()

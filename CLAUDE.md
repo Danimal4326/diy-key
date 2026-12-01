@@ -49,6 +49,9 @@ only: no vendor code or binaries in the repo, no console modification.
 | `stage3_wss/second_verifier.py` | Second Stage Verification (`RequestAI` → `second_verifier_mlabel`) |
 | `stage3_wss/clip_embed.py` | CLIP ViT-L/14 (OpenAI, quickgelu) image/text embeddings, tag blend |
 | `stage3_wss/nl_search.py` | Find Anything `NL_PARSE` / `IMAGE_SEARCH` replies |
+| `stage3_wss/e5_embed.py` | multilingual-e5-small (384-d) for Deep Analysis session search: `NL_PARSE` for that model, describe `descEmbedding` |
+| `stage3_wss/rerank_server.py` | Cross-encoder on `127.0.0.1:8123/rerank` for Protect's `rerank()` (plpython3u in the key's PostgreSQL) |
+| `stage3_wss/text_onnx.py` | ONNX + `tokenizer.json` loader shared by those two |
 | `stage3_wss/speech_to_text.py` | `speechToText`: audio export → 16 kHz WAV → OpenAI-compatible Whisper server (`DIYKEY_STT`), camera allow-list |
 | `stage3_wss/firmware.py` | Keep the firmware Protect offers |
 | `scripts/macos_launchd.sh` | Root launchd daemon for an instance: boot start, IP alias, independent of any terminal |
@@ -79,6 +82,14 @@ only: no vendor code or binaries in the repo, no console modification.
 - **`speechToText`**: `reqUrl` is an audio-only MP4 export of the event window; the result POST
   `{camera, event, stt: [{startMs, endMs, text}]}` carries **epoch ms** (captions show while
   start ≤ wall clock ≤ end). `getInfo.featureFlags.supportTts` is the speech-to-text flag.
+- **Deep Analysis session search** (7.3.74) is a separate space: `NL_PARSE {model:
+  "multilingual-e5-small"}` must answer that `model` with a 384-d `txtEmbed`, and sessions need
+  a 384-d `descEmbedding`. With `featureFlags.deepUnderstandingHybridRerank` (default true) it
+  returns 0 results unless the key's PostgreSQL has `vchord_bm25` + `pg_tokenizer` (preloaded,
+  `search_path` with `tokenizer_catalog, bm25_catalog`), `plpython3u`, the e5 tokenizer at
+  `/usr/local/lib/e5-small/tokenizer.json`, and `POST 127.0.0.1:8123/rerank {query, documents}`
+  answers `{scores}` (logits, −1.05 = 50 %). Source: `ensureHybridSearchObjects@200725`,
+  `readRankedSessionIds@596039`, `encodeSessionSearchQuery@409403`.
 - **Boxes** in `thumbnailMeta`/`roiMeta`: `coord = [x, y, w, h]`, top-left, 0–1000 of the frame.
 - **Feature gating**: `getInfo.featureFlags` (`supportPersonReId`, …) feed the console's
   in-memory `nvr.featureFlags.aiFeatureFlag`; the UI greys Person in Second Stage Verification
@@ -105,7 +116,7 @@ only: no vendor code or binaries in the repo, no console modification.
 ## Lab (example setup — adjust for yours)
 
 - Console "Console A" (UCG-Max, `192.0.2.1`, Protect 7.3.70); each Mac runs one instance on an
-  interface alias (`192.0.2.18`) with its own MAC, device ID, GUID and PostgreSQL.
+  interface alias (`192.0.2.18`) with its own MAC, device ID and PostgreSQL.
 - Outside the repo: the detector ONNX (pi-port's `yolov9-s-320.onnx`), Protect's `ram_tags.csv`
   and firmware archives in `~/.diy-key/firmware/`.
 - Protect extract (7.3.70) with de-minified modules: `<protect-extract>/`

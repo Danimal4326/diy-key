@@ -190,11 +190,16 @@ manager. The key is mode 0600; never commit the state directory.
 ## Configuration
 
 `diykey/diykey.cfg` holds `[identity]` (MAC, hostname, platform, sysid, firmware,
-device-id, guid), `[network]`, `[console]` and `[logging]`. Every value has a
+device-id), `[network]`, `[console]` and `[logging]`. Every value has a
 `DIYKEY_*` environment override and CLI flags; CLI wins, then env, then the file.
-Do not change `device_id`/`guid`/MAC once a console has adopted the device, and
+Do not change `device_id`/MAC once a console has adopted the device, and
 do not regenerate `server.crt`/`server.key` without un-adopting first; the
 console pins the fingerprint.
+
+There is no guid setting: Protect looks up the AI Key's product guid by sysid
+and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` or
+`--guid` is ignored. An AI Key that Protect already holds another guid for keeps
+it until you remove the device from Protect and adopt it again.
 
 ## Verification
 

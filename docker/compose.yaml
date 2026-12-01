@@ -42,6 +42,7 @@ services:
         WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
         WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
         WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
+        WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
     image: diy-key:local
     # Reboot and firmware update restart this container; a namespace of its own would leave
     # postgres on a dead one.
@@ -54,7 +55,6 @@ services:
       # Identity: Protect pins it at adoption. Never change these while adopted.
       DIYKEY_MAC: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
       DIYKEY_DEVICE_ID: ${DIYKEY_DEVICE_ID:?set DIYKEY_DEVICE_ID in .env}
-      DIYKEY_GUID: ${DIYKEY_GUID:?set DIYKEY_GUID in .env}
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
     volumes:
       - state:/state

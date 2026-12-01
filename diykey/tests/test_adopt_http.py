@@ -56,7 +56,7 @@ class TestInfoPayload(unittest.TestCase):
 
     def _payload(self):
         cfg = {"mac": "02:00:00:00:00:01", "platform": "UP-AI-KEY", "sysid": 0xa5f0,
-               "hostname": "diy-key", "fw_version": "2.2.8", "guid": "g", "device_id": "d",
+               "hostname": "diy-key", "fw_version": "2.2.8", "device_id": "d",
                "ip": "192.0.2.18"}
         handler = mock.Mock(server=mock.Mock(diykey_config=cfg))
         d = tempfile.mkdtemp()
@@ -69,6 +69,32 @@ class TestInfoPayload(unittest.TestCase):
         self.assertEqual(info["version"], "2.2.8")
         self.assertEqual(info["firmwareVersion"], info["version"])
         self.assertEqual(info["sysid"], "0xa5f0")
+
+    def test_no_guid(self):
+        # Protect resolves the AI Key's product guid from UIDB when the device has none.
+        self.assertNotIn("guid", self._payload())
+
+
+class TestOldGuidFlag(unittest.TestCase):
+    def test_accepted_and_not_served(self):
+        # Older systemd units and launchd plists still pass --guid.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.addCleanup(setattr, adopt_http, "STATE_DIR", adopt_http.STATE_DIR)
+        argv = ["adopt_http.py", "--iface", "eth0", "--mac", "FC:EC:DA:00:00:01",
+                "--state-dir", d, "--guid", "00000000-0000-4000-8000-000000000002"]
+        with mock.patch.object(adopt_http.config, "load_config_and_logging",
+                               return_value=dict(config.DEFAULTS)), \
+                mock.patch.object(adopt_http.config, "resolve_ip", return_value="192.0.2.18"), \
+                mock.patch.object(adopt_http, "ensure_cert", return_value=("c", "k")), \
+                mock.patch.object(adopt_http.ssl, "SSLContext"), \
+                mock.patch.object(adopt_http, "Server") as server, \
+                mock.patch.object(adopt_http.sys, "argv", argv):
+            adopt_http.main()
+        served = server.return_value
+        served.serve_forever.assert_called_once()
+        self.assertNotIn("guid", served.diykey_config)
+        self.assertEqual(served.diykey_config["mac"], "FCECDA000001")
 
 
 class TestEnsureCert(unittest.TestCase):
@@ -100,7 +126,6 @@ class TestInfoPoeType(unittest.TestCase):
         "sysid": 0xa5f0,
         "hostname": "diy-key",
         "fw_version": "2.2.6",
-        "guid": "00000000-0000-4000-8000-000000000002",
         "device_id": "00000000-0000-4000-8000-000000000001",
         "ip": "192.0.2.18",
     }

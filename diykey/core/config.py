@@ -41,7 +41,6 @@ DEFAULTS = {
     "discovery_fw_version": "aikey.rk3588.v2.2.6.0.emu.260901.0000",
     # Override per instance; keep stable once adopted (changing it forces re-adopt).
     "device_id": "00000000-0000-4000-8000-000000000001",
-    "guid": "00000000-0000-4000-8000-000000000002",
     # [network]
     "iface": "",                # blank = auto-detect (see resolve_iface)
     "parent_iface": "",         # macvlan parent; blank = [network] iface / auto-detect
@@ -62,7 +61,6 @@ ENV_OVERRIDES = {
     "DIYKEY_MAC": "mac",
     "DIYKEY_HOSTNAME": "hostname",
     "DIYKEY_DEVICE_ID": "device_id",
-    "DIYKEY_GUID": "guid",
     "DIYKEY_SYSID": "sysid",
     "DIYKEY_PLATFORM": "platform",
     "DIYKEY_DISCOVERY_PLATFORM": "discovery_platform",
