@@ -20,6 +20,7 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Face enhancement (Faces page) | optional | `DIYKEY_WITH_FACE_ENHANCE=1` in `.env` builds GFPGAN in; hidden from Protect otherwise |
 | AI summary (VLM) | optional | a second container on an Intel GPU: [AI Summary (VLM)](#ai-summary-vlm); otherwise hidden from Protect |
 | Speech to text | optional | another container, Whisper on an Intel GPU or the CPU: [Speech to text](#speech-to-text); off and hidden from Protect otherwise |
+| Deep Analysis search | optional | text models fetched into `docker/models` and a PostgreSQL image with search extensions: [Deep Analysis search](#deep-analysis-search); off otherwise |
 
 Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 [Models in the image](#models-in-the-image) and [Intel GPU (OpenVINO)](#intel-gpu-openvino).
@@ -41,6 +42,10 @@ docker/
 ├── compose.stt.yaml         # optional: speech-to-text server (Whisper) on the Intel GPU or CPU
 ├── fetch-stt.sh             # downloads and checks its model
 ├── stt/, stt-cpu/           # its OVMS graphs (GPU, CPU) and the models' checksums
+├── compose.session-search.yaml  # optional: Deep Analysis search (text models, PostgreSQL extensions)
+├── fetch-session-search.sh  # downloads and checks its text models
+├── session-search/          # their checksums
+├── postgres-hybrid/         # the PostgreSQL image with BM25, the tokenizer and PL/Python
 └── init/10-unifi-protect.sql
 ```
 
@@ -401,6 +406,83 @@ compile cache.
 **Licences.** Whisper large-v3-turbo is MIT and Whisper base Apache-2.0 (OpenAI), as are
 OpenVINO's exports of them; OpenVINO Model Server is Apache-2.0 (Intel). Both are fetched from
 their publishers; neither is redistributed here.
+
+## Deep Analysis search
+
+In deep mode, Protect asks the key to describe each detection session in a sentence. Deep
+Analysis search finds sessions by those descriptions ("a man walking a dog at night").
+Protect 7.3.74 returns no results from an AI Key that lacks any of these three, so
+`compose.session-search.yaml` adds them together:
+
+- **Text vectors.** diykey encodes each description and each search with multilingual-e5-small
+  (`DIYKEY_E5_MODEL`). Find Anything keeps using CLIP.
+- **Keyword search.** postgres is built from `postgres-hybrid/Dockerfile`: the same pgvector
+  image plus VectorChord-bm25, pg_tokenizer, PL/Python and the e5 tokenizer. When the key
+  connects, Protect adds a keyword (BM25) index to its session table and a `rerank()` function.
+- **Reranking.** Protect's `rerank()` sends the best 30 or fewer candidates to
+  `127.0.0.1:8123`. diykey answers there with a small cross-encoder (`DIYKEY_RERANK_MODEL`).
+  postgres shares diykey's network namespace, and the port is on loopback only.
+
+**Before you start.** Deep mode must already work: a VLM ([AI Summary (VLM)](#ai-summary-vlm)),
+`DIYKEY_DEEP_MODE=1` in `diykey.env`, and Deep Analysis on in Protect. Only sessions described
+after this is on can be found: older descriptions have no vector.
+
+**Turn it on.** Fetch the two models (580 MB, into `docker/models/`):
+
+```bash
+cd docker
+./fetch-session-search.sh
+```
+
+Then in `.env` add the override, after `compose.vlm.yaml`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.vlm.yaml:compose.session-search.yaml
+```
+
+and `docker compose up -d --build`. This builds the PostgreSQL image, which takes a minute, and
+keeps the database volume. diykey restarts too, and Protect sets up its search objects when the
+key reconnects. To check:
+
+```bash
+docker compose exec postgres psql -U postgres -d unifi-protect -c '\d "smartDetectSessionsSearch"'
+```
+
+lists a `descBm25` column. In diykey's log, `NL_PARSE ... -> e5 embed 384` marks a search and
+`rerank: N documents` its reranking.
+
+**Cost.**
+
+| | |
+|---|---|
+| Disk | 580 MB of models; the PostgreSQL image is 80 MB larger |
+| Memory | about 0.9 GB more in diykey (e5 0.75 GB, the reranker 0.13 GB) |
+| CPU | a few milliseconds per description or search; about 0.1 s to rerank one search |
+
+**Languages.** e5 understands many languages, but the reranker is English-only, and Protect
+hides results it scores low. A search in another language therefore usually shows nothing. To
+try another cross-encoder, put its folder (one `.onnx` and its `tokenizer.json`) under
+`docker/models` and set `DIYKEY_RERANK_MODEL=/models/<folder>` in `.env`. Its scores then need
+`DIYKEY_RERANK_MIDPOINT` and `DIYKEY_RERANK_TEMPERATURE` in `diykey.env`
+([models.md](models.md#deep-analysis-search)).
+
+**Turn it off.** First remove what Protect added, since the plain image can't read it:
+
+```bash
+docker compose exec postgres psql -U postgres -d unifi-protect \
+    -c 'DROP EXTENSION IF EXISTS vchord_bm25, pg_tokenizer, plpython3u CASCADE'
+```
+
+Then drop `compose.session-search.yaml` from `COMPOSE_FILE` and `docker compose up -d`. Session
+search returns nothing again. The descriptions stay.
+
+**Licences.** multilingual-e5-small is MIT (Microsoft). ms-marco-MiniLM-L6-v2 is Apache-2.0
+(sentence-transformers). pg_tokenizer is Apache-2.0 (TensorChord); its library also carries
+built-in tokenizer vocabularies that diy-key does not use, among them Gemma's (Google's Gemma
+terms). PL/Python is under the PostgreSQL licence. **VectorChord-bm25 is dual-licensed AGPL-3.0 or Elastic License 2.0**
+(TensorChord), used here under the AGPL like diy-key; if you pass on an image you built, its
+AGPL terms apply to that extension. All of them are fetched from their publishers when you build
+or fetch; none is redistributed here.
 
 ## Tests
 

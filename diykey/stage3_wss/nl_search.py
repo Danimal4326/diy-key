@@ -15,6 +15,10 @@ for txtEmbed/imgEmbed. Tags come from Protect's RAM vocabulary (DIYKEY_RAM_TAGS:
 path to Protect's app/fixtures/ram_tags.csv; FALLBACK_VOCAB, names checked against it,
 otherwise).
 Embeddings are clip_embed's CLIP ViT-L/14, the space DIY-Key stores images in.
+
+Deep Analysis session search asks NL_PARSE for model "multilingual-e5-small" instead
+(encodeSessionSearchQuery) and uses only txtEmbed and model from the reply:
+parse_e5 answers it from e5_embed when DIYKEY_E5_MODEL is set.
 """
 import datetime
 import json
@@ -23,6 +27,7 @@ import os
 import re
 
 import clip_embed
+import e5_embed
 import ram_tagger
 
 log = logging.getLogger("diykey.nlsearch")
@@ -292,6 +297,19 @@ def parse(query, now=None):
         # a bare object word ("car", "person") is exact; "night", "grey car" go to vector/hybrid.
         reply["exact_match"] = exact
     return reply
+
+
+def parse_e5(query):
+    """NL_PARSE reply for session search: the e5 query vector. keyTags and txtEmbed are
+    required by Protect's reply schema; an empty txtEmbed is how a failure reads (Protect logs
+    the wrong dimension and returns no results)."""
+    try:
+        embed = e5_embed.query_embed(query) or []
+    except Exception as e:  # noqa: BLE001 -- the reply must still go out
+        log.warning("NL_PARSE e5 embedding failed: %r", e)
+        embed = []
+    return {"keyTags": [], "objectTypes": [], "txtEmbed": embed,
+            "model": e5_embed.MODEL_NAME, "dim": e5_embed.DIM}
 
 
 def image_search(img_bgr):
