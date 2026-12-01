@@ -818,7 +818,6 @@ def handle_action(head, body, device_info):
             "version": _fw_version(device_info),
             # Read live so ResetToDefaults/readopt can't leave this stale.
             "adopted": config.is_adopted(STATE_DIR),
-            "guid": device_info["guid"],
             "deviceId": device_info["device_id"],
             "anonymousDeviceId": device_info["device_id"],
             # The console's host, not ours (used to build upload URLs).
@@ -2469,8 +2468,9 @@ def run(host: str, port: int, token: str, send_token_header: bool, device_info: 
         "X-Ip": device_info["ip"],
         "X-Device-Id": device_info["device_id"],
         "X-Version": _fw_version(device_info),
-        "X-Guid": device_info["guid"],
     }
+    # No X-Guid: Protect stores any it gets (verifyUcpClientHttp, Protect 7.3.74); without
+    # one it looks up the AI Key's product guid by sysid (updateDeviceFromDiscoveryPacket).
     if send_token_header:
         headers["X-Token"] = token
 
@@ -2656,7 +2656,7 @@ def main():
                     help="catalog model string (ucp4 X-Type)")
     ap.add_argument("--version", default=cfg["fw_version"])
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"])
+    ap.add_argument("--guid", help=argparse.SUPPRESS)  # accepted from older units, unused
     ap.add_argument("--fallback-host-port", default=None,
                     help="host:port to reconnect to (tokenless) if no fresh adopt POST "
                          "shows up within --fallback-after seconds")
@@ -2679,7 +2679,6 @@ def main():
         "type": args.type,
         "version": args.version,
         "device_id": args.device_id,
-        "guid": args.guid,
         "ip": config.advertised_ip(config.resolve_ip(args.iface, cfg, args.bind_ip)),
         "bind_ip": args.bind_ip,
         "sysid": f"0x{config.sysid_int(cfg):04x}",

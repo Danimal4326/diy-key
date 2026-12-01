@@ -102,7 +102,6 @@ class TestHandleAction(_StateDirTest):
         "mac_nosep": "fcecdaaabbcc",
         "type": "UP-AI-KEY",
         "version": "2.2.6",
-        "guid": "00000000-0000-4000-8000-000000000002",
         "device_id": "00000000-0000-4000-8000-000000000001",
         "ip": "10.0.0.9",
     }
@@ -121,6 +120,10 @@ class TestHandleAction(_StateDirTest):
         self.assertEqual(reply["deviceId"], "00000000-0000-4000-8000-000000000001")
         self.assertEqual(reply["connectionHost"], "10.0.0.5")
         self.assertEqual(reply["poeType"], "802.3bt")
+
+    def test_get_info_has_no_guid(self):
+        # Protect resolves the AI Key's product guid from UIDB when the device has none.
+        self.assertNotIn("guid", self._call("getInfo"))
 
     def test_get_info_anonymous_device_id(self):
         # Protect's shared getInfo stores anonymousDeviceId from the reply; it must be the
@@ -621,7 +624,6 @@ class TestUpdateFirmware(_StateDirTest):
         "mac_nosep": "fcecdaaabbcc",
         "type": "UP-AI-KEY",
         "version": "2.2.6",
-        "guid": "00000000-0000-4000-8000-000000000002",
         "device_id": "00000000-0000-4000-8000-000000000001",
         "ip": "10.0.0.9",
     }
@@ -850,11 +852,49 @@ class TestPgPasswordPlan(unittest.TestCase):
         self.assertIn("PASSWORD 'a''b'", sql)
 
 
+class _Stop(Exception):
+    pass
+
+
+class TestNoGuid(unittest.TestCase):
+    """Protect resolves the AI Key's product guid from UIDB only for a device without one."""
+
+    DEVICE = {"mac_nosep": "fcecdaaabbcc", "type": "UP-AI-KEY", "version": "2.2.6",
+              "device_id": "d", "ip": "192.0.2.18", "sysid": "0xa5f0"}
+
+    def test_connect_headers_have_no_guid(self):
+        with mock.patch.object(ucp4_client, "build_ssl_context"), \
+                mock.patch.object(ucp4_client, "connect", side_effect=_Stop) as connect:
+            with self.assertRaises(_Stop):
+                ucp4_client.run("192.0.2.1", 7442, "tok", True, dict(self.DEVICE))
+        headers = connect.call_args.kwargs["additional_headers"]
+        self.assertEqual(headers["X-Sysid"], "0xa5f0")
+        self.assertNotIn("x-guid", {k.lower() for k in headers})
+
+    def test_old_guid_flag_is_accepted(self):
+        # Older systemd units and launchd plists still pass --guid.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        for name in ("STATE_DIR", "ADOPT_STATE_FILE", "CERT_PATH", "KEY_PATH"):
+            self.addCleanup(setattr, ucp4_client, name, getattr(ucp4_client, name))
+        self.addCleanup(setattr, ucp4_client.clip_embed, "CACHE_DIR",
+                        ucp4_client.clip_embed.CACHE_DIR)
+        argv = ["ucp4_client.py", "--iface", "eth0", "--mac", "FC:EC:DA:00:00:01",
+                "--state-dir", d, "--guid", "00000000-0000-4000-8000-000000000002"]
+        with mock.patch.object(ucp4_client.config, "load_config_and_logging",
+                               return_value=dict(config.DEFAULTS)), \
+                mock.patch.object(ucp4_client.config, "resolve_ip", return_value="192.0.2.18"), \
+                mock.patch.object(ucp4_client, "advanced_alarm_gaps", side_effect=_Stop), \
+                mock.patch.object(ucp4_client.sys, "argv", argv):
+            with self.assertRaises(_Stop):  # parsed past argparse, so --guid was accepted
+                ucp4_client.main()
+
+
 class TestSupportInfo(unittest.TestCase):
     """getSupportInfo: Protect 7.3.74 accepts only a Buffer or string, never an object."""
 
     DEVICE = {"mac_nosep": "fcecdaaabbcc", "type": "UP-AI-KEY", "version": "2.2.6",
-              "guid": "g", "device_id": "d", "ip": "192.0.2.18", "sysid": "0xa5f0"}
+              "device_id": "d", "ip": "192.0.2.18", "sysid": "0xa5f0"}
 
     def _reply(self):
         with mock.patch.object(ucp4_client, "collect_system_metrics",

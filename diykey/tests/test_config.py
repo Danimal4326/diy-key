@@ -67,6 +67,13 @@ class TestMisc(unittest.TestCase):
         # untouched keys keep their defaults
         self.assertEqual(cfg["platform"], "UP-AI-KEY")
 
+    def test_old_guid_setting_is_ignored(self):
+        # Older installs still set DIYKEY_GUID; it must load without becoming an identity value.
+        with mock.patch.dict(os.environ, {"DIYKEY_GUID": "00000000-0000-4000-8000-000000000002"}):
+            cfg = config.load_config("/nonexistent")
+        self.assertNotIn("guid", cfg)
+        self.assertNotIn("DIYKEY_GUID", config.ENV_OVERRIDES)
+
 
 class TestResolveIdentity(unittest.TestCase):
     def test_iface_precedence(self):
