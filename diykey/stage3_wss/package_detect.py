@@ -34,6 +34,7 @@ DEFAULT_MIN = 0.25
 STRICT_EXTRA = 0.10        # added to the threshold when RAM++ cannot check the crop
 WEAK_FACTOR = 0.6          # a box this fraction of the threshold only keeps a known parcel alive
 NMS_IOU = 0.3
+NEST = 0.4                 # of either box inside the other: one parcel boxed twice, IoU or not
 MAX_PACKAGES = 3           # per event
 MAX_CHECKS = 5             # RAM++ crop checks per event
 MIN_PX = 12                # shortest side of a box, in frame pixels
@@ -150,11 +151,13 @@ def covered(box, other):
     return _intersection(box, other) / area if area > 0 else 0.0
 
 
-def nms(cands, iou_max=NMS_IOU):
-    """Best first; a box overlapping a better one by more than iou_max is dropped."""
+def nms(cands, iou_max=NMS_IOU, nest=NEST):
+    """Best first; a box is dropped when it overlaps a better one by more than iou_max, or when
+    either lies nest or more inside the other (a part of a parcel, or a loose box around it)."""
     kept = []
     for c in sorted(cands, key=lambda c: -c["score"]):
-        if all(iou(c["box"], k["box"]) <= iou_max for k in kept):
+        if all(iou(c["box"], k["box"]) <= iou_max and covered(c["box"], k["box"]) < nest
+               and covered(k["box"], c["box"]) < nest for k in kept):
             kept.append(c)
     return kept
 

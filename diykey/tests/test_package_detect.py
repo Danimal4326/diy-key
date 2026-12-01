@@ -145,6 +145,22 @@ class TestBoxes(unittest.TestCase):
                  {"box": [50, 50, 10, 10], "score": 0.4}]
         self.assertEqual([c["score"] for c in pd.nms(cands)], [0.5, 0.4])
 
+    def test_nms_drops_a_box_nested_in_a_better_one(self):
+        # One paper bag seen live as two boxes: IoU ~0.22, but half the smaller is inside the bag.
+        bag = {"box": [747, 665, 76, 175], "score": 0.59}
+        part = {"box": [782, 748, 59, 126], "score": 0.30}
+        self.assertLess(pd.iou(bag["box"], part["box"]), pd.NMS_IOU)
+        self.assertEqual(pd.nms([part, bag]), [bag])
+        # A looser, weaker box around a parcel goes too.
+        loose = {"box": [640, 760, 150, 200], "score": 0.34}
+        parcel = {"box": [665, 790, 47, 65], "score": 0.45}
+        self.assertEqual(pd.nms([loose, parcel]), [parcel])
+
+    def test_nms_keeps_parcels_side_by_side(self):
+        a = {"box": [100, 700, 80, 80], "score": 0.5}
+        b = {"box": [170, 700, 80, 80], "score": 0.4}
+        self.assertEqual(pd.nms([a, b]), [a, b])
+
     def test_size(self):
         # 1000x500 frame: 12 px is 12 wide on 0..1000 but 24 tall
         self.assertTrue(pd.size_ok([0, 0, 12, 24], 1000, 500))
