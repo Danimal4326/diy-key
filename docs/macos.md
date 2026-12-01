@@ -86,7 +86,9 @@ restart           touch to restart DIY-Key
 | `DIYKEY_STT_URL`, `DIYKEY_STT_MODEL` | The server's full transcription URL, e.g. `http://127.0.0.1:8001/v3/audio/transcriptions` (OpenVINO Model Server; most others `/v1/audio/transcriptions`), and the model name it expects. 300 s timeout |
 | `DIYKEY_STT_CAMERAS` | Comma-separated Protect camera ids that may be transcribed; any other camera's task is refused before its audio is fetched. Unset = every camera Protect sends |
 | `DIYKEY_STT_LANGUAGE` | ISO 639-1 code (`en`, `de`, ...) passed to the server; unset = the model detects the language |
-| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and (with `DIYKEY_CLIP=1` and `DIYKEY_DESC_EMBED=1`) a CLIP text embedding. `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
+| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and, with `DIYKEY_E5_MODEL`, the description's e5 vector (`descEmbedding`). `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
+| `DIYKEY_E5_MODEL` | Folder with multilingual-e5-small (`.onnx` + `tokenizer.json`, from `docker/fetch-session-search.sh`): the 384-d vectors Deep Analysis search uses for searches and descriptions. Unset = off. `DIYKEY_DESC_EMBED=0` keeps them off descriptions; `DIYKEY_E5_DEVICE` as in [models.md](models.md#deep-analysis-search) |
+| `DIYKEY_RERANK_MODEL` | Folder with the reranker (ms-marco-MiniLM-L6-v2) that Protect's `rerank()` calls on `127.0.0.1:8123`; the first instance on the Mac to start serves all of them. Session search also needs PostgreSQL extensions that have no macOS packages (see Notes). `DIYKEY_RERANK_MIDPOINT`, `DIYKEY_RERANK_TEMPERATURE`, `DIYKEY_RERANK_DEVICE`: [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
 | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4 ONNX for face enhancement; unset = the original face is uploaded |
 | `DIYKEY_LPR_OCR_MODEL`, `DIYKEY_LPR_DETECTOR_MODEL` | Plate OCR model (a fast-plate-ocr name, default `cct-s-v2-global-model`, or a local model folder) and plate detector name; see [models.md](models.md#licence-plates) |
@@ -189,5 +191,10 @@ DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
 - Firmware Protect offers is kept in `~/.diy-key/firmware` with its md5; never commit vendor
   firmware. `<aikey-fw>/fetch.sh` (outside the repo) fetches any version from
   `fw-update.ui.com` the way Protect does.
+- Deep Analysis search is supported in Docker only. Protect also needs VectorChord-bm25,
+  pg_tokenizer and PL/Python in the instance's PostgreSQL, plus the e5 `tokenizer.json` at
+  `/usr/local/lib/e5-small/`. The two extensions have no macOS builds; building them from
+  source (Rust, cargo-pgrx) against Homebrew's `postgresql@17` is untested. Without them,
+  setting `DIYKEY_E5_MODEL` and `DIYKEY_RERANK_MODEL` changes nothing you can see.
 - PostgreSQL statement logging may be on for debugging:
   `psql -h ~/.diy-key/<name>/pg -d postgres -c "ALTER SYSTEM RESET log_statement" -c "SELECT pg_reload_conf()"`.

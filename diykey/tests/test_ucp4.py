@@ -2207,8 +2207,8 @@ class TestDeepDescribe(_StateDirTest):
                                   mock.Mock(return_value=text)), \
                 mock.patch.object(ucp4_client, "_get_tagger",
                                   mock.Mock(return_value=tagger if tags is not None else None)), \
-                mock.patch.object(ucp4_client.clip_embed, "text_embed",
-                                  mock.Mock(return_value=vec)), \
+                mock.patch.object(ucp4_client.e5_embed, "passage_embed",
+                                  mock.Mock(return_value=vec)) as self.passage, \
                 mock.patch.object(ucp4_client.requests, "post", post):
             ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK,
                                          **({"version": version} if version else {}))
@@ -2226,19 +2226,31 @@ class TestDeepDescribe(_StateDirTest):
                                 "description": "A person walks.", "model": "diykey-vlm",
                                 "version": "2.2.8", "labels": ["person", "night"]})
 
-    def test_desc_embedding_needs_clip_and_opt_in(self):
-        env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
-        self.assertEqual(self._run(env=env, vec=[0.5] * 384).call_args.kwargs["json"]
-                         ["descEmbedding"], [0.5] * 384)
-        self.assertNotIn("descEmbedding", self._run(env={"DIYKEY_CLIP": "1"},
-                                                    vec=[1.0]).call_args.kwargs["json"])
-        self.assertNotIn("descEmbedding", self._run(env={"DIYKEY_DESC_EMBED": "1"},
-                                                    vec=[1.0]).call_args.kwargs["json"])
+    def test_desc_embedding_is_the_e5_passage_vector(self):
+        # Session search ranks smartDetectSessionsSearch.descEmbedding vector(384).
+        body = self._run(env={"DIYKEY_E5_MODEL": "/m/e5"}, vec=[0.5] * 384,
+                         text="A person walks.").call_args.kwargs["json"]
+        self.assertEqual(body["descEmbedding"], [0.5] * 384)
+        self.passage.assert_called_once_with("A person walks.")
 
-    def test_desc_embedding_wrong_dimension_is_omitted(self):
-        env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
-        body = self._run(env=env, vec=[0.5] * 768).call_args.kwargs["json"]
+    def test_desc_embedding_needs_e5(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_E5_MODEL": ""}):
+            for env in ({}, {"DIYKEY_DESC_EMBED": "1"}, {"DIYKEY_CLIP": "1",
+                                                         "DIYKEY_DESC_EMBED": "1"}):
+                body = self._run(env=env, vec=[0.5] * 384).call_args.kwargs["json"]
+                self.assertNotIn("descEmbedding", body)
+                self.passage.assert_not_called()
+
+    def test_desc_embedding_can_be_turned_off(self):
+        body = self._run(env={"DIYKEY_E5_MODEL": "/m/e5", "DIYKEY_DESC_EMBED": "0"},
+                         vec=[0.5] * 384).call_args.kwargs["json"]
         self.assertNotIn("descEmbedding", body)
+
+    def test_desc_embedding_wrong_dimension_or_failure_is_omitted(self):
+        env = {"DIYKEY_E5_MODEL": "/m/e5"}
+        self.assertNotIn("descEmbedding",
+                         self._run(env=env, vec=[0.5] * 768).call_args.kwargs["json"])
+        self.assertNotIn("descEmbedding", self._run(env=env, vec=None).call_args.kwargs["json"])
 
     def test_images_variant_and_failure_reports_empty_description(self):
         task = {**self.TASK, "payload": {"camera": "cam1", "event": "ev1", "pass": "open",
@@ -2532,6 +2544,55 @@ class TestNlSearchReply(unittest.TestCase):
                 {"action": "NL_PARSE"}, {"querySentence": "Red  Car"}, {})
         self.assertEqual(reply["txtEmbed"], vec)
         embed.assert_called_once_with("red car")
+
+    def test_session_search_parse_gets_the_e5_vector(self):
+        # encodeSessionSearchQuery: model must match and txtEmbed must be 384 long.
+        vec = [0.1] * 384
+        with mock.patch.dict(os.environ, {"DIYKEY_E5_MODEL": "/m/e5"}), \
+                mock.patch.object(ucp4_client.nl_search.e5_embed, "query_embed",
+                                  return_value=vec) as embed, \
+                mock.patch.object(ucp4_client.nl_search, "parse") as clip_parse:
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"},
+                {"querySentence": "a man with a dog", "model": "multilingual-e5-small"}, {})
+        self.assertEqual(reply, {"keyTags": [], "objectTypes": [], "txtEmbed": vec,
+                                 "model": "multilingual-e5-small", "dim": 384})
+        embed.assert_called_once_with("a man with a dog")
+        clip_parse.assert_not_called()
+
+    def test_session_search_parse_without_e5_is_unchanged(self):
+        # Protect then logs the model mismatch and returns no sessions, as before.
+        with mock.patch.dict(os.environ, {"DIYKEY_E5_MODEL": ""}), \
+                mock.patch.object(ucp4_client.nl_search, "parse",
+                                  return_value={"keyTags": [], "txtEmbed": [],
+                                                "model": "clip-ViT-L-14"}) as clip_parse:
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"},
+                {"querySentence": "dog", "model": "multilingual-e5-small"}, {})
+        self.assertEqual(reply["model"], "clip-ViT-L-14")
+        clip_parse.assert_called_once_with("dog")
+
+    def test_find_anything_parse_stays_on_clip_with_e5_on(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_E5_MODEL": "/m/e5"}), \
+                mock.patch.object(ucp4_client.nl_search.e5_embed, "query_embed") as embed, \
+                mock.patch.object(ucp4_client.nl_search, "parse",
+                                  return_value={"keyTags": [], "txtEmbed": [],
+                                                "model": "clip-ViT-L-14"}) as clip_parse:
+            for model in ("clip-ViT-L-14", None):
+                ucp4_client._nl_search_reply({"action": "NL_PARSE"},
+                                             {"querySentence": "dog", "model": model}, {})
+        self.assertEqual(clip_parse.call_count, 2)
+        embed.assert_not_called()
+
+    def test_session_search_parse_failure_reads_as_no_vector(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_E5_MODEL": "/m/e5"}), \
+                mock.patch.object(ucp4_client.nl_search.e5_embed, "query_embed",
+                                  side_effect=RuntimeError("bad model")):
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"},
+                {"querySentence": "dog", "model": "multilingual-e5-small"}, {})
+        self.assertEqual((reply["model"], reply["txtEmbed"], reply["keyTags"]),
+                         ("multilingual-e5-small", [], []))
 
     def test_nl_parse_failure_survives_a_clip_failure(self):
         with mock.patch.object(ucp4_client.nl_search, "parse", side_effect=RuntimeError("boom")), \

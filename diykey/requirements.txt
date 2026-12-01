@@ -11,6 +11,8 @@ numpy>=1.26
 opencv-python-headless>=4.9
 # RAM tagging (stage3_wss/ram_tagger.py), with a COCO ONNX model in DIYKEY_RAM_MODEL.
 onnxruntime>=1.18
+# Session search text models (e5_embed, rerank_server): their publishers' tokenizer.json.
+tokenizers>=0.20
 
 # rknn-toolkit-lite2 (stage5_faceid NPU inference) is not on PyPI: install the
 # Rockchip wheel matching librknnrt 2.3.2 from rknn-toolkit2's rknn-toolkit-lite2

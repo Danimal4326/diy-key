@@ -52,6 +52,8 @@ import firmware  # noqa: E402
 import ram_tagger  # noqa: E402
 import nl_search  # noqa: E402
 import clip_embed  # noqa: E402
+import e5_embed  # noqa: E402
+import rerank_server  # noqa: E402
 import reid_model  # noqa: E402
 import second_verifier  # noqa: E402
 import face_recog  # noqa: E402
@@ -378,6 +380,11 @@ def _nl_search_reply(head, body, device_info):
     action = head.get("action")
     body = body or {}
     try:
+        if action == "NL_PARSE" and e5_embed.enabled() and e5_embed.requested(body.get("model")):
+            reply = nl_search.parse_e5(body.get("querySentence") or "")
+            log.info("NL_PARSE %r (model %s) -> e5 embed %d", body.get("querySentence"),
+                     body.get("model"), len(reply["txtEmbed"]))
+            return reply
         if action == "NL_PARSE":
             reply = nl_search.parse(body.get("querySentence") or "")
             log.info("NL_PARSE %r (model %s) -> tags %s types %s time %s embed %d",
@@ -1340,6 +1347,10 @@ def _warm_models():
         # The not-an-animal labels: ~90 text encodings, otherwise paid by the first animal crop.
         _warm_one("CLIP labels", lambda: clip_embed.label_matrix(
             ram_tagger.ANIMAL_LABELS + ram_tagger.NOT_ANIMAL))
+    if e5_embed.enabled():
+        _warm_one("e5", lambda: e5_embed.query_embed("warm up"))
+    if rerank_server.enabled():
+        _warm_one("rerank", rerank_server.warm_up)
     if vlm_describe.enabled():
         _warm_one("VLM", lambda: vlm_describe.describe(blank))
     if speech_to_text.enabled():
@@ -2067,14 +2078,32 @@ def _describe_failed(payload, reason):
     return [{"objectId": oid, "reason": reason} for oid in ids] or [{"reason": reason}]
 
 
+def _desc_embedding(text):
+    """The description's e5 vector for descEmbedding, or None when e5 is off or fails."""
+    if not e5_embed.enabled():
+        if _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
+            log.warning("DIYKEY_DESC_EMBED needs DIYKEY_E5_MODEL (multilingual-e5-small); "
+                        "descEmbedding omitted")
+        return None
+    if not _enabled(os.environ, "DIYKEY_DESC_EMBED"):
+        return None
+    try:
+        vec = e5_embed.passage_embed(text)
+    except Exception as e:  # noqa: BLE001 -- the description still goes out
+        log.warning("describe: e5 embedding failed: %r", e)
+        return None
+    return vec if vec and len(vec) == e5_embed.DIM else None
+
+
 def _handle_describe(console_host, mac_nosep, task_body, version=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
     {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
     retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
-    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384) (protocol.md §6),
-    so it is sent only when the embedder returns 384 values; CLIP is 768-d and is omitted.
+    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384), the column session
+    search ranks by (readRankedSessionIds): e5_embed's passage vector, sent
+    when DIYKEY_E5_MODEL is set unless DIYKEY_DESC_EMBED=0. Without it no session is ever found.
 
     version: Protect only checks it is a string; a real key's value is unknown, so the firmware
     version stands in."""
@@ -2101,14 +2130,9 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
             labels = _describe_labels(img)
             if labels:
                 body["labels"] = labels
-            if clip_embed.enabled() and _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
-                vec = clip_embed.text_embed(text)
-                if vec and len(vec) == 384:
-                    body["descEmbedding"] = vec
-                elif vec:
-                    log.warning("DIYKEY_DESC_EMBED: %d-d vector cannot fill "
-                                "smartDetectSessionsSearch.descEmbedding (384); omitting",
-                                len(vec))
+            vec = _desc_embedding(text)
+            if vec:
+                body["descEmbedding"] = vec
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=body,
@@ -2734,6 +2758,8 @@ def main():
         log.warning("AI Key Advanced alarms (natural-language Alarm Manager rules) won't fire "
                     "reliably -- missing: %s", ", ".join(missing))
     threading.Thread(target=_warm_models, daemon=True, name="diykey-warm").start()
+    # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
+    rerank_server.start()
     # Keep the 1 s samples running from process start so Protect's 5-minute poll always
     # gets a block average instead of a value sampled inside the RPC.
     start_system_metrics_sampler()
