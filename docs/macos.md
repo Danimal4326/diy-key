@@ -96,6 +96,10 @@ restart           touch to restart DIY-Key
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
 | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17: person re-ID vectors and tap-to-find. The `.pth` checkpoint runs with torch (Apple GPU); an `.onnx` from `scripts/model_export/export_osnet.py` runs with onnxruntime on the CPU, no torch |
 | `DIYKEY_REID_DEVICE` | With an `.onnx` re-ID model: `GPU` (Intel GPU) or `CPU-OV` runs it with OpenVINO in f32 (needs the `openvino` package); unset = onnxruntime, also the fallback if OpenVINO or the device is missing |
+| `DIYKEY_PACKAGE_MODEL` | OWLv2 ONNX from `scripts/model_export/export_owlv2.py`: adds a package detection (tile, search row, AI Trigger "package") to events of the cameras in `DIYKEY_PACKAGE_CAMERAS`, once per delivery. Not Protect's own Package detection. Unset = off; see [docker.md](docker.md#package-detection) |
+| `DIYKEY_PACKAGE_CAMERAS` | Comma-separated Protect camera ids package detection runs on; unset = none |
+| `DIYKEY_PACKAGE_MIN`, `DIYKEY_PACKAGE_FRAMES` | Detector score a parcel needs (default 0.25; 0.1 more without RAM++) and how many of the event's last key frames are searched (default 2, about 1.4 s each on 8 CPU threads) |
+| `DIYKEY_PACKAGE_DEVICE` | `CPU-OV` or `GPU` runs the package model with OpenVINO (needs the `openvino` package); unset = onnxruntime on the CPU |
 | `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
 | `DIYKEY_PREFETCH_WORKERS` | Threads that download each event's clip and grab its frames as soon as the task arrives (default 2, `0` = off, download on the task worker). The task worker then only runs the models, so a slow download doesn't hold up the next event. In the timing line, `clip=`/`frames=` are then the prefetch times and `fetchwait=` is what the worker still waited |
 | `DIYKEY_VLM_QUEUE` | `0` to write automatic summaries on the main task worker. Default on: they have their own queue and worker, so tags aren't held up |

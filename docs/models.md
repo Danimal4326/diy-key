@@ -14,6 +14,7 @@ format is refused at load time, with a warning in the log, and that feature stay
 | Person re-ID, tap-to-find | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17, ONNX | built in | `scripts/model_export/export_osnet.py` |
 | Face recognition | `DIYKEY_FACE_MODELS` (folder) | YuNet 2023mar + SFace 2021dec | built in | the two `.onnx` files from opencv_zoo (URLs and sha256 in `docker/Dockerfile`) |
 | Faces-page Enhance (optional) | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4, ONNX | `DIYKEY_WITH_FACE_ENHANCE=1` | `scripts/model_export/export_gfpgan.py` |
+| Package detection (optional, per camera) | `DIYKEY_PACKAGE_MODEL` | OWLv2 B/16 with fixed prompts, ONNX | `DIYKEY_WITH_PACKAGE=1` | `scripts/model_export/export_owlv2.py` |
 | Licence plates: reading | `DIYKEY_LPR_OCR_MODEL` | `cct-s-v2-global-model` | built in (build arg `LPR_OCR_MODEL`) | a model name (downloaded on first use), or a local model, see below |
 | Licence plates: finding | `DIYKEY_LPR_DETECTOR_MODEL` | `yolo-v9-t-384-license-plate-end2end` | built in (build arg `LPR_DETECTOR_MODEL`) | a model name (downloaded on first use) |
 | AI Summary | `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_MODEL` | Qwen3-VL-2B int4 on OpenVINO Model Server | `compose.vlm.yaml` + `docker/fetch-vlm.sh` | any OpenAI-compatible server, or `mlx` on macOS |
@@ -21,7 +22,8 @@ format is refused at load time, with a warning in the log, and that feature stay
 | Deep Analysis search: reranking | `DIYKEY_RERANK_MODEL` (folder) | ms-marco-MiniLM-L6-v2, ONNX (Apache-2.0) | `compose.session-search.yaml` + `docker/fetch-session-search.sh` | `docker/fetch-session-search.sh ms-marco-MiniLM-L6-v2 <folder>` |
 
 Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_CLIP_DEVICE`,
-`DIYKEY_REID_DEVICE`, `DIYKEY_FACE_ENHANCE_PROVIDER`, `DIYKEY_E5_DEVICE`, `DIYKEY_RERANK_DEVICE`) is described in
+`DIYKEY_REID_DEVICE`, `DIYKEY_FACE_ENHANCE_PROVIDER`, `DIYKEY_PACKAGE_DEVICE`, `DIYKEY_E5_DEVICE`,
+`DIYKEY_RERANK_DEVICE`) is described in
 [docker.md](docker.md#models-in-the-image) and the settings tables of [linux.md](linux.md) and
 [macos.md](macos.md).
 

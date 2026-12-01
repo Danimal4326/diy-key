@@ -61,6 +61,7 @@ import lpr  # noqa: E402
 import face_enhance  # noqa: E402
 import vlm_describe  # noqa: E402
 import scene_memory  # noqa: E402
+import package_detect  # noqa: E402
 import speech_to_text  # noqa: E402
 from ucp4_wire import (  # noqa: E402,F401 -- re-exported for callers and tests
     RECORD_FORMAT_JSON, RECORD_FORMAT_RAW, RECORD_TYPE_BODY, RECORD_TYPE_HEAD,
@@ -1364,6 +1365,8 @@ def _warm_models():
                   lambda: face_enhance.enhance(cv2.imencode(".jpg", blank)[1].tobytes()))
     if _enabled(os.environ, "DIYKEY_LPR") and lpr.lpr_available():
         _warm_one("LPR", lambda: lpr._alpr_reader(blank))
+    if package_detect.enabled():
+        _warm_one("package", package_detect.warm_up)
     _warm_ram_plus()
 
 
@@ -1535,6 +1538,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
     result = None
     parts, images, frames = {}, {}, {}
     scene = None
+    delivery = package_detect.Delivery()
     req_url = body.get("reqUrl")
     if body.get("ramType") in ("image", "multipleImages") and STATE_DIR:
         # Retroactive processing (and image RAM): cropped JPEGs by imageId, no clip.
@@ -1580,16 +1584,22 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                 timer.mark("scene")
                 ram_tagger.prof_reset()
                 try:
+                    delivery = package_detect.observe(STATE_DIR, camera_id, event_id, ram_frames,
+                                                      _package_blockers(body), tagger)
                     # Only Protect's key moments/thumbnails: a keyMomentsTags row per extra
                     # face/plate grab would be a key moment Protect never asked about.
                     result = ram_tagger.build_result(
                         tagger, camera_id, event_id, ram_frames,
                         pre_ms=(time.monotonic() - t0) * 1000,
-                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"))
+                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"),
+                        packages=delivery.packages)
                     result = scene_memory.filter_result(result, scene)
                     log.info("event %s: %s", event_id, result["description"])
+                    _merge_images(images, package_detect.images(delivery.packages), "package",
+                                  event_id)
                 except Exception as e:  # noqa: BLE001
                     log.warning("RAM tagging failed for event %s: %r", event_id, e)
+                    delivery = package_detect.Delivery()
                 timer.mark("tags")
                 timer.detail = ram_tagger.prof_format(ram_tagger.prof_take())
             if metas:
@@ -1597,8 +1607,11 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                               face_meta=face_meta)
                 timer.mark("face")
         clip_fetch.prune(clips_dir)
-    _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id, event_id,
-                           result, parts=parts or None, images=images or None)
+    accepted = _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id,
+                                      event_id, result, parts=parts or None,
+                                      images=images or None)
+    if accepted and result:
+        delivery.commit()  # not before: a package Protect never got is sent at the next event
     timer.mark("post")
     if body.get("postVLM") and vlm_describe.enabled():
         if _truthy(os.environ.get("DIYKEY_VLM_QUEUE", "1")):
@@ -1700,8 +1713,9 @@ def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
 
 def _merge_images(images, new, source, event_id):
     """Add `new` JPEGs ({key: bytes}) to `images` without replacing one already there: the
-    multipart field is the snapshot trackerID, and face (+100000) / plate (+200000) ids are
-    offset to stay clear of RAM's tracker ids, so a collision means an id scheme broke."""
+    multipart field is the snapshot trackerID, and face (+100000), plate (+200000) and package
+    (+300000) ids are offset to stay clear of RAM's tracker ids, so a collision means an id
+    scheme broke."""
     for key, jpeg in (new or {}).items():
         key = str(key)
         if key in images:
@@ -1766,6 +1780,32 @@ def _event_triggers(body):
         if found:
             return found
     return []
+
+
+def _package_blockers(body):
+    """[{ts, coord}] person and vehicle boxes Protect sent with the task (thumbnailMeta, roiMeta,
+    personMeta, vehicleMeta), ts as wall-clock ms: a box inside one of them is being carried."""
+    out = []
+    metas = {k: _flatten_meta(body.get(k)) for k in ("personMeta", "vehicleMeta")}
+    meta_start = _meta_start_ms(metas, int(body.get("start") or 0))
+    for key in ("thumbnailMeta", "roiMeta", "personMeta", "vehicleMeta"):
+        entries = metas.get(key) or _flatten_meta(body.get(key))
+        for entry in entries:
+            roi = entry["roi"]
+            coord = _valid_coord(roi.get("coord"))
+            otype = roi.get("objectType") or (roi.get("attributes") or {}).get("objectType")
+            kind = ram_tagger.normalise_object_type(otype) or (
+                "person" if key == "personMeta" else "vehicle" if key == "vehicleMeta" else "")
+            if not coord or kind not in ("person", "vehicle"):
+                continue
+            try:
+                ts = int(float(entry["ts"]))
+            except (TypeError, ValueError):
+                continue
+            if key in metas:
+                ts = _meta_wall_ms(ts, meta_start)
+            out.append({"ts": ts, "coord": coord})
+    return out
 
 
 def _vlm_box_is_clear(coord):
@@ -2428,10 +2468,12 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     instead (M/618986:51). With no JSON part at all nothing is POSTed: an empty upload has
     no eventId, so Protect's save returns before touching the task (M/618986:46-55) -- the
     POST would change nothing, and the task simply times out on Protect's side as before.
+
+    Returns True when Protect answered 2xx.
     """
     if not res_url:
         log.warning("recognizeKeyFrames task had no resUrl, nothing to post")
-        return
+        return False
     json_parts = {}
     for name, part in (("ram", result), *((parts or {}).items())):
         if not part:
@@ -2444,7 +2486,7 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
         json_parts[name] = part
     if not json_parts:
         log.info("event %s: no ram/face/lpr result; nothing to POST to %s", event_id, res_url)
-        return
+        return False
     url = res_url if res_url.startswith("http") else \
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{res_url}"
     files = {name: (f"{name}.json", json.dumps(part), "application/json")
@@ -2458,9 +2500,11 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
         log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
                  _result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
                  resp.text[:2000])
+        return 200 <= resp.status_code < 300
     except requests.RequestException as e:
         log.warning("recognizeKeyFrames %s: POST %s failed: %r", _result_ids(res_url, event_id),
                     url, e)
+        return False
 
 
 def _watch_for_reconnect(ws, this_connection_token, stop_event, poll_interval=2.0):
@@ -2697,6 +2741,7 @@ def main():
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
         paths["adopt_state"], paths["cert"], paths["key"])
     clip_embed.CACHE_DIR = os.path.join(STATE_DIR, "openvino-cache")
+    package_detect.set_state_dir(STATE_DIR)
 
     device_info = {
         "mac_nosep": config.resolve_mac(args.iface, args.mac, cfg).lower(),
