@@ -20,6 +20,7 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Face enhancement (Faces page) | optional | `DIYKEY_WITH_FACE_ENHANCE=1` in `.env` builds GFPGAN in; hidden from Protect otherwise |
 | AI summary (VLM) | optional | a second container on an Intel GPU: [AI Summary (VLM)](#ai-summary-vlm); otherwise hidden from Protect |
 | Speech to text | optional | another container, Whisper on an Intel GPU or the CPU: [Speech to text](#speech-to-text); off and hidden from Protect otherwise |
+| Package detection | optional | `DIYKEY_WITH_PACKAGE=1` in `.env` builds OWLv2 in; then list the cameras: [Package detection](#package-detection) |
 
 Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 [Models in the image](#models-in-the-image) and [Intel GPU (OpenVINO)](#intel-gpu-openvino).
@@ -126,6 +127,7 @@ Every model, its setting and how to get it without Docker: [models.md](models.md
 | CLIP ViT-L/14, OpenVINO IR (Find Anything) | on; `DIYKEY_WITH_CLIP=0` leaves it out | 860 MB, plus 220 MB for OpenVINO and Pillow in the CPU image | `DIYKEY_CLIP_MODEL`, `DIYKEY_CLIP_DEVICE` | OpenVINO `CPU` (default) / `GPU` |
 | OSNet-AIN x1.0, ONNX (person re-ID) | always | 9.5 MB | `DIYKEY_REID_MODEL`, `DIYKEY_REID_DEVICE` | onnxruntime (default) / OpenVINO `CPU-OV` (default with `compose.igpu.yaml`) or `GPU` |
 | GFPGAN v1.4, ONNX (Faces-page Enhance) | `DIYKEY_WITH_FACE_ENHANCE=1` | 342 MB | `DIYKEY_FACE_ENHANCE_MODEL`, `DIYKEY_FACE_ENHANCE` | onnxruntime CPU only |
+| OWLv2 B/16, ONNX (package detection) | `DIYKEY_WITH_PACKAGE=1` | 343 MB | `DIYKEY_PACKAGE_MODEL`, `DIYKEY_PACKAGE_CAMERAS`, `DIYKEY_PACKAGE_DEVICE` | onnxruntime (default) / OpenVINO `CPU-OV` or `GPU` |
 
 `diykey.env.example` sets the paths of the models that are always built in. Each model has its
 own device setting:
@@ -136,6 +138,7 @@ own device setting:
 - **Re-ID**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_REID_DEVICE=CPU-OV` (its CPU
   plugin, the default with `compose.igpu.yaml`) or `GPU`.
 - **GFPGAN**: onnxruntime on the CPU.
+- **OWLv2**: onnxruntime on the CPU, or OpenVINO with `DIYKEY_PACKAGE_DEVICE=CPU-OV` or `GPU`.
 
 A device that cannot be opened falls back to the CPU, with a warning in the log.
 
@@ -153,7 +156,7 @@ several GB of RAM while building.
 
 **Licence notices.** CLIP and OSNet are MIT-licensed, and their notices ship next to the
 models: `CLIP-LICENSE` and `OPEN_CLIP-LICENSE` in `models/clip/`, `OSNET-LICENSE` in
-`models/reid/`.
+`models/reid/`. OWLv2 is Apache-2.0: `OWLV2-LICENSE` in `models/package/`.
 
 ### Your own files
 
@@ -401,6 +404,82 @@ compile cache.
 **Licences.** Whisper large-v3-turbo is MIT and Whisper base Apache-2.0 (OpenAI), as are
 OpenVINO's exports of them; OpenVINO Model Server is Apache-2.0 (Intel). Both are fetched from
 their publishers; neither is redistributed here.
+
+## Package detection
+
+On the cameras you list, diy-key looks for parcels left in view and adds each new one to the
+event Protect sent it, as a **package** detection:
+
+- a detection tile with its own thumbnail, on the event;
+- tags `package`, `cardboard box` and `box`, and a search row: Find Anything "package" or
+  "parcels at the door" finds the parcel itself;
+- an Alarm Manager **AI Trigger** with the sentence "package" on that camera fires when a parcel
+  arrives.
+
+It is sent once per delivery: a parcel still in the same spot at the next event is not sent
+again, so the AI Trigger does not fire at every event while it sits there. When its spot has
+been seen empty at three events in a row, the next parcel there counts as a new delivery.
+
+**What it is not.** It does not add Protect's own Package detection: the event's type does not
+change, and Protect's Package notification, its "Package" trigger and the Package filter need a
+camera that detects packages itself (a doorbell with a package lens). It does not say when a
+parcel is picked up. A real AI Key does none of this; it is diy-key's own feature, off unless
+you turn it on.
+
+**Turn it on.** In `.env`, `DIYKEY_WITH_PACKAGE=1`, then `docker compose up -d --build`. The
+build downloads 0.6 GB of weights and adds 343 MB to the image. Then in `diykey.env`:
+
+```bash
+DIYKEY_PACKAGE_MODEL=/opt/diy-key/diykey/models/package/owlv2-package.onnx
+DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>
+```
+
+Camera ids are Protect's: each event's `timing` line in the key's log shows its `camera=`. Then
+`docker compose restart diykey`. For the alert, add an Alarm Manager rule with the trigger **AI
+Trigger**, the sentence `package`, and the front-door camera as its scope. Protect reads a rule's
+sentence once, when the rule is saved: a rule saved with an older diy-key, which did not know
+the word, has to be saved again.
+
+It works best with **CLIP** (in the image by default) and **RAM++** (`DIYKEY_WITH_RAM_PLUS=1`):
+
+- without CLIP, a package still gets its tile, but no search row and no AI Trigger;
+- with RAM++, each parcel the detector finds is checked on its own crop, and the detector's
+  score can be lower; without it the score must clear `DIYKEY_PACKAGE_MIN` + 0.1.
+
+| Setting | Default | |
+|---|---|---|
+| `DIYKEY_PACKAGE_MODEL` | unset: off | the `.onnx` file |
+| `DIYKEY_PACKAGE_CAMERAS` | unset: no camera | Protect camera ids, comma-separated |
+| `DIYKEY_PACKAGE_MIN` | `0.25` | the detector's score a parcel needs (0 to 1); raise it if bins or mats come through |
+| `DIYKEY_PACKAGE_FRAMES` | `2` | how many of the event's last key frames are searched (1 to 4); the last one is usually after the courier has left |
+| `DIYKEY_PACKAGE_DEVICE` | onnxruntime on the CPU | `CPU-OV` (OpenVINO's CPU plugin) or `GPU` (Intel GPU, low queue priority) |
+
+**Plan for**, on the listed cameras only (other cameras cost nothing):
+
+- about 1.4 s of CPU per frame (8 threads), so about 3 s more per event with the default two
+  frames;
+- with RAM++ on the CPU, about 2.5 s more for each parcel it checks (at most five per event;
+  about 0.3 s on an Intel GPU), so a parcel sitting in view costs that at every event;
+- about 1.5 GB more memory with onnxruntime, 1 GB with `DIYKEY_PACKAGE_DEVICE=CPU-OV`, loaded at
+  start.
+
+**Log lines.**
+
+```
+package detector: /opt/diy-key/diykey/models/package/owlv2-package.onnx on onnxruntime CPU, prompts a package, a parcel, ...
+package warm-up took 2.2 s
+event <id>: package 300000 at [484, 795, 35, 48], score 0.46 (needs 0.25), confidence 64, RAM++ package 0.77, cardboard box 0.89, box 0.95
+event <id>: package at [484, 795, 35, 48] still there (score 0.46); not sent again
+package: spot [484, 795, 35, 48] empty at 3 events; forgotten
+```
+
+The event's `timing` line shows `package=<ms>/<frames>`. What diy-key remembers per camera is in
+the `state` volume, `package_memory/`.
+
+**Turn it off.** Empty `DIYKEY_PACKAGE_CAMERAS` or `DIYKEY_PACKAGE_MODEL` and restart. Package
+detections already sent stay on their events.
+
+**Licence.** OWLv2's weights are Apache-2.0 (Google); `OWLV2-LICENSE` sits next to the model.
 
 ## Tests
 

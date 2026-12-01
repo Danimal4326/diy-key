@@ -23,6 +23,7 @@ import os
 import re
 
 import clip_embed
+import package_detect
 import ram_tagger
 
 log = logging.getLogger("diykey.nlsearch")
@@ -37,6 +38,7 @@ OBJECT_WORDS = {
                 "motorcycle", "motorbike", "bike", "bicycle", "pickup", "trailer"},
     "animal": {"dog", "dogs", "cat", "cats", "animal", "animals", "deer", "bird", "birds", "fox",
                "raccoon", "bear", "horse", "squirrel"},
+    "package": {"package", "packages", "parcel", "parcels"},
 }
 # Every species ram_tagger can put on an animal crop is an animal word for search too, so a
 # query like "raccoons" or "coyote" carries objectTypes ['animal'] and the umbrella tag (live
@@ -60,6 +62,7 @@ ALIASES = {
     "dogs": "dog", "cats": "cat", "animals": "animal", "birds": "bird", "horses": "horse",
     "squirrels": "squirrel", "foxes": "fox", "bears": "bear",
     "geese": "goose", "mice": "mouse", "sheep": "sheep",
+    "parcel": "package", "parcels": "package", "packages": "package",
     "grey": "gray",
 }
 # Without DIYKEY_RAM_TAGS: only names checked against the fixture's enabled=true rows
@@ -76,7 +79,7 @@ FALLBACK_VOCAB = frozenset({
     "bicycle", "train", "boat", "plane", "police car",
     "animal", "dog", "cat", "bird", "horse", "sheep", "cow", "elephant", "bear", "zebra",
     "giraffe", "deer", "fox", "raccoon", "squirrel",
-    "backpack", "umbrella", "handbag", "luggage", "package",
+    "backpack", "umbrella", "handbag", "luggage", "package", "cardboard box", "box",
     # scene
     "night", "driveway", "yard",
     # colours (ram_tagger.COLOURS minus "grey")
@@ -87,7 +90,7 @@ FALLBACK_VOCAB = frozenset({
 # query naming any object of that type shares a tag id with the object row; Protect's alarm
 # matching returns false without that overlap before it looks at the embedding
 # (M/718745_aiprocessors.js:23,33).
-UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal"}
+UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal", "package": "package"}
 _vocab = None
 
 
@@ -165,7 +168,8 @@ def _canonical(word, vocab):
 
 
 def _object_type(word):
-    """person / vehicle / animal for a query word, including regular plurals ("raccoons")."""
+    """person / vehicle / animal / package for a query word, including regular plurals
+    ("raccoons")."""
     forms = [word, ALIASES.get(word, word)]
     forms += [word[:-len(cut)] + add for cut, add in _PLURAL_ENDINGS
               if word.endswith(cut) and len(word) > len(cut) + 2]
@@ -258,6 +262,9 @@ def parse(query, now=None):
     bare = " ".join(words)
     exact = (len(words) == 1 and _object_type(bare) is not None
              and _canonical(bare, vocab) in vocab)
+    if exact and _object_type(bare) == "package" and not package_detect.label_seen():
+        # An exact rule saved before Protect has a package label could never fire.
+        exact = False
     for w in words:
         t = _object_type(w)
         if t is None:

@@ -115,6 +115,13 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
 # DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU
 # DIYKEY_REID_DEVICE=GPU  # re-ID on an Intel GPU via OpenVINO (pip install openvino), f32
+# Package detection (off by default; docker.md, "Package detection"): adds package objects to
+# events of the listed cameras only. export_owlv2.py builds the model.
+# DIYKEY_PACKAGE_MODEL=/root/models/package/owlv2-package.onnx
+# DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>   # unset = no camera
+# DIYKEY_PACKAGE_MIN=0.25   # detector score a parcel needs; +0.1 without RAM++
+# DIYKEY_PACKAGE_FRAMES=2   # last key frames searched per event, ~1.4 s each on the CPU
+# DIYKEY_PACKAGE_DEVICE=CPU-OV  # OpenVINO CPU, or GPU; default onnxruntime CPU
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
 EOF

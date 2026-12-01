@@ -14,6 +14,7 @@ writing anything. Use the output on Linux, macOS or the Orange Pi.
 | `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json` + `CLIP-LICENSE` + `OPEN_CLIP-LICENSE`: CLIP ViT-L/14 for Find Anything without torch | not loaded by diy-key yet | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
 | `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json` + `OSNET-LICENSE`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
 | `export_gfpgan.py` | `gfpgan_1.4.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.4 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
+| `export_owlv2.py` | `owlv2-package.onnx` (~343 MB) + `owlv2-package.json` + `OWLV2-LICENSE`: OWLv2 B/16 with fixed prompts, for package detection | `DIYKEY_PACKAGE_MODEL` | Apache-2.0 (google/owlv2-base-patch16-ensemble) |
 
 ## Setup
 
@@ -45,10 +46,11 @@ python scripts/model_export/export_ram_plus.py ~/model-export-work ~/models/ram_
 python scripts/model_export/export_clip.py ~/model-export-work ~/models/clip   # its own venv
 python scripts/model_export/export_osnet.py ~/model-export-work ~/models
 python scripts/model_export/export_gfpgan.py ~/model-export-work ~/models/gfpgan
+python scripts/model_export/export_owlv2.py ~/model-export-work ~/models/package
 ```
 
-The first argument is a work folder for the checkouts and weights (about 7 GB with RAM++, CLIP
-and GFPGAN). A rerun reuses them; delete the folder when you are done. The second is where the
+The first argument is a work folder for the checkouts and weights (about 8 GB with RAM++, CLIP,
+GFPGAN and OWLv2). A rerun reuses them; delete the folder when you are done. The second is where the
 model files go.
 
 **YOLOv9-s** is Frigate's documented recipe: yolov9's own `export.py` at 320 px with a
@@ -110,6 +112,24 @@ on the CPU outside macOS (about 0.4 s per face with 8 threads on a Core Ultra 9 
 `DIYKEY_FACE_ENHANCE_MODEL` to the `.onnx` file; with Docker, put both files in the folder
 mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.4.onnx` is GFPGAN's
 weights converted to ONNX, with the checkpoint's noise fixed.
+
+**OWLv2** is Google's open-vocabulary detector (`google/owlv2-base-patch16-ensemble` on Hugging
+Face, at a pinned revision, every file checked against its sha256), loaded with transformers.
+diy-key always asks it the same questions ("a package", "a parcel", "a cardboard box", and the
+look-alikes "a doormat", "a trash bin", "a flower pot"), so the script runs the text tower once
+and stores those prompts' vectors in the graph: the file holds only the image tower and the box
+and class heads, and a frame never pays for the prompts. Input `pixel_values [1, 3, 960, 960]`
+(the frame padded to a square with grey 0.5 at the bottom/right, resized, CLIP mean/std); outputs
+`logits [1, 3600, 6]` and `boxes [1, 3600, 4]` (cx, cy, w, h of the padded square). The prompts,
+their roles and the preprocessing are in the model's metadata and in `owlv2-package.json`.
+Nothing is written unless onnxruntime matches the full OWLv2 forward in torch (text tower
+included) on `rknn_convert/bus.jpg` and two random images: logits within 5e-3, boxes within
+5e-4, and the same best box for every prompt. Its log shows a legacy-exporter
+`DeprecationWarning` and `TracerWarning`s about shapes turned into constants; the input size is
+fixed, so they are expected. Expect about 4 GB of RAM and half a minute of CPU, plus a 0.6 GB
+download. To ask other questions, edit `PROMPTS` and export again. Keep `OWLV2-LICENSE` (the
+Apache License 2.0 the weights are published under, with a note on where they come from) with
+the model.
 
 ## Requirements
 

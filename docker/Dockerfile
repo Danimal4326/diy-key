@@ -3,8 +3,8 @@
 # DIY-Key for a Linux x86-64 host. Build from the repository root:
 #   docker build -f docker/Dockerfile -t diy-key .
 # --build-arg ACCEL=openvino adds Intel's GPU runtime and OpenVINO (DIYKEY_ACCEL=openvino).
-# --build-arg WITH_CLIP=0, WITH_FACE_ENHANCE=1, WITH_RAM_PLUS=1: docs/docker.md, "Models in the
-# image".
+# --build-arg WITH_CLIP=0, WITH_FACE_ENHANCE=1, WITH_RAM_PLUS=1, WITH_PACKAGE=1: docs/docker.md,
+# "Models in the image".
 #
 # Protect's ram_tags.csv is Ubiquiti's, so it is never in the image: mount it under /models and
 # set DIYKEY_RAM_TAGS (see docs/docker.md).
@@ -44,6 +44,10 @@ RUN if [ "$WITH_CLIP" = 1 ]; then \
 ARG WITH_FACE_ENHANCE=0
 RUN if [ "$WITH_FACE_ENHANCE" = 1 ]; then \
         python export_gfpgan.py /work /out/gfpgan; \
+    fi
+ARG WITH_PACKAGE=0
+RUN if [ "$WITH_PACKAGE" = 1 ]; then \
+        python export_owlv2.py /work /out/package; \
     fi
 
 FROM python:3.11-slim-bookworm AS base-cpu
