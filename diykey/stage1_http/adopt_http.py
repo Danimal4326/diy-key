@@ -121,7 +121,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "firmwareVersion": fw,
             "adopted": adopted,
             "isAdopted": adopted,
-            "guid": cfg["guid"],
             "deviceId": cfg["device_id"],
             "anonymousDeviceId": cfg["device_id"],
             "ip": cfg["ip"],
@@ -221,7 +220,7 @@ def main():
     ap.add_argument("--sysid", type=lambda s: int(s, 0), default=config.sysid_int(cfg))
     ap.add_argument("--fw-version", default=cfg["fw_version"])
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"])
+    ap.add_argument("--guid", help=argparse.SUPPRESS)  # accepted from older units, unused
     ap.add_argument("--state-dir", default=None,
                     help="where adopt_state.json/server.crt/server.key live -- defaults "
                          "to stage1_http/; set this to isolate another instance")
@@ -242,7 +241,6 @@ def main():
         "hostname": args.hostname,
         "fw_version": args.fw_version,
         "device_id": args.device_id,
-        "guid": args.guid,
         "ip": ip,
     }
 

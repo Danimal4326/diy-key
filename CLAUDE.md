@@ -105,7 +105,7 @@ only: no vendor code or binaries in the repo, no console modification.
 ## Lab (example setup — adjust for yours)
 
 - Console "Console A" (UCG-Max, `192.0.2.1`, Protect 7.3.70); each Mac runs one instance on an
-  interface alias (`192.0.2.18`) with its own MAC, device ID, GUID and PostgreSQL.
+  interface alias (`192.0.2.18`) with its own MAC, device ID and PostgreSQL.
 - Outside the repo: the detector ONNX (pi-port's `yolov9-s-320.onnx`), Protect's `ram_tags.csv`
   and firmware archives in `~/.diy-key/firmware/`.
 - Protect extract (7.3.70) with de-minified modules: `<protect-extract>/`

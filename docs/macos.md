@@ -60,7 +60,7 @@ restart           touch to restart DIY-Key
    sudo ifconfig en0 alias 192.0.2.18 255.255.255.255
    ```
 2. **Write `~/.diy-key/<name>/diykey.env`** from `scripts/diykey.env.example`: a new MAC
-   (`FCECDA` + 6 random hex digits), device ID and GUID (`uuidgen | tr A-Z a-z`), the bind IP and
+   (`FCECDA` + 6 random hex digits), device ID (`uuidgen | tr A-Z a-z`), the bind IP and
    the console address. Keep the identity fixed once adopted.
 3. **Create the instance's PostgreSQL** (listens on the bind IP, admits only the console over SSL):
    ```bash
@@ -71,7 +71,7 @@ restart           touch to restart DIY-Key
 
 | Key | Purpose |
 |---|---|
-| `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_GUID`, `DIYKEY_HOSTNAME` | Identity (required except hostname) |
+| `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_HOSTNAME` | Identity (required except hostname). A `DIYKEY_GUID` line is ignored: Protect looks up the AI Key's guid itself |
 | `DIYKEY_BIND_IP` | The instance's own address: listeners, outbound ucp4 and nl-search, PostgreSQL |
 | `DIYKEY_CONSOLE_HOST` | Console address (tokenless reconnect, PostgreSQL access rule) |
 | `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
@@ -175,7 +175,7 @@ DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
    - Protect's `ram_tags.csv` → path in `DIYKEY_RAM_TAGS`;
    - optional: `~/.diy-key/firmware/` (only to skip re-downloading offered firmware);
    - the CLIP weights download again on first use (or copy `~/.cache/huggingface/hub/`).
-4. Configure an instance (above) with a **new** MAC, device ID, GUID and a free IP; don't reuse
+4. Configure an instance (above) with a **new** MAC, device ID and a free IP; don't reuse
    the old identity, or the console may treat it as the old, pinned device.
 5. Run, then adopt in Protect. Retroactive processing starts again for the new AI Key record.
 

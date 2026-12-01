@@ -79,9 +79,10 @@ Then click **Adopt** on the `AI Key` in Protect.
 
 `.env`, `diykey.env`, `pg_superuser.secret`, `models/` and `pg-ssl/` are git-ignored.
 
-**Identity.** Set `DIYKEY_MAC` (Ubiquiti OUI `FC:EC:DA` plus three bytes unique on your LAN),
-`DIYKEY_DEVICE_ID` and `DIYKEY_GUID` (two `uuidgen` values) once. Protect pins them, and the TLS
-keypair in the `state` volume, at adoption: do not change them or drop the volume while adopted.
+**Identity.** Set `DIYKEY_MAC` (Ubiquiti OUI `FC:EC:DA` plus three bytes unique on your LAN)
+and `DIYKEY_DEVICE_ID` (a `uuidgen` value) once. Protect pins them, and the TLS keypair in the
+`state` volume, at adoption: do not change them or drop the volume while adopted. Protect looks
+up the AI Key's product guid itself; a `DIYKEY_GUID` left in `.env` is ignored.
 
 **PostgreSQL.** `init/10-unifi-protect.sql` creates the `unifi-protect` superuser role and
 database the console expects, with the real device's default password, on the first start of an

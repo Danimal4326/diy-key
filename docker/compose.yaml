@@ -55,7 +55,6 @@ services:
       # Identity: Protect pins it at adoption. Never change these while adopted.
       DIYKEY_MAC: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
       DIYKEY_DEVICE_ID: ${DIYKEY_DEVICE_ID:?set DIYKEY_DEVICE_ID in .env}
-      DIYKEY_GUID: ${DIYKEY_GUID:?set DIYKEY_GUID in .env}
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
     volumes:
       - state:/state

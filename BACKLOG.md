@@ -125,7 +125,7 @@ firmware: confirm each field and action from Protect's code or a live capture be
 
 - **Second instance for a separate console** (3 ONVIF cameras behind diy-port), on Mac A:
   ~5.3 GB with every model; trim to ~2.5-4 GB (face, face enhance and LPR off, 1 task worker,
-  VLM optional). Needs its own alias, MAC, device ID, GUID and PostgreSQL (`diykey_pg_init.sh`
+  VLM optional). Needs its own alias, MAC, device ID and PostgreSQL (`diykey_pg_init.sh`
   not yet run for real); launchd setup needs sudo.
 - PostgreSQL statement logging is on for debugging (`ALTER SYSTEM RESET log_statement` to undo);
   `logs/postgres.log` is not rotated.

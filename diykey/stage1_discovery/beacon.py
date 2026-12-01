@@ -49,8 +49,9 @@ TLV_CONTROLLER_ID = 0x26
 TLV_DEFAULT_CREDENTIALS = 0x2C
 # Gates needUpdateBeforeAdoption.
 TLV_SUPPORT_UCP4 = 0x3F
-# Do NOT send 0x05 (mac_address) or 0x14 (model): real devices never do, and
-# 0x2B (guid) is a console-only identity field.
+# Do NOT send 0x05 (mac_address) or 0x14 (model): real devices never do. Nor 0x2B (guid):
+# without one Protect looks up the AI Key's product guid by sysid
+# (updateDeviceFromDiscoveryPacket, Protect 7.3.74).
 
 STATE_DIR = None
 
