@@ -266,27 +266,48 @@ class RamPlus:
         except OSError:
             return (self.model_path, None)
 
-    def _tags(self, img_bgr):
+    def _probs(self, img_bgr):
+        """The sigmoid output for one image, or None when the model cannot load."""
         with self._lock:
             if self._failed:
                 if self._failed_key == self._key():
-                    return {}
+                    return None
                 # The model appeared or was replaced since the failure: retry once.
                 self._failed = False
                 self._session = None
             try:
                 if self._session is None:
                     self._load()
-                probs = self._session.run(None, {self._session.get_inputs()[0].name:
-                                                 self._prep(img_bgr)})[0][0]
+                return self._session.run(None, {self._session.get_inputs()[0].name:
+                                                self._prep(img_bgr)})[0][0]
             except Exception as e:  # noqa: BLE001 -- RAM++ is an extra; COCO tags still go out
                 log.warning("RAM++ failed (%r); disabled until the model changes", e)
                 self._failed = True
                 self._failed_key = self._key()
-                return {}
+                return None
+
+    def _tags(self, img_bgr):
+        probs = self._probs(img_bgr)
+        if probs is None:
+            return {}
         hit = np.nonzero(self.keep & (probs > self.thresholds))[0]
         hit = hit[np.argsort(-probs[hit])][:self.max_tags]
         return {self.names[i]: float(probs[i]) for i in hit}
+
+    def scores(self, img_bgr, names):
+        """{name: (probability, RAM++'s own threshold)} for the named tags, whether or not Protect's
+        vocabulary keeps them (package_detect checks a crop with words it sends itself); {} when
+        the model cannot load."""
+        t0 = time.monotonic()
+        try:
+            probs = self._probs(img_bgr)
+        finally:
+            _prof_add("ramplus", t0)
+        if probs is None:
+            return {}
+        index = {n: i for i, n in enumerate(self.names)}
+        return {n: (float(probs[index[n]]), float(self.thresholds[index[n]]))
+                for n in names if n in index}
 
 
 # Words Protect's convertRamTagsToLabels turns into a filter label (594367_*.js lists), optionally
@@ -506,11 +527,17 @@ COLOURS = {"white", "black", "grey", "gray", "silver", "red", "blue", "green", "
 _COLOURABLE = {"car", "vehicle"} | PLUS_VEHICLE_ONLY | PLUS_VEHICLE_KINDS
 
 
+# A package object carries all three tags; the sentence names it once.
+_PACKAGE_WORDS = {"cardboard box", "box"}
+
+
 def describe(tags):
     """One sentence from the tags, e.g. "Person and car detected at night." or "Person and
     white car detected." (a colour tag goes in front of the first vehicle; with none it is left
     out)."""
     names = [t["tag"] for t in tags if t["tag"] != NIGHT_TAG]
+    if "package" in names:
+        names = [n for n in names if n not in _PACKAGE_WORDS]
     colours = [n for n in names if n in COLOURS]
     things = [n for n in names if n not in COLOURS]
     target = next((i for i, n in enumerate(things) if n in _COLOURABLE), None)
@@ -615,20 +642,24 @@ def _roi_list(roi_meta, ms):
 
 
 def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, objects=None,
-                 roi_meta=None):
+                 roi_meta=None, packages=None):
     """recognizeKeyFrames result (ramInferenceSchema) from {moment_ms: jpeg_path}; hints maps
     moment_ms -> the image entry when the frame is a crop of one object (image tasks).
 
     With roiMeta each key moment also carries tagObjs, that moment's roi list verbatim
     (SW:2737-2760; not in ramInferenceSchema M/315148:75, so firmware parity only).
 
-    Never sends keyMomentsTags[].searchSnapshots. ubnt_ai_infer_agent 0.0.24.4 (fw 2.2.8)
+    Sends keyMomentsTags[].searchSnapshots only for packages (package_detect, opt-in per
+    camera); the real AI Key never does. ubnt_ai_infer_agent 0.0.24.4 (fw 2.2.8)
     RunRecognizeAnything sets tags and tagObjs on each key moment but never that field; its
     only writer is the JSON loader, and /tmp/snapshots crops are face/LPR/pose only, so the
     upload loop at SW:4062-4070 has nothing to send. Protect turns every entry into a NEW
     smartDetectObject (M/12387:244-262): live 2026-11-08 07:55 on Camera B one walker became
     two person detections with one trackerId, and 16:18 on Camera C a parked car became three
-    tiles. Tracked objects are tagged through thumbnailTags only."""
+    tiles. Tracked objects are therefore tagged through thumbnailTags only; a package is an
+    object Protect did not track, so a new detection is what it needs. Each package adds a key
+    moment with its searchSnapshots entry and a thumbnailTags entry with its embedding
+    (package_detect.key_moment_entry, thumbnail_entry); its JPEG is the caller's to send."""
     t0 = time.monotonic()
     key_moments, merged = [], {}
     for ms in sorted(frames):
@@ -649,6 +680,15 @@ def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, obje
     # Whole-frame tags vouch for a crop's species (agreed_species); image tasks have no whole frame.
     frame_tags = set(merged) if key_moments and not hints else None
     thumbs = thumbnail_tags(tagger, objects or [], frame_tags)
+    if packages and key_moments:
+        import package_detect  # imports this module
+        for p in packages:
+            key_moments.append(package_detect.key_moment_entry(p, camera_id))
+            entry = package_detect.thumbnail_entry(p)
+            if entry:
+                thumbs.append(entry)
+            for t in p["tags"]:
+                merged[t["tag"]] = max(merged.get(t["tag"], 0), t["confScore"])
     infer_ms = int((time.monotonic() - t0) * 1000)
     all_tags = [{"tag": t, "confScore": s} for t, s in sorted(merged.items(), key=lambda kv: -kv[1])]
     return {
