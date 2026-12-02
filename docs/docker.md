@@ -89,6 +89,12 @@ and `DIYKEY_DEVICE_ID` (a `uuidgen` value) once. Protect pins them, and the TLS 
 `state` volume, at adoption: do not change them or drop the volume while adopted. Protect looks
 up the AI Key's product guid itself; a `DIYKEY_GUID` left in `.env` is ignored.
 
+**Firmware version.** At its first start a new instance asks Ubiquiti's firmware server for the
+latest AI Key release and reports that version from then on (kept in the `state` volume, and
+moved by Protect's firmware updates). If the server can't be reached it reports 2.2.8 and tries
+again at the next start. To choose the version yourself, set `DIYKEY_FW_VERSION` in
+`diykey.env` before the first start; `DIYKEY_FW_LOOKUP=0` skips the lookup.
+
 **PostgreSQL.** `init/10-unifi-protect.sql` creates the `unifi-protect` superuser role and
 database the console expects, with the real device's default password, on the first start of an
 empty volume. Protect connects over SSL, runs its own schema migration and later rotates the

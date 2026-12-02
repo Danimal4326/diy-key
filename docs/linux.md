@@ -155,9 +155,15 @@ sudo systemctl restart diy-key-instance-main
 
 `EnvironmentFile` is `-`-prefixed, so a missing file does not stop the unit. Identity and
 network stay in the unit (macvlan MAC, `--state-dir`); the env file is for the AI settings
-only. `DIYKEY_FW_VERSION` / `DIYKEY_DISCOVERY_FW_VERSION` also work there if you want to pin a
-factory version without touching `diykey.cfg`. The AI settings keys are in
-`scripts/diykey.env.example`; identity and network overrides are in `core/config.py`.
+only. The AI settings keys are in `scripts/diykey.env.example`; identity and network overrides
+are in `core/config.py`.
+
+**Firmware version.** At its first start a new instance asks Ubiquiti's firmware server for the
+latest AI Key release and reports that version from then on (kept in `<state-dir>/fw_version.json`,
+which Protect's firmware updates then move). If the server can't be reached it reports 2.2.8 and
+tries again at the next start. To choose the version yourself, set `DIYKEY_FW_VERSION` (and
+`DIYKEY_DISCOVERY_FW_VERSION` for discovery's long string) in the env file or `fw_version` in
+`diykey.cfg` before the first start; `DIYKEY_FW_LOOKUP=0` skips the lookup for offline installs.
 
 ## Verify
 

@@ -32,6 +32,7 @@ only: no vendor code or binaries in the repo, no console modification.
 | Path | Role |
 |---|---|
 | `core/config.py` | Config/identity (`diykey.cfg` + `DIYKEY_*` env), state files, log redaction, firmware version pin |
+| `core/fw_release.py` | A new instance's firmware version: latest AI Key release from the firmware feed, pinned once at first start (`run_all.py`) |
 | `stage1_discovery/beacon.py` | UBNT discovery UDP/10001 |
 | `stage1_http/adopt_http.py` | HTTPS :8080 (`/api/info` GET+POST, `/api/adopt`) |
 | `stage3_wss/ucp4_client.py` | ucp4 to the console :7442, setup RPCs, AI task dispatch, task queue, prefetch, model warm-up, nl-search loop (~2,300 lines; further split planned) |
