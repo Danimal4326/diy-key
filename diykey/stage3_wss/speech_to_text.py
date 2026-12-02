@@ -3,8 +3,8 @@
 
 Protect sends it for a smartAudioDetect event in which the camera heard speech (alrmSpeak). reqUrl
 is an audio-only MP4 export of the event window; the transcript goes to resUrl as
-``{camera, event, stt: [{startMs, endMs, text}]}`` (dispatchSpeechToText@851272,
-aiprocessorsInternalRouter@761379; IS-STT). startMs/endMs are epoch ms: the player shows a line
+``{camera, event, stt: [{startMs, endMs, text}]}`` (dispatchSpeechToText,
+aiprocessorsInternalRouter, Protect 7.3.74). startMs/endMs are epoch ms: the player shows a line
 while start <= wall clock <= end, and nothing subtracts the event start (RESEARCH-TRIGGERS §3).
 
 The model runs in another process behind an OpenAI-compatible transcription endpoint, e.g.
@@ -33,7 +33,7 @@ import requests
 log = logging.getLogger("diykey.stt")
 
 RATE = 16000
-# Protect waits 30 min for an STT task (resolveTaskTimeoutMs@630689); a 5-minute event, its
+# Protect waits 30 min for an STT task (resolveTaskTimeoutMs); a 5-minute event, its
 # longest audio event (RESEARCH-TRIGGERS §3), took 24 s on an iGPU.
 TIMEOUT_S = 300
 # int16 peak below which the audio is digital silence: Whisper answers that with "Thank you.".

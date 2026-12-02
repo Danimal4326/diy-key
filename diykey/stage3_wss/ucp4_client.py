@@ -140,7 +140,7 @@ def _feature_flags(env=None):
         "supportFaceRecognition": _feature(_enabled(env, "DIYKEY_FACE")),
         "supportLicensePlateRecognition": _feature(_enabled(env, "DIYKEY_LPR")),
         "supportAiSummary": _feature("DIYKEY_VLM" not in env or vlm),
-        # Speech to text, despite the name: FEATURE_TYPE_CONFIG@27994 maps it to supportTts, and
+        # Speech to text, despite the name: FEATURE_TYPE_CONFIG maps it to supportTts, and
         # without it the UI hides the Speech to Text policy (IS-STT). Off unless DIYKEY_STT is set.
         "supportTts": _feature(speech_to_text.enabled(env)),
         # Deep Understanding (Protect M/59223:106-117, M/643837:69-72: plain booleans, absent
@@ -1049,7 +1049,7 @@ def _handle_speech_to_text(console_host, mac_nosep, body):
             except OSError:
                 pass
     # An empty list stores no rows and leaves the event's metadata alone, but completes the
-    # task (saveSpeechToText@743022); the route accepts it (z.array, no minimum, @761379).
+    # task (saveSpeechToText); the route accepts it (z.array, no minimum).
     out = {"camera": camera, "event": event, "stt": stt}
     url = _abs_url(console_host, res_url)
     summary = (f"speechToText event={event} camera={camera}: {len(stt)} segments, "

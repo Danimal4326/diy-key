@@ -337,5 +337,22 @@ class EmbeddingListTest(unittest.TestCase):
         self.assertEqual(face_recog._embedding_list(np.zeros(2)), [0.0, 0.0])
 
 
+class PassesGatesTest(unittest.TestCase):
+    def test_limits_apply(self):
+        with mock.patch.multiple(face_recog, FACE_MAX_ALIGN_RMS=12.0, FACE_MAX_LANDMARK_ERR=20.0,
+                                 FACE_MIN_SHARPNESS=20.0):
+            self.assertTrue(face_recog.passes_gates(3.0, 6.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(15.0, 6.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(3.0, 25.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(3.0, 6.0, 5.0))
+            self.assertFalse(face_recog.passes_gates(None, None, 100.0))
+
+    def test_zero_turns_a_gate_off(self):
+        with mock.patch.multiple(face_recog, FACE_MAX_ALIGN_RMS=0.0, FACE_MAX_LANDMARK_ERR=0.0,
+                                 FACE_MIN_SHARPNESS=0.0):
+            self.assertTrue(face_recog.passes_gates(40.0, 60.0, 1.0))
+            self.assertTrue(face_recog.passes_gates(None, None, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()
