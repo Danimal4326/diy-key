@@ -228,8 +228,9 @@ class OcrConfidenceTest(unittest.TestCase):
 
 
 class _FakeClip:
-    def __init__(self, probs, enabled=True):
+    def __init__(self, probs, enabled=True, types=None):
         self.probs, self._enabled, self.embedded = probs, enabled, 0
+        self.types = types or {}
 
     def enabled(self):
         return self._enabled
@@ -239,6 +240,8 @@ class _FakeClip:
         return [1.0, 0.0]
 
     def label_probs(self, vec, labels, templates=None):
+        if templates == lpr.CLIP_TYPE_TEMPLATES:
+            return {k: self.types.get(k, 0.0) for k in labels}
         assert templates == lpr.CLIP_COLOR_TEMPLATES
         return {k: self.probs.get(k, 0.0) for k in labels}
 
@@ -269,7 +272,6 @@ class ClipColourTest(unittest.TestCase):
     def test_greyscale_ir_crop_keeps_pixel_heuristic(self):
         fake = _FakeClip({"blue": 1.0})
         self.assertEqual(self._colour(fake, bgr=(128, 128, 128))["color"]["val"], "gray")
-        self.assertEqual(fake.embedded, 0)
 
     def test_clip_off_keeps_pixel_heuristic(self):
         fake = _FakeClip({"red": 1.0}, enabled=False)
@@ -282,6 +284,51 @@ class ClipColourTest(unittest.TestCase):
             a = lpr.vehicle_attributes(None, _frame()[..., ::-1], self.COORD,
                                        {"color": {"val": "white", "confidence": 80}})
         self.assertEqual(a["color"], {"val": "white", "confidence": 80})
+
+
+class ClipVehicleTypeTest(unittest.TestCase):
+    COORD = [250, 250, 500, 500]
+
+    def _attrs(self, fake, label=None, roi_attrs=None, bgr=(200, 120, 60)):
+        with mock.patch.dict(sys.modules, {"clip_embed": fake}):
+            return lpr.vehicle_attributes(label, _frame(bgr)[..., ::-1], self.COORD, roi_attrs)
+
+    def test_clip_type_when_the_roi_has_no_class(self):
+        fake = _FakeClip({"green": 1.0}, types={"SUV": 0.7, "car": 0.3})
+        a = self._attrs(fake)
+        self.assertEqual(a["vehicleType"], {"val": "suv", "confidence": 70})
+        self.assertEqual(a["color"]["val"], "green")
+        self.assertEqual(fake.embedded, 2)
+
+    def test_prompts_for_one_type_are_summed(self):
+        fake = _FakeClip({}, types={"pickup truck": 0.3, "truck": 0.3, "car": 0.4})
+        self.assertEqual(self._attrs(fake)["vehicleType"], {"val": "truck", "confidence": 60})
+
+    def test_weak_type_is_left_out(self):
+        fake = _FakeClip({}, types={"car": 0.45, "van": 0.35, "SUV": 0.2})
+        self.assertNotIn("vehicleType", self._attrs(fake))
+
+    def test_greyscale_crop_still_gets_a_type(self):
+        fake = _FakeClip({"blue": 1.0}, types={"van": 0.9})
+        a = self._attrs(fake, bgr=(128, 128, 128))
+        self.assertEqual(a["vehicleType"]["val"], "van")
+        self.assertEqual(a["color"]["val"], "gray")  # pixel heuristic, not CLIP's blue
+
+    def test_roi_type_and_label_win_over_clip(self):
+        fake = _FakeClip({}, types={"van": 1.0})
+        a = self._attrs(fake, roi_attrs={"vehicleType": {"val": "Truck", "confidence": 88}})
+        self.assertEqual(a["vehicleType"], {"val": "truck", "confidence": 88})
+        self.assertEqual(self._attrs(fake, label="bus")["vehicleType"]["val"], "bus")
+
+    def test_clip_off_sends_no_type(self):
+        fake = _FakeClip({}, enabled=False, types={"car": 1.0})
+        self.assertNotIn("vehicleType", self._attrs(fake))
+        self.assertEqual(fake.embedded, 0)
+
+    def test_no_clip_calls_when_roi_has_type_and_colour(self):
+        fake = _FakeClip({"red": 1.0}, types={"van": 1.0})
+        self._attrs(fake, roi_attrs={"vehicleType": {"val": "car"},
+                                     "color": {"val": "white"}})
         self.assertEqual(fake.embedded, 0)
 
 
