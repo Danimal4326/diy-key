@@ -150,7 +150,7 @@ firmware: confirm each field and action from Protect's code or a live capture be
 - Session search: Protect also asks `NL_PARSE` for `multilingual-e5-small` (384-d,
   `smartDetectSessionsSearch.descEmbedding`); DIY-Key answers with CLIP, which Protect ignores.
 - `speechToText` (the firmware runs whisper `ggml-base.en` in ui-stt-agent).
-- **PPE (`ppe_mlabel`) is answered wrongly** (Mac B 2026-11-16, Protect 7.3.70 DS + AI Key
+- **PPE (`ppe_mlabel`) is answered wrongly** (Mac B, 2026-11-16, Protect 7.3.70 DS + AI Key
   2.2.8 firmware). `ucp4_client` treats `ppe_mlabel` like `second_verifier_mlabel`
   (person/vehicle/animal verdicts); the real model is helmet/vest:
   - Protect's Rust DS (`src/services/ppe/service.rs`, `ppe.log`) batches per camera, captures a
@@ -176,7 +176,7 @@ firmware: confirm each field and action from Protect's code or a live capture be
 
 ## Operations
 
-- **Resource baseline, Mac A, 2026-11-16** (`Mac A` on 037486e, up 34 h, 2 task workers):
+- **Resource baseline, Mac A, 2026-11-16** (commit 037486e, up 34 h, 2 task workers):
   - diy-key: 5.8 GB footprint, 55 CPU-min in 34 h (~2.7 % of a core on average, idle between
     events); 770 events (~22/h): total median 5.1 s, p90 11.3 s; queue wait median 0, p90 1 ms;
     tagging median 3.1 s; clip fetch wait median 2.2 s, p90 10.2 s (console side).
