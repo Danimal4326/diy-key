@@ -100,6 +100,25 @@ class DescribeColourTest(unittest.TestCase):
                          ram_tagger.describe_labels(tags, {"person"}))
         self.assertNotIn("color:white", ram_tagger.describe_labels(tags, {"person"}, []))
 
+    _EVERY_FAMILY = ["man", "red shirt", "blue pant", "glass", "package", "white sedan", "dog"]
+
+    def test_every_namespace_has_a_family(self):
+        labels = ram_tagger.describe_labels(self._EVERY_FAMILY, {"person", "vehicle", "animal"})
+        for label in labels:
+            self.assertIn(label.partition(":")[0], ram_tagger.DESCRIBE_LABEL_FAMILY, label)
+
+    def test_main_family_labels(self):
+        labels = ram_tagger.describe_labels(self._EVERY_FAMILY, {"person", "vehicle", "animal"})
+        self.assertEqual(ram_tagger.main_family_labels(labels, "vehicle"),
+                         ["vehicleType:car", "color:white"])
+        person = ["gender:male", "upperClothingColor:red", "clothingType:shirt",
+                  "lowerClothingColor:blue", "clothingType:pant", "accessory:glasses",
+                  "carrying:package"]
+        self.assertEqual(ram_tagger.main_family_labels(labels, "person"), person)
+        self.assertEqual(ram_tagger.main_family_labels(labels, "face"), person)
+        self.assertEqual(ram_tagger.main_family_labels(labels, "animal"), ["species:dog"])
+        self.assertEqual(ram_tagger.main_family_labels(labels, None), labels)
+
 
 @unittest.mock.patch.dict(os.environ, {"DIYKEY_CLIP": "0"})
 class VehicleCropObjectsTest(unittest.TestCase):

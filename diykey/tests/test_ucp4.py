@@ -2420,6 +2420,49 @@ class TestDeepDescribe(_StateDirTest):
             ["upperClothingColor:blue", "lowerClothingColor:black", "color:white",
              "upperClothingColor:red"])
 
+    _MIXED_TAGS = ("car", "suv", "man", "red shirt", "backpack", "dog")
+
+    def test_vehicle_session_keeps_only_vehicle_tag_labels(self):
+        labels, _crop = self._labels(self._task("vehicle", "animal"), tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["vehicleType:suv", "color:white"])
+
+    def test_person_session_drops_vehicle_tag_labels(self):
+        for main in ("person", "face"):
+            labels, _crop = self._labels(self._task(main, "vehicle", "animal"),
+                                         tags=self._MIXED_TAGS)
+            self.assertEqual(labels, ["gender:male", "upperClothingColor:red",
+                                      "clothingType:shirt", "accessory:backpack"], main)
+
+    def test_animal_session_keeps_only_species(self):
+        labels, _crop = self._labels(self._task("animal"), tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["species:dog"])
+
+    def test_tag_labels_of_every_family_without_object_types(self):
+        labels, _crop = self._labels(self.TASK, tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["vehicleType:suv", "gender:male", "upperClothingColor:red",
+                                  "clothingType:shirt", "accessory:backpack", "species:dog",
+                                  "color:white"])
+
+    def test_vlm_vehicle_type_replaces_the_tag_one(self):
+        labels, _crop = self._labels(self._task("vehicle"), attrs=["vehicleType:truck"],
+                                     tags=["car", "suv"])
+        self.assertEqual(labels, ["vehicleType:truck", "color:white"])
+        # Namespaces the VLM did not answer keep the tagger's labels.
+        labels, _crop = self._labels(self._task("person"), attrs=["gender:female"],
+                                     tags=["person", "man", "red shirt"])
+        self.assertEqual(labels, ["gender:female", "upperClothingColor:red",
+                                  "clothingType:shirt"])
+
+    def test_vlm_value_does_not_replace_tags_without_a_main_object(self):
+        self.assertEqual(ucp4_client._merge_describe_labels(["vehicleType:suv"],
+                                                            ["vehicleType:truck"]),
+                         ["vehicleType:truck", "vehicleType:suv"])
+        # Clothing colours are not single-valued (a coat over a shirt).
+        self.assertEqual(ucp4_client._merge_describe_labels(
+            ["vehicleType:suv", "upperClothingColor:red"],
+            ["vehicleType:truck", "upperClothingColor:blue"], "person"),
+            ["vehicleType:truck", "upperClothingColor:blue", "upperClothingColor:red"])
+
     def test_describes_middle_object_frame(self):
         # Bare tags are dropped by Protect's sanitizeSessionLabels; only key:value labels go.
         post = self._run(tags=["person", "man", "red shirt", "night"], version="2.2.8")

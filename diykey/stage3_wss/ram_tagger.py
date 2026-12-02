@@ -386,6 +386,27 @@ def describe_labels(tags, families=(), objects=None):
         out.append(f"color:{colour}")
     return out
 
+
+# The object family each describe_labels namespace is about. Tags come from the whole frame,
+# so a session keeps only its main object's family (a pickup session must not get gender:male).
+DESCRIBE_LABEL_FAMILY = {
+    "gender": "person", "upperClothingColor": "person", "lowerClothingColor": "person",
+    "clothingType": "person", "accessory": "person", "carrying": "person",
+    "vehicleType": "vehicle", "color": "vehicle",
+    "species": "animal",
+}
+
+
+def main_family_labels(labels, main_object):
+    """describe_labels output without other families' namespaces than main_object's (a face
+    session is its person's); labels unchanged when main_object is None."""
+    if not main_object:
+        return list(labels)
+    family = "person" if main_object == "face" else main_object
+    return [x for x in labels
+            if DESCRIBE_LABEL_FAMILY.get(x.partition(":")[0], family) == family]
+
+
 # Protect names a class by family (personMeta/vehicleMeta) or by the concrete objectType of a
 # legacy roiMeta entry (car/truck/dog); normalise before the family/umbrella/species lookups.
 TYPE_ALIASES = {
