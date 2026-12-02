@@ -2064,7 +2064,8 @@ def _attribute_labels(tagger, img):
     x1, y1 = min(w, int(x + bw + mx)), min(h, int(y + bh + my))
     if x1 - x0 < 8 or y1 - y0 < 8:
         return []
-    labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"])
+    labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"],
+                                     kind=fam)
     log.info("describe attributes (%s): %s", fam, labels)
     return labels
 
@@ -2817,6 +2818,7 @@ def main():
         log.warning("AI Key Advanced alarms (natural-language Alarm Manager rules) won't fire "
                     "reliably -- missing: %s", ", ".join(missing))
     e5_embed.warn_legacy_switch()
+    vlm_describe.warn_attributes_unavailable()
     threading.Thread(target=_warm_models, daemon=True, name="diykey-warm").start()
     # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
     rerank_server.start()
