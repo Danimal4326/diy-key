@@ -1109,7 +1109,9 @@ def _second_verifier_result(params: dict) -> dict:
             "detectedAs": object_type,
             "modelRunStatus": "skipped",
             "iouScore": None,
-            "detectionConfidence": 0.0,
+            # Protect overwrites the detection's confidence with this (saveReverification,
+            # Protect 7.3.74).
+            "detectionConfidence": round(float(roi.get("confidence") or 0) / 100, 3),
             "detectionConfidenceList": [],
         })
     return {
@@ -1225,9 +1227,11 @@ def _post_request_ai_result(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=response_body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("RequestAI %s %s: POST %s -> %s: %s", model_name,
+        rows = result.get("verificationResults") if isinstance(result, dict) else None
+        log.info("RequestAI %s %s: POST %s -> %s: %s (body keys=%s, rows=%s)", model_name,
                  _result_ids(res_url, params.get("event")), url, resp.status_code,
-                 resp.text[:2000])
+                 resp.text[:2000], sorted(response_body),
+                 len(rows) if isinstance(rows, list) else "-")
     except requests.RequestException as e:
         log.warning("RequestAI %s %s: POST %s failed: %r", model_name,
                     _result_ids(res_url, params.get("event")), url, e)
