@@ -13,7 +13,7 @@ writing anything. Use the output on Linux, macOS or the Orange Pi.
 | `export_ram_plus.py` | `ram_plus.onnx` (~1.85 GB) + `ram_plus_tags.txt` + `ram_plus_thresholds.txt`: optional RAM++ tags (clothing, gender, vehicle body...) | `DIYKEY_RAM_PLUS_MODEL` | Apache-2.0 (xinyu1205/recognize-anything) |
 | `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json` + `CLIP-LICENSE` + `OPEN_CLIP-LICENSE`: CLIP ViT-L/14 for Find Anything without torch | not loaded by diy-key yet | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
 | `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json` + `OSNET-LICENSE`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
-| `export_gfpgan.py` | `gfpgan_1.4.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.4 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
+| `export_gfpgan.py` | `gfpgan_1.3.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.3 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
 | `export_owlv2.py` | `owlv2-package.onnx` (~343 MB) + `owlv2-package.json` + `OWLV2-LICENSE`: OWLv2 B/16 with fixed prompts, for package detection | `DIYKEY_PACKAGE_MODEL` | Apache-2.0 (google/owlv2-base-patch16-ensemble) |
 
 ## Setup
@@ -96,8 +96,8 @@ least 0.99999 and L2 difference at most 0.01 for every crop, and the three peopl
 similarities in the same order. It uses at most 8 threads and takes a few seconds. Keep
 `OSNET-LICENSE` (torchreid's MIT notice; its author published the weights) with the model.
 
-**GFPGAN v1.4** is the "clean" architecture (no compiled CUDA ops) from the repository at tag
-v1.3.8 with the `GFPGANv1.4.pth` release weights, exported to one ONNX file (opset 18):
+**GFPGAN v1.3** is the "clean" architecture (no compiled CUDA ops) from the repository at tag
+v1.3.8 with the `GFPGANv1.3.pth` release weights, exported to one ONNX file (opset 18):
 input and output `[1, 3, 512, 512]`, RGB in [-1, 1]. Upstream draws new StyleGAN2 noise for
 every face; the export uses the noise stored in the checkpoint, so a face always gives the same
 result. Nothing is written unless onnxruntime matches torch on GFPGAN's four aligned demo faces
@@ -110,7 +110,7 @@ built. Expect about 3 GB of RAM and under a minute of CPU, plus a 349 MB downloa
 diy-key runs it with onnxruntime on demand, once per face the Faces page's Enhance asks for, and
 on the CPU outside macOS (about 0.4 s per face with 8 threads on a Core Ultra 9 285K). Set `DIYKEY_FACE_ENHANCE=1` (advertises the feature) and
 `DIYKEY_FACE_ENHANCE_MODEL` to the `.onnx` file; with Docker, put both files in the folder
-mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.4.onnx` is GFPGAN's
+mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.3.onnx` is GFPGAN's
 weights converted to ONNX, with the checkpoint's noise fixed.
 
 **OWLv2** is Google's open-vocabulary detector (`google/owlv2-base-patch16-ensemble` on Hugging

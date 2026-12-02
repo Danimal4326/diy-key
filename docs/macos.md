@@ -90,7 +90,8 @@ restart           touch to restart DIY-Key
 | `DIYKEY_E5_MODEL` | Folder with multilingual-e5-small (`.onnx` + `tokenizer.json`, from `docker/fetch-session-search.sh`): the 384-d vectors Deep Analysis search uses for searches and descriptions. Unset = off. `DIYKEY_DESC_EMBED=0` keeps them off descriptions; `DIYKEY_E5_DEVICE` as in [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_RERANK_MODEL` | Folder with the reranker (ms-marco-MiniLM-L6-v2) that Protect's `rerank()` calls on `127.0.0.1:8123`; the first instance on the Mac to start serves all of them. Session search also needs PostgreSQL extensions that have no macOS packages (see Notes). `DIYKEY_RERANK_MIDPOINT`, `DIYKEY_RERANK_TEMPERATURE`, `DIYKEY_RERANK_DEVICE`: [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
-| `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4 ONNX for face enhancement; unset = the original face is uploaded |
+| `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.3 ONNX for face enhancement; unset = the original face is uploaded. It also needs the YuNet file from `DIYKEY_FACE_MODELS` to line the face up; a face it cannot find goes back unchanged |
+| `DIYKEY_FACE_ENHANCE_SCALE` | Size of the enhanced face as a multiple of Protect's crop, 1 to 4 (default 2, at most 1024 px a side). Night (black-and-white) faces stay black and white |
 | `DIYKEY_LPR_OCR_MODEL`, `DIYKEY_LPR_DETECTOR_MODEL` | Plate OCR model (a fast-plate-ocr name, default `cct-s-v2-global-model`, or a local model folder) and plate detector name; see [models.md](models.md#licence-plates) |
 | `DIYKEY_LPR_THRESH`, `DIYKEY_LPR_MIN_PX` | Plate-detector score floor (default 0.5) and minimum plate width in pixels (60) |
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
