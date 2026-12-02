@@ -125,6 +125,9 @@ adoption; the token is single-use.
 
 ## Features
 
+What each AI feature does in Protect, how to turn it on and the known issues:
+[docs/features.md](docs/features.md).
+
 - Live-verified adoption flow: discovery → flat `/api/adopt` → mTLS `ucp4`.
 - Exact AI-Key RPC set: `getInfo`, `networkStatus`, `changeUserPassword`,
   `systemMetrics`, `getTaskQueueInfo`, `recognizeKeyFrames`, `RequestAI`; unknown
