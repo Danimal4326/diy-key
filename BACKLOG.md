@@ -147,8 +147,6 @@ firmware: confirm each field and action from Protect's code or a live capture be
   clips as a synthetic burst to find the ceiling with 2 workers.
 - **Callback reconciliation**: after a result POST, confirm Protect stored it (e.g. the
   `ramDetections` row for each `thumbnailTags` object), not just HTTP 200; log mismatches.
-- Session search: Protect also asks `NL_PARSE` for `multilingual-e5-small` (384-d,
-  `smartDetectSessionsSearch.descEmbedding`); DIY-Key answers with CLIP, which Protect ignores.
 - `speechToText` (the firmware runs whisper `ggml-base.en` in ui-stt-agent).
 - **PPE (`ppe_mlabel`) is answered wrongly** (Mac B, 2026-11-16, Protect 7.3.70 DS + AI Key
   2.2.8 firmware). `ucp4_client` treats `ppe_mlabel` like `second_verifier_mlabel`
