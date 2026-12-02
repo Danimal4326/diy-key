@@ -23,7 +23,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from core import config  # noqa: E402
+from core import config, fw_release  # noqa: E402
 
 HERE = _THIS_DIR
 
@@ -98,6 +98,9 @@ def main():
 
     args.state_dir = config.resolve_state_dir(args.state_dir)
     print(f"Using state dir {args.state_dir}")
+
+    # Stages read the pin live, so discovery must not advertise the default first.
+    fw_release.settle_fw_version(cfg, args.state_dir, args.config)
 
     fallback = args.fallback_host_port
     if not fallback and cfg.get("host"):

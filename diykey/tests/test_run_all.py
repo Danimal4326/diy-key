@@ -33,10 +33,18 @@ class TestStageWiring(unittest.TestCase):
                                   return_value=dict(run_all.config.DEFAULTS)), \
                 mock.patch.object(run_all.config, "resolve_ip", return_value="10.9.9.9"), \
                 mock.patch.object(run_all.config, "_iface_mac", return_value="AABBCCDDEEFF"), \
+                mock.patch.object(run_all.fw_release, "settle_fw_version") as settle, \
                 mock.patch.object(run_all.subprocess, "Popen", return_value=proc) as popen, \
                 mock.patch.object(run_all.time, "sleep"), \
                 mock.patch.object(run_all.sys, "argv", ["run_all.py", *argv]):
+            def start(*_args, **_kwargs):
+                self.assertTrue(settle.called)
+                return proc
+
+            popen.side_effect = start
             rc = run_all.main()
+        settle.assert_called_once()
+        self.assertEqual(settle.call_args.args[1], self.d)
         return rc, [c.args[0] for c in popen.call_args_list]
 
     def test_all_stages_share_identity_and_state(self):

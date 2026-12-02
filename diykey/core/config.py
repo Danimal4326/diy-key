@@ -35,10 +35,11 @@ DEFAULTS = {
     "platform": "UP-AI-KEY",
     "discovery_platform": "UP-AI-KEY",
     "sysid": "0xa5f0",
-    # ucp4 X-Version / getInfo "version".
-    "fw_version": "2.2.6",
+    # ucp4 X-Version / getInfo "version". A new instance pins the latest release instead
+    # (core/fw_release.py); this applies when that lookup is off or fails.
+    "fw_version": "2.2.8",
     # Discovery advertises a longer firmware string than ucp4's "version".
-    "discovery_fw_version": "aikey.rk3588.v2.2.6.0.emu.260901.0000",
+    "discovery_fw_version": "aikey.rk3588.v2.2.8.0.emu.260901.0000",
     # Override per instance; keep stable once adopted (changing it forces re-adopt).
     "device_id": "00000000-0000-4000-8000-000000000001",
     # [network]
