@@ -2388,6 +2388,15 @@ class TestRoiShapes(unittest.TestCase):
             "thumbnailMeta": [{"ts": 1, "roi": {"objectType": "person", "trackerID": 7}}]})
         self.assertEqual(out["verificationResults"][0]["trackerID"], 7)
 
+    def test_placeholder_keeps_the_cameras_confidence(self):
+        out = ucp4_client._second_verifier_result({
+            "thumbnailMeta": [{"ts": 1, "roi": {"objectType": "person", "trackerID": 7,
+                                                "confidence": 64}},
+                              {"ts": 2, "roi": {"objectType": "vehicle", "trackerID": 8}}]})
+        rows = out["verificationResults"]
+        self.assertEqual([r["detectionConfidence"] for r in rows], [0.64, 0.0])
+        self.assertEqual([r["detectedAs"] for r in rows], ["person", "vehicle"])
+
     def test_second_verifier_accepts_one_roi_object(self):
         out = ucp4_client.second_verifier.verify(None, {}, {
             "event": "e",
@@ -2401,6 +2410,23 @@ class TestRoiShapes(unittest.TestCase):
                                                    "objectType": otype, "trackerId": 9}]}]}
             derived = ucp4_client._roi_derived_metas(body)
             self.assertEqual(derived["vehicle"][0]["roi"]["objectType"], otype)
+
+
+class TestVerifyWindow(unittest.TestCase):
+    def test_covering_export_is_unchanged(self):
+        url = "/proxy/protect/api/video/export?camera=c&start=1000&end=9000"
+        self.assertEqual(ucp4_client._verify_window(url, [2000, 5000]), (url, 1000))
+
+    def test_zero_length_export_is_widened(self):
+        # One thumbnail: Protect's export has start == end.
+        url, start = ucp4_client._verify_window("/x/export?camera=c&start=1000&end=1000", [5750])
+        self.assertEqual(start, 3750)
+        self.assertIn("start=3750", url)
+        self.assertIn("end=7750", url)
+        self.assertIn("camera=c", url)
+
+    def test_export_without_times_is_unchanged(self):
+        self.assertEqual(ucp4_client._verify_window("/x/export?camera=c", [5]), ("/x/export?camera=c", 5))
 
 
 class TestRequestAiUrl(unittest.TestCase):
@@ -2677,6 +2703,8 @@ class TestResultPostLog(unittest.TestCase):
             [line] = self._info(ucp4_client._post_request_ai_result, task)
         self.assertTrue(line.startswith("RequestAI second_verifier_mlabel task=- event=ev1: "
                                         "POST "), line)
+        self.assertTrue(line.endswith("(body keys=['action', 'inference_time_ms', 'model', "
+                                      "'result'], rows=0)"), line)
 
     def test_failed_post_keeps_the_ids(self):
         self.post.side_effect = ucp4_client.requests.ConnectionError("down")
