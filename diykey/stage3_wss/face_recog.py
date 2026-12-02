@@ -62,6 +62,15 @@ FACE_MIN_PX = int(os.environ.get("DIYKEY_FACE_MIN_PX") or 40)
 FACE_MIN_SHARPNESS = float(os.environ.get("DIYKEY_FACE_MIN_SHARPNESS") or 20.0)
 FACE_MAX_ALIGN_RMS = float(os.environ.get("DIYKEY_FACE_MAX_ALIGN_RMS") or 12.0)
 FACE_MAX_LANDMARK_ERR = float(os.environ.get("DIYKEY_FACE_MAX_LANDMARK_ERR") or 20.0)
+def passes_gates(rms, max_err, sharp):
+    """True when a face clears the quality gates; a limit of 0 turns that gate off."""
+    if FACE_MAX_ALIGN_RMS > 0 and (rms is None or rms > FACE_MAX_ALIGN_RMS):
+        return False
+    if FACE_MAX_LANDMARK_ERR > 0 and (max_err is None or max_err > FACE_MAX_LANDMARK_ERR):
+        return False
+    return sharp >= FACE_MIN_SHARPNESS
+
+
 # An unaligned embedding (a plain resize when YuNet finds nothing in Protect's face box) is
 # the kind of noise that makes a bad Protect cluster. Off by default; DIYKEY_FACE_UNALIGNED=1
 # restores the old path for comparison.
@@ -260,9 +269,7 @@ class _Models:
                 emb = self._sface.feature(aligned)
                 sharp = float(cv2.Laplacian(aligned, cv2.CV_64F).var())
                 rms, max_err = alignment_quality(f[4:14])
-                if (rms is None or rms > FACE_MAX_ALIGN_RMS
-                        or max_err > FACE_MAX_LANDMARK_ERR
-                        or sharp < FACE_MIN_SHARPNESS):
+                if not passes_gates(rms, max_err, sharp):
                     log.debug("face dropped: %d px, score %.2f, sharp %.1f, align %.1f/%.1f",
                               int(min(f[2], f[3])), float(f[14]), sharp,
                               -1.0 if rms is None else rms,
