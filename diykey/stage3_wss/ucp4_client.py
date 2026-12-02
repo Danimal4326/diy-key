@@ -2016,9 +2016,12 @@ DESCRIBE_MODEL = "diykey-vlm"
 PPE_MODEL = "ppe_mlabel"
 
 # Protect's describe prompts (changeDescribePrompts) are keyed by describeComboKey and arrive
-# base64. DIYKEY_DESCRIBE_ATTRS (off: a small VLM's JSON is unproven) runs the main object's
-# prompt, person first, for Protect's VLM-only attributes (carry, ageRange, vehicleBrand, ...).
+# base64. DIYKEY_DESCRIBE_ATTRS (off: a small VLM's JSON is unproven) runs the prompt for the
+# session's main object for Protect's VLM-only attributes (carry, ageRange, vehicleBrand, ...).
+# Without an objectType in the request, the frame's first family in this order.
 _ATTR_FAMILIES = ("person", "vehicle", "animal")
+# The detector has no face class; a face is found inside its person's box.
+_BOX_FAMILY = {"face": "person"}
 
 
 def _describe_prompt_configs():
@@ -2037,27 +2040,35 @@ def _clear_describe_prompts():
         pass
 
 
-def _attribute_labels(tagger, img):
-    """VLM key:value labels for the frame's main object with Protect's prompt for its type,
-    or [] (off, no prompt, nothing detected, VLM failure)."""
+def _attribute_labels(tagger, img, main_object=None, box=None):
+    """VLM key:value labels for the session's main object with Protect's prompt for its type,
+    or [] (off, no prompt, nothing detected, VLM failure).
+
+    main_object: _describe_main_object of the request, or None to take the frame's first
+    family. box: that object's pixel box (x, y, w, h) from the request; without it, the
+    largest detector box of the family."""
     if not _truthy(os.environ.get("DIYKEY_DESCRIBE_ATTRS")):
         return []
     prompts = _describe_prompt_configs()
-    if not prompts or tagger is None:
+    if not prompts:
+        return []
+    fam = main_object
+    if box is None:
+        if tagger is None:
+            return []
+        best = {}
+        for label, _score, (x, y, bw, bh) in tagger.detect(img):
+            f = next((f for f, members in ram_tagger.FAMILY.items() if label in members), None)
+            if f and bw * bh > best.get(f, (0, None))[0]:
+                best[f] = (bw * bh, (x, y, bw, bh))
+        if fam is None:
+            fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
+        box = best.get(_BOX_FAMILY.get(fam, fam), (0, None))[1]
+    cfg = prompts.get(fam) if fam else None
+    if box is None or not cfg or not cfg.get("systemPrompt") or not cfg.get("userPrompt"):
         return []
     h, w = img.shape[:2]
-    best = {}
-    for label, _score, (x, y, bw, bh) in tagger.detect(img):
-        fam = next((f for f, members in ram_tagger.FAMILY.items() if label in members), None)
-        if fam and bw * bh > best.get(fam, (0, None))[0]:
-            best[fam] = (bw * bh, (x, y, bw, bh))
-    fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
-    if fam is None:
-        return []
-    cfg = prompts[fam]
-    if not cfg.get("systemPrompt") or not cfg.get("userPrompt"):
-        return []
-    x, y, bw, bh = best[fam][1]
+    x, y, bw, bh = box
     margin = float(cfg.get("bboxMargin") or 0)
     mx, my = (bw * margin, bh * margin) if margin < 1 else (margin, margin)
     x0, y0 = max(0, int(x - mx)), max(0, int(y - my))
@@ -2070,20 +2081,39 @@ def _attribute_labels(tagger, img):
     return labels
 
 
-def _describe_frame(console_host, mac_nosep, payload):
-    """The BGR still a describe task is about: the middle object of the first video that
-    yields a frame (Protect sends `videos` [{reqUrl, objects:[{ts, coord, ...}]}] from the
-    close pass and `images` [{reqUrl, thumbnailId}] from the open pass, M/851272:222-247;
-    reqUrl's start/end are epoch ms like every export), else the first fetched image."""
+def _request_box(coord, img):
+    """The pixel box (x, y, w, h) of a request coord [x, y, w, h] (top-left, 0..1000 of the
+    frame), or None when coord is not one."""
+    try:
+        x, y, bw, bh = (float(v) for v in coord[:4])
+    except (TypeError, ValueError):
+        return None
+    if bw <= 0 or bh <= 0:
+        return None
+    h, w = img.shape[:2]
+    return x * w / 1000, y * h / 1000, bw * w / 1000, bh * h / 1000
+
+
+def _describe_frame(console_host, mac_nosep, payload, main_object=None):
+    """(img, coord): the BGR still a describe task is about, or None, and the main object's
+    box in it when the request gives one. The still is the middle main_object entry (any
+    object's when none is of that type) of the first video that yields a frame (Protect sends
+    `videos` [{reqUrl, objects:[{ts, coord, objectType, objectId}]}] from the close pass and
+    `images` [{reqUrl, thumbnailId, objectId, objectType}] from the open pass,
+    composeDescribeCalls, Protect 7.3.74; reqUrl's start/end are epoch ms like every export),
+    else the first fetched image (no coord)."""
     import cv2
     clips_dir = os.path.join(STATE_DIR, "clips")
     hdr, cert = _callback_headers(mac_nosep), (CERT_PATH, KEY_PATH)
     tag = re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("event") or "describe"))
-    img = None
+    img, coord = None, None
     for i, video in enumerate(payload.get("videos") or []):
         req = video.get("reqUrl")
         objs = sorted((o for o in video.get("objects") or [] if o.get("ts") is not None),
                       key=lambda o: o["ts"])
+        mine = [o for o in objs if main_object
+                and ram_tagger.normalise_object_type(o.get("objectType")) == main_object]
+        objs = mine or objs
         start = dict(parse_qsl(urlsplit(req or "").query)).get("start")
         if not req or not objs or not start:
             continue
@@ -2092,10 +2122,12 @@ def _describe_frame(console_host, mac_nosep, payload):
                                      f"{tag}-describe{i}")
         if not clip:
             continue
-        moment = int(objs[len(objs) // 2]["ts"])
+        obj = objs[len(objs) // 2]
+        moment = int(obj["ts"])
         frames = clip_fetch.extract_frames(clip, int(start), [moment])
         img = cv2.imread(frames[moment]) if moment in frames else None
         if img is not None:
+            coord = obj.get("coord") if mine else None
             break
     if img is None:
         for i, image in enumerate(payload.get("images") or []):
@@ -2106,14 +2138,36 @@ def _describe_frame(console_host, mac_nosep, payload):
                 if img is not None:
                     break
     clip_fetch.prune(clips_dir)
-    return img
+    return img, coord
 
 
-def _describe_labels(img):
+# Protect labels a session by its main object, ranked person > face > vehicle > animal
+# (pickPrimaryRepresentative, Protect 7.3.74).
+_MAIN_OBJECT_RANK = ("person", "face", "vehicle", "animal")
+
+
+def _describe_main_object(payload):
+    """The family Protect ranks first among the describe request's objects (videos[].objects[],
+    images[]), or None when none carries an objectType."""
+    entries = [o for video in payload.get("videos") or [] if isinstance(video, dict)
+               for o in video.get("objects") or []]
+    entries += payload.get("images") or []
+    types = {ram_tagger.normalise_object_type(o.get("objectType"))
+             for o in entries if isinstance(o, dict)}
+    return next((t for t in _MAIN_OBJECT_RANK if t in types), None)
+
+
+def _describe_labels(img, main_object=None, box=None):
     """Protect key:value attribute labels (gender:male, upperClothingColor:red,
     vehicleType:car, species:dog, ...) from the frame's ram_tagger tags when DIYKEY_RAM_MODEL
     loads, else None. Bare tags are not sent: sanitizeSessionLabels drops any label without
-    a known "key:" (see ram_tagger.describe_labels)."""
+    a known "key:" (see ram_tagger.describe_labels).
+
+    main_object: _describe_main_object of the request. When given, only labels of its family
+    are kept (ram_tagger.main_family_labels). A color: label (from the vehicle's own crop) is
+    added only when that is a vehicle; with None, when the frame's tags have a vehicle and no
+    person. box: the vehicle's pixel box from the request, the same crop the attribute prompt
+    gets; else the largest detector box."""
     tagger = _get_tagger()
     if not tagger:
         return None
@@ -2122,11 +2176,40 @@ def _describe_labels(img):
         families = {ram_tagger.normalise_object_type(t) for t in tags}
         families |= {fam for fam, members in ram_tagger.FAMILY.items()
                      if any(t in members for t in tags)}
-        labels = ram_tagger.describe_labels(tags, families)
+        requested = main_object
+        if main_object is None:
+            main_object = next((f for f in _MAIN_OBJECT_RANK if f in families), None)
+        # [] rather than None: the frame's tags must not give the colour either.
+        objects = (ram_tagger.vehicle_crop_objects(tagger, img, box)
+                   if main_object == "vehicle" else [])
+        labels = ram_tagger.main_family_labels(
+            ram_tagger.describe_labels(tags, families, objects), requested)
     except Exception as e:  # noqa: BLE001 -- labels are optional
         log.warning("describe: tagging failed: %r", e)
         return None
     return labels or None
+
+
+# Namespaces with one value per object. The VLM answers them from the main object's crop, the
+# tagger from the whole frame, so the VLM's value wins. Lower-case: keys are compared so.
+_SINGLE_VALUED_NAMESPACES = {"gender", "vehicletype", "species"}
+
+
+def _merge_describe_labels(tag_labels, attrs, main_object=None):
+    """The VLM's attribute labels first, then the tagger's not already there. A tagger color:
+    comes from the vehicle's own crop and replaces every VLM color:, so the session keeps one
+    colour. With the request's main_object, a VLM value for a _SINGLE_VALUED_NAMESPACES key
+    drops the tagger's other values of it."""
+    def key(label):
+        return label.partition(":")[0].strip().lower()
+
+    tag_labels, attrs = tag_labels or [], attrs or []
+    if any(key(x) == "color" for x in tag_labels):
+        attrs = [x for x in attrs if key(x) != "color"]
+    if main_object:
+        answered = {key(x) for x in attrs} & _SINGLE_VALUED_NAMESPACES
+        tag_labels = [x for x in tag_labels if key(x) not in answered]
+    return attrs + [x for x in tag_labels if x not in attrs]
 
 
 def _describe_failed(payload, reason):
@@ -2177,17 +2260,18 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
         body["failed"] = _describe_failed(payload,
                                           "AI summary is not enabled on this processor")
     else:
-        img = _describe_frame(console_host, mac_nosep, payload)
+        main = _describe_main_object(payload)
+        img, coord = _describe_frame(console_host, mac_nosep, payload, main)
         text = vlm_describe.describe(img) if img is not None else None
         if not text:
             body["failed"] = _describe_failed(payload, "no frame" if img is None
                                               else "no description")
         else:
             body["description"] = text
-            labels = _describe_labels(img)
-            attrs = _attribute_labels(_get_tagger(), img)
-            if attrs:
-                labels = attrs + [x for x in labels or [] if x not in attrs]
+            box = _request_box(coord, img)
+            labels = _merge_describe_labels(_describe_labels(img, main, box),
+                                            _attribute_labels(_get_tagger(), img, main, box),
+                                            main)
             if labels:
                 body["labels"] = labels
             vec = _desc_embedding(text)

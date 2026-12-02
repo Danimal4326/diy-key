@@ -789,7 +789,7 @@ class TestDescribePrompts(_StateDirTest):
         self.assertEqual(ucp4_client._describe_prompt_configs(), decoded)
         self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
 
-    def _attrs(self, detections, env="1"):
+    def _attrs(self, detections, env="1", main=None, box=None):
         import numpy as np
         self._call("changeDescribePrompts", self._attr_body())
         tagger = mock.Mock()
@@ -798,7 +798,7 @@ class TestDescribePrompts(_StateDirTest):
         with mock.patch.dict(os.environ, {"DIYKEY_DESCRIBE_ATTRS": env}), \
                 mock.patch.object(ucp4_client.vlm_describe, "attributes",
                                   return_value=["top:hoodie", "carry:box"]) as attrs:
-            return ucp4_client._attribute_labels(tagger, img), attrs
+            return ucp4_client._attribute_labels(tagger, img, main, box), attrs
 
     def test_person_prompt_on_largest_person_crop(self):
         labels, attrs = self._attrs([("car", 0.9, (0, 0, 300, 150)),
@@ -813,6 +813,28 @@ class TestDescribePrompts(_StateDirTest):
     def test_vehicle_prompt_without_person(self):
         _labels, attrs = self._attrs([("truck", 0.9, (10, 10, 100, 50))])
         self.assertEqual(attrs.call_args.args[1], "SYS vehicle")
+
+    _CAR_AND_PERSON = [("car", 0.9, (10, 20, 100, 50)), ("person", 0.9, (200, 40, 40, 100))]
+
+    def test_session_main_object_picks_the_prompt_and_box(self):
+        # A person walking past a vehicle session must not get the person prompt.
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="vehicle")
+        crop, system, _user = attrs.call_args.args
+        self.assertEqual((system, attrs.call_args.kwargs), ("SYS vehicle", {"kind": "vehicle"}))
+        self.assertEqual(crop.shape[:2], (65, 125))  # 100x50 car box + 15 % margin, clipped at 0
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="person")
+        self.assertEqual(attrs.call_args.args[1], "SYS person")
+        self.assertEqual(attrs.call_args.args[0].shape[:2], (130, 52))
+
+    def test_main_object_not_in_frame_gives_no_labels(self):
+        labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], main="vehicle")
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
+
+    def test_request_box_is_cropped_without_the_detector(self):
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="vehicle",
+                                     box=(300.0, 100.0, 60.0, 40.0))
+        self.assertEqual(attrs.call_args.args[0].shape[:2], (52, 78))  # 60x40 + 15 % margin
 
     def test_off_by_default_and_without_prompt(self):
         labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], env="0")
@@ -2270,11 +2292,12 @@ class TestDeepDescribe(_StateDirTest):
                                     "objects": [{"ts": 2000}, {"ts": 4000}, {"ts": 3000}]}]}}
 
     def _run(self, task=None, text="A person walks.", env=None, tags=None, vec=None,
-             clip="/c.mp4", frame=True, version=None, vlm=True):
+             clip="/c.mp4", frame=True, version=None, vlm=True, detections=()):
         import numpy as np
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         tagger = mock.Mock()
         tagger.tag_frame.return_value = [{"tag": t} for t in tags or []]
+        tagger.detect.return_value = list(detections)
         with mock.patch.dict(os.environ, env or {}), \
                 mock.patch.object(ucp4_client.clip_fetch, "fetch_clip",
                                   mock.Mock(return_value=clip)) as fc, \
@@ -2295,6 +2318,150 @@ class TestDeepDescribe(_StateDirTest):
                                          **({"version": version} if version else {}))
         self.fetch_clip, self.extract = fc, ef
         return post
+
+    def test_vehicle_colour_not_from_frame_tags(self):
+        # The frame's "white sedan" may be a parked car; this frame's car crop is IR (no colour).
+        post = self._run(tags=["car", "white sedan"], detections=[("car", 0.8, (0, 0, 4, 4))])
+        self.assertEqual(post.call_args.kwargs["json"]["labels"], ["vehicleType:car"])
+
+    _WHITE_CAR = [{"tags": [{"tag": "white", "confScore": 0.8},
+                            {"tag": "vehicle", "confScore": 0.9}]}]
+
+    def _task(self, *object_types, images=False):
+        import copy
+        task = copy.deepcopy(self.TASK)
+        objs = [{"ts": 3000, "objectType": t} for t in object_types]
+        if images:
+            task["payload"]["images"] = objs
+            task["payload"]["videos"][0]["objects"] = [{"ts": 3000}]
+        else:
+            task["payload"]["videos"][0]["objects"] = objs
+        return task
+
+    def _labels(self, task, attrs=(), tags=("car", "sedan")):
+        with mock.patch.object(ucp4_client.ram_tagger, "vehicle_crop_objects",
+                               return_value=self._WHITE_CAR) as crop, \
+                mock.patch.object(ucp4_client, "_attribute_labels", return_value=list(attrs)):
+            body = self._run(task=task, tags=list(tags)).call_args.kwargs["json"]
+        return body.get("labels"), crop
+
+    def test_main_object_ranking(self):
+        main = ucp4_client._describe_main_object
+        self.assertEqual(main(self._task("vehicle", "person")["payload"]), "person")
+        self.assertEqual(main(self._task("car", "face")["payload"]), "face")
+        self.assertEqual(main(self._task("animal", "car")["payload"]), "vehicle")
+        self.assertEqual(main(self._task("vehicle", "person", images=True)["payload"]), "person")
+        self.assertIsNone(main(self.TASK["payload"]))
+        self.assertIsNone(main({"videos": [None, {"objects": [None]}], "images": None}))
+
+    def test_crop_colour_only_for_a_vehicle_session(self):
+        labels, crop = self._labels(self._task("vehicle"))
+        self.assertEqual(labels, ["vehicleType:car", "color:white"])
+        for task in (self._task("person", "vehicle"), self._task("vehicle", "face"),
+                     self._task("vehicle", "person", images=True)):
+            labels, crop = self._labels(task, tags=["car", "white sedan", "man"])
+            self.assertFalse(any(x.startswith("color:") for x in labels), labels)
+            crop.assert_not_called()
+
+    def test_crop_colour_without_object_types_follows_the_frame(self):
+        labels, _crop = self._labels(self.TASK)
+        self.assertEqual(labels, ["vehicleType:car", "color:white"])
+        labels, crop = self._labels(self.TASK, tags=["car", "sedan", "person"])
+        self.assertNotIn("color:white", labels)
+        crop.assert_not_called()
+
+    def test_vehicle_session_frame_and_box_come_from_the_request(self):
+        # Overall middle object is the animal at 2000; the vehicle (main object) is at 3000.
+        task = self._task()
+        task["payload"]["videos"][0]["objects"] = [
+            {"ts": 1500, "objectType": "animal", "coord": [0, 0, 100, 100]},
+            {"ts": 2000, "objectType": "animal", "coord": [0, 0, 100, 100]},
+            {"ts": 3000, "objectType": "vehicle", "coord": [250, 0, 500, 1000]}]
+        with mock.patch.object(ucp4_client.ram_tagger, "vehicle_crop_objects",
+                               return_value=self._WHITE_CAR) as crop, \
+                mock.patch.object(ucp4_client, "_attribute_labels", return_value=[]) as attrs:
+            self._run(task=task, tags=["car"])
+        self.assertEqual(self.extract.call_args.args[2], [3000])
+        box = (1.0, 0.0, 2.0, 4.0)  # coord on the 4x4 frame
+        self.assertEqual(crop.call_args.args[2], box)
+        self.assertEqual(attrs.call_args.args[2:], ("vehicle", box))
+
+    def test_no_request_box_without_object_types(self):
+        with mock.patch.object(ucp4_client, "_attribute_labels", return_value=[]) as attrs:
+            self._run(tags=["car"])
+        self.assertEqual(attrs.call_args.args[2:], (None, None))
+        self.assertEqual(self.extract.call_args.args[2], [3000])
+
+    def test_bad_request_coord_is_no_box(self):
+        import numpy as np
+        img = np.zeros((10, 20, 3), "uint8")
+        for coord in (None, [1, 2], ["x", 0, 1, 1], [0, 0, 0, 5], "abcd"):
+            self.assertIsNone(ucp4_client._request_box(coord, img), coord)
+        self.assertEqual(ucp4_client._request_box([500, 100, 250, 500], img),
+                         (10.0, 1.0, 5.0, 5.0))
+
+    def test_crop_colour_replaces_the_vlm_colour(self):
+        labels, _crop = self._labels(self._task("vehicle"),
+                                     attrs=["bodyStyle:pickup", "color:gray"])
+        self.assertEqual(labels, ["bodyStyle:pickup", "vehicleType:car", "color:white"])
+
+    def test_vlm_colour_kept_without_a_crop_colour(self):
+        labels, _crop = self._labels(self._task("person", "vehicle"),
+                                     attrs=["gender:male", "color:gray"])
+        self.assertIn("color:gray", labels)
+        self.assertEqual(ucp4_client._merge_describe_labels(["vehicleType:car"], ["color:gray"]),
+                         ["color:gray", "vehicleType:car"])
+        self.assertEqual(ucp4_client._merge_describe_labels(None, ["color:gray"]), ["color:gray"])
+
+    def test_merge_keeps_clothing_colours(self):
+        self.assertEqual(ucp4_client._merge_describe_labels(
+            ["color:white", "upperClothingColor:red"],
+            ["Color:gray", "upperClothingColor:blue", "lowerClothingColor:black"]),
+            ["upperClothingColor:blue", "lowerClothingColor:black", "color:white",
+             "upperClothingColor:red"])
+
+    _MIXED_TAGS = ("car", "suv", "man", "red shirt", "backpack", "dog")
+
+    def test_vehicle_session_keeps_only_vehicle_tag_labels(self):
+        labels, _crop = self._labels(self._task("vehicle", "animal"), tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["vehicleType:suv", "color:white"])
+
+    def test_person_session_drops_vehicle_tag_labels(self):
+        for main in ("person", "face"):
+            labels, _crop = self._labels(self._task(main, "vehicle", "animal"),
+                                         tags=self._MIXED_TAGS)
+            self.assertEqual(labels, ["gender:male", "upperClothingColor:red",
+                                      "clothingType:shirt", "accessory:backpack"], main)
+
+    def test_animal_session_keeps_only_species(self):
+        labels, _crop = self._labels(self._task("animal"), tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["species:dog"])
+
+    def test_tag_labels_of_every_family_without_object_types(self):
+        labels, _crop = self._labels(self.TASK, tags=self._MIXED_TAGS)
+        self.assertEqual(labels, ["vehicleType:suv", "gender:male", "upperClothingColor:red",
+                                  "clothingType:shirt", "accessory:backpack", "species:dog",
+                                  "color:white"])
+
+    def test_vlm_vehicle_type_replaces_the_tag_one(self):
+        labels, _crop = self._labels(self._task("vehicle"), attrs=["vehicleType:truck"],
+                                     tags=["car", "suv"])
+        self.assertEqual(labels, ["vehicleType:truck", "color:white"])
+        # Namespaces the VLM did not answer keep the tagger's labels.
+        labels, _crop = self._labels(self._task("person"), attrs=["gender:female"],
+                                     tags=["person", "man", "red shirt"])
+        self.assertEqual(labels, ["gender:female", "upperClothingColor:red",
+                                  "clothingType:shirt"])
+
+    def test_vlm_value_does_not_replace_tags_without_a_main_object(self):
+        self.assertEqual(ucp4_client._merge_describe_labels(["vehicleType:suv"],
+                                                            ["vehicleType:truck"]),
+                         ["vehicleType:truck", "vehicleType:suv"])
+        # Clothing colours are not single-valued (a coat over a shirt).
+        self.assertEqual(ucp4_client._merge_describe_labels(
+            ["vehicleType:suv", "upperClothingColor:red"],
+            ["vehicleType:truck", "upperClothingColor:blue"], "person"),
+            ["vehicleType:truck", "upperClothingColor:blue", "upperClothingColor:red"])
 
     def test_describes_middle_object_frame(self):
         # Bare tags are dropped by Protect's sanitizeSessionLabels; only key:value labels go.
