@@ -263,6 +263,57 @@ class OpenAIBackendTest(unittest.TestCase):
             self.assertIn("DIYKEY_VLM_MODEL", self._describe_fails(DIYKEY_VLM_MODEL=None))
         self.assertEqual(_FakeChat.requests, [])
 
+    def _attributes(self, **env):
+        with self._env(**env):
+            return vd.attributes(_frame(200, 300), "SYS vehicle", "Describe VEHICLE",
+                                 kind="vehicle")
+
+    def test_attributes_send_protect_prompt_token_limit_and_anti_repeat(self):
+        _FakeChat.reply = _chat_reply('```json\n{"description": "A silver pickup.", "labels": '
+                                      '["vehicleType:truck", "color:silver"]}\n```')
+        self.assertEqual(self._attributes(), ["vehicleType:truck", "color:silver"])
+        (_path, _ctype, body), = _FakeChat.requests
+        system, user = body["messages"]
+        self.assertEqual(system, {"role": "system", "content": "SYS vehicle"})
+        parts = {p["type"]: p for p in user["content"]}
+        self.assertEqual(parts["text"]["text"], "Describe VEHICLE")
+        self.assertIn("image_url", parts)
+        self.assertEqual(body["max_tokens"], vd.ATTR_MAX_NEW_TOKENS)
+        self.assertEqual(body["temperature"], 0)
+        self.assertEqual(body["repetition_penalty"], vd.REPETITION_PENALTY)
+
+    def test_attributes_wait_longer_than_the_summary(self):
+        _FakeChat.delay = 0.5
+        _FakeChat.reply = _chat_reply('{"description": "d", "labels": ["vehicleType:car"]}')
+        with mock.patch.object(vd, "OPENAI_TIMEOUT_S", 0.2):
+            self.assertEqual(self._attributes(DIYKEY_VLM_ATTR_TIMEOUT="5"), ["vehicleType:car"])
+
+    def test_attributes_timeout_warns_with_the_object_type(self):
+        _FakeChat.delay = 1.0
+        with self.assertLogs("diykey.vlm", "WARNING") as logs:
+            t0 = time.monotonic()
+            self.assertEqual(self._attributes(DIYKEY_VLM_ATTR_TIMEOUT="0.2"), [])
+        self.assertLess(time.monotonic() - t0, 0.9)
+        self.assertEqual(len(logs.records), 1, logs.output)
+        self.assertIn("(vehicle)", logs.output[0])
+
+    def test_truncated_reply_warns_once_without_the_reply(self):
+        reply = '```json\n{"description": "A silver pickup truck with a chrome grille, a chrome'
+        _FakeChat.reply = _chat_reply(reply)
+        with self.assertLogs("diykey.vlm", "WARNING") as logs:
+            self.assertEqual(self._attributes(), [])
+        self.assertEqual(len(logs.records), 1, logs.output)
+        self.assertIn("(vehicle)", logs.output[0])
+        self.assertIn("cut off", logs.output[0])
+        self.assertNotIn("pickup", logs.output[0])
+
+    def test_summary_request_unchanged(self):
+        with self._env():
+            vd.describe(_frame(64, 64))
+        (_path, _ctype, body), = _FakeChat.requests
+        self.assertEqual(body["messages"][0]["content"], vd.SYSTEM)
+        self.assertEqual(body["max_tokens"], vd.MAX_NEW_TOKENS)
+
 
 class TestAttributes(unittest.TestCase):
     """vd.attributes/parse_attribute_reply: Protect's describe-prompt JSON."""
@@ -284,6 +335,129 @@ class TestAttributes(unittest.TestCase):
         self.assertEqual(out, ["carry:box"])
         self.assertEqual(backend.call_args.args[1], "USER")
         self.assertEqual(backend.call_args.kwargs, {"system": "SYS", "max_tokens": 384})
+
+    def test_attributes_openai_backend_gets_the_attribute_timeout(self):
+        backend = mock.Mock(return_value='{"description": "d", "labels": ["carry:box"]}')
+        env = {"DIYKEY_VLM": "openai", "DIYKEY_VLM_MODEL": "m",
+               "DIYKEY_VLM_URL": "http://127.0.0.1:1/v3/chat/completions"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(vd, "_get_backend", return_value=backend) as get:
+            os.environ.pop("DIYKEY_VLM_ATTR_TIMEOUT", None)
+            self.assertEqual(vd.attributes(_frame(20, 40), "SYS", "USER"), ["carry:box"])
+        get.assert_called_once_with("openai", "m")
+        self.assertEqual(backend.call_args.args[1], "USER")
+        self.assertEqual(backend.call_args.kwargs,
+                         {"system": "SYS", "max_tokens": 384, "timeout": vd.ATTR_TIMEOUT_S})
+
+    def test_attributes_local_backends_unchanged(self):
+        for name in ("mlx", "transformers"):
+            backend = mock.Mock(return_value='{"description": "d", "labels": ["carry:box"]}')
+            with mock.patch.dict(os.environ, {"DIYKEY_VLM": name, "DIYKEY_VLM_MODEL": "m"}), \
+                    mock.patch.object(vd, "_get_backend", return_value=backend):
+                self.assertEqual(vd.attributes(_frame(20, 40), "SYS", "USER"), ["carry:box"])
+            self.assertEqual(backend.call_args.kwargs, {"system": "SYS", "max_tokens": 384})
+
+    def test_attributes_off_or_unknown_backend_is_empty(self):
+        for name in ("off", "llama"):
+            with mock.patch.dict(os.environ, {"DIYKEY_VLM": name, "DIYKEY_VLM_MODEL": "m"}), \
+                    mock.patch.object(vd, "_get_backend") as get:
+                self.assertEqual(vd.attributes(_frame(20, 40), "SYS", "USER"), [])
+            get.assert_not_called()
+
+    def test_reply_problems(self):
+        cases = {
+            "": "empty reply",
+            "I cannot tell.": "no JSON object",
+            '{"description": "a car", "labels": ["vehicleType:car", "co': "cut off",
+            '{"description": "a car" "labels": []}': "invalid JSON",
+            '{"description": "a car"}': "no labels list",
+        }
+        for text, problem in cases.items():
+            labels, found = vd._parse_attribute_reply(text)
+            self.assertEqual(labels, [], text)
+            self.assertIn(problem, found or "", text)
+        self.assertEqual(vd._parse_attribute_reply('{"labels": []}'), ([], None))
+
+    def test_unparseable_reply_warns_but_empty_labels_do_not(self):
+        backend = mock.Mock(return_value='{"description": "a dog", "labels": ["species:')
+        with self.assertLogs("diykey.vlm", "WARNING") as logs:
+            self.assertEqual(vd.attributes(_frame(20, 40), "S", "U", backend=backend,
+                                           kind="animal"), [])
+        self.assertEqual(len(logs.records), 1, logs.output)
+        self.assertIn("(animal)", logs.output[0])
+        backend.return_value = '{"description": "no vehicle visible", "labels": []}'
+        with self.assertLogs("diykey.vlm", "INFO") as logs:
+            self.assertEqual(vd.attributes(_frame(20, 40), "S", "U", backend=backend), [])
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
+
+    def test_attr_timeout_setting(self):
+        vd._failed.clear()
+        self.addCleanup(vd._failed.clear)
+        self.assertEqual(vd.attr_timeout({}), vd.ATTR_TIMEOUT_S)
+        self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": "45"}), 45.0)
+        for bad in ("soon", "0", "-3"):
+            with self.assertLogs("diykey.vlm", "WARNING"):
+                self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": bad}),
+                                 vd.ATTR_TIMEOUT_S)
+
+    def test_startup_warning_when_attributes_cannot_run(self):
+        on = {"DIYKEY_DESCRIBE_ATTRS": "1", "DIYKEY_VLM_MODEL": "m"}
+        bad = {
+            "DIYKEY_VLM": (dict(on), "DIYKEY_VLM"),
+            "off": (dict(on, DIYKEY_VLM="off"), "DIYKEY_VLM"),
+            "no model": ({"DIYKEY_DESCRIBE_ATTRS": "1", "DIYKEY_VLM": "mlx"}, "DIYKEY_VLM_MODEL"),
+            "no url": (dict(on, DIYKEY_VLM="openai"), "DIYKEY_VLM_URL"),
+        }
+        for case, (env, setting) in bad.items():
+            with self.assertLogs("diykey.vlm", "WARNING") as logs:
+                self.assertIn(setting, vd.warn_attributes_unavailable(env), case)
+            self.assertEqual(len(logs.records), 1, case)
+            self.assertIn("DIYKEY_DESCRIBE_ATTRS", logs.output[0])
+
+    def test_no_startup_warning_when_off_or_runnable(self):
+        fine = [
+            {"DIYKEY_VLM": "off"},
+            {"DIYKEY_DESCRIBE_ATTRS": "0"},
+            {"DIYKEY_DESCRIBE_ATTRS": "1", "DIYKEY_VLM": "mlx", "DIYKEY_VLM_MODEL": "m"},
+            {"DIYKEY_DESCRIBE_ATTRS": "1", "DIYKEY_VLM": "transformers", "DIYKEY_VLM_MODEL": "m"},
+            {"DIYKEY_DESCRIBE_ATTRS": "1", "DIYKEY_VLM": "openai", "DIYKEY_VLM_MODEL": "m",
+             "DIYKEY_VLM_URL": "http://127.0.0.1:8000/v3/chat/completions"},
+        ]
+        for env in fine:
+            with mock.patch.object(vd.log, "warning") as warn:
+                self.assertIsNone(vd.warn_attributes_unavailable(env), env)
+            warn.assert_not_called()
+
+    _VEHICLE_REPLY = ('{"description": "d", "labels": ["vehicleType:truck", "color:white", '
+                      '"bodyStyle:pickup", "vehicleUse:commercial", "vehicleBrand:Ford", '
+                      '"vehicleModel:F-150", "vehicleYear:2019", "VehicleBrand:Ram"]}')
+
+    def _vehicle_attributes(self, **env):
+        backend = mock.Mock(return_value=self._VEHICLE_REPLY)
+        with mock.patch.dict(os.environ, env):
+            if not env:
+                os.environ.pop("DIYKEY_VLM_VEHICLE_DETAIL", None)
+            return vd.attributes(_frame(20, 40), "S", "U", backend=backend, kind="vehicle")
+
+    def test_vehicle_brand_model_year_dropped_by_default(self):
+        self.assertEqual(self._vehicle_attributes(),
+                         ["vehicleType:truck", "color:white", "bodyStyle:pickup",
+                          "vehicleUse:commercial"])
+        self.assertEqual(self._vehicle_attributes(DIYKEY_VLM_VEHICLE_DETAIL="0"),
+                         self._vehicle_attributes())
+
+    def test_vehicle_detail_setting_keeps_them(self):
+        self.assertEqual(self._vehicle_attributes(DIYKEY_VLM_VEHICLE_DETAIL="1"),
+                         vd.parse_attribute_reply(self._VEHICLE_REPLY))
+
+    def test_person_attributes_not_filtered(self):
+        labels = ["gender:male", "ageRange:adult", "upperClothingColor:red", "carry:box",
+                  "accessory:backpack"]
+        reply = json.dumps({"description": "d", "labels": labels})
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DIYKEY_VLM_VEHICLE_DETAIL", None)
+            self.assertEqual(vd.attributes(_frame(20, 40), "S", "U", kind="person",
+                                           backend=mock.Mock(return_value=reply)), labels)
 
     def test_attributes_error_is_empty(self):
         import numpy as np

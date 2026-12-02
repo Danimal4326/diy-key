@@ -34,6 +34,10 @@ Backends (DIYKEY_VLM, default "off" so nothing loads unless asked):
                 others /v1/...) and DIYKEY_VLM_MODEL the model name the server expects.
                 Same prompt and 448-bounded image as mlx, sent as a JPEG data URL.
 
+attributes() runs Protect's own describe prompt (deep mode, DIYKEY_DESCRIBE_ATTRS) on any of
+these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds instead of 14.
+Its vehicleBrand/vehicleModel/vehicleYear labels are dropped unless DIYKEY_VLM_VEHICLE_DETAIL=1.
+
 Imports are lazy, so the module costs nothing when off; a missing dependency
 logs once and every call returns None. One inference at a time under a module
 lock: these models are hundreds of MB to GBs and not thread-safe on MPS.
@@ -195,7 +199,7 @@ def _openai_backend(model):
     if not url.lower().startswith(("http://", "https://")):
         raise ValueError("DIYKEY_VLM_URL must be the server's http(s) chat-completions URL")
 
-    def run(rgb, prompt):
+    def run(rgb, prompt, system=None, max_tokens=None, timeout=None):
         h, w = rgb.shape[:2]
         if max(w, h) > TILE:
             s = TILE / float(max(w, h))
@@ -208,22 +212,24 @@ def _openai_backend(model):
         body = {
             "model": model,
             "messages": [
-                {"role": "system", "content": SYSTEM},
+                {"role": "system", "content": system or SYSTEM},
                 {"role": "user", "content": [
                     {"type": "image_url", "image_url": {"url": data_url}},
                     {"type": "text", "text": prompt},
                 ]},
             ],
             "temperature": 0.0,
-            "max_tokens": MAX_NEW_TOKENS,
+            "max_tokens": max_tokens or MAX_NEW_TOKENS,
             # Not an OpenAI field: OVMS and vLLM apply it, a strict server may reject the request.
+            # Small models loop without it (Protect's vehicle prompt runs to max_tokens); a
+            # per-occurrence frequency_penalty misspells labels that reuse description words.
             "repetition_penalty": REPETITION_PENALTY,
         }
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
                                      headers={"Content-Type": "application/json"},
                                      method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=OPENAI_TIMEOUT_S) as resp:
+            with urllib.request.urlopen(req, timeout=timeout or OPENAI_TIMEOUT_S) as resp:
                 if resp.status != 200:
                     raise RuntimeError(f"HTTP {resp.status}")
                 reply = json.loads(resp.read())
@@ -306,43 +312,127 @@ def describe(bgr, backend=None, context=None, crop_top=True):
 # the prompt asks for {"description": ..., "labels": ["key:value", ...]} JSON, which needs
 # more room than the 128-token summary.
 ATTR_MAX_NEW_TOKENS = 384
+# A full 384-token reply from a 2B model on an iGPU outlasts the summary's 14 s, and the
+# summary and these labels share Protect's 30 s describe limit.
+ATTR_TIMEOUT_S = 20
 
 
-def parse_attribute_reply(text):
-    """["key:value", ...] from a describe-prompt reply, or [] when it is not that JSON. Small
-    VLMs wrap JSON in prose or ``` fences, so the outermost {...} is parsed."""
-    if not text:
-        return []
+def attr_timeout(env=None):
+    """Seconds an openai attributes call may take (DIYKEY_VLM_ATTR_TIMEOUT)."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_VLM_ATTR_TIMEOUT") or "").strip()
+    if not raw:
+        return ATTR_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0
+    if value > 0:
+        return value
+    if ("attr-timeout", raw) not in _failed:
+        _failed.add(("attr-timeout", raw))
+        log.warning("DIYKEY_VLM_ATTR_TIMEOUT=%r is not a positive number; using %s s",
+                    raw, ATTR_TIMEOUT_S)
+    return ATTR_TIMEOUT_S
+
+
+def _parse_attribute_reply(text):
+    """(labels, problem): problem says why the reply is not the prompt's JSON, else None."""
+    if not text or not text.strip():
+        return [], "empty reply"
     start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        return []
+    if start < 0:
+        return [], "no JSON object in the reply"
+    # A reply cut at the token limit ends mid-object.
+    cut = f"JSON cut off after {len(text)} characters (token limit?)"
+    if end <= start:
+        return [], cut
     try:
         obj = json.loads(text[start:end + 1])
     except ValueError:
-        return []
+        return [], cut if text.count("{") > text.count("}") else "invalid JSON"
     labels = obj.get("labels") if isinstance(obj, dict) else None
+    if not isinstance(labels, list):
+        return [], "no labels list in the JSON"
     out = []
-    for label in labels if isinstance(labels, list) else []:
+    for label in labels:
         if isinstance(label, str):
             key, sep, val = label.strip().partition(":")
             if sep and key and val and val.strip().lower() != key.lower():
                 label = f"{key.strip()}:{val.strip()}"
                 if label not in out:
                     out.append(label)
-    return out
+    return out, None
 
 
-def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None):
+def parse_attribute_reply(text):
+    """["key:value", ...] from a describe-prompt reply, or [] when it is not that JSON. Small
+    VLMs wrap JSON in prose or ``` fences, so the outermost {...} is parsed."""
+    return _parse_attribute_reply(text)[0]
+
+
+# Protect's session-label namespaces (sanitizeSessionLabels, Protect 7.3.74) that a small VLM
+# guesses: different brands for one vehicle across runs, wrong models, invented years.
+VEHICLE_DETAIL_KEYS = ("vehiclebrand", "vehiclemodel", "vehicleyear")
+
+
+def vehicle_detail(env=None):
+    """True when DIYKEY_VLM_VEHICLE_DETAIL keeps the VLM's brand/model/year labels."""
+    env = os.environ if env is None else env
+    return (env.get("DIYKEY_VLM_VEHICLE_DETAIL") or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def drop_vehicle_detail(labels, env=None):
+    """labels without vehicleBrand/vehicleModel/vehicleYear, unless vehicle_detail() is on."""
+    if vehicle_detail(env):
+        return list(labels)
+    return [x for x in labels if x.partition(":")[0].strip().lower() not in VEHICLE_DETAIL_KEYS]
+
+
+def attributes_unavailable(env=None):
+    """Why no backend can run attributes(), or None when the settings allow it."""
+    env = os.environ if env is None else env
+    name = (env.get("DIYKEY_VLM") or "off").strip().lower()
+    if name not in RUNNERS:
+        return f"DIYKEY_VLM is {name!r} (want one of {', '.join(RUNNERS)})"
+    if not (env.get("DIYKEY_VLM_MODEL") or "").strip():
+        return "DIYKEY_VLM_MODEL is not set"
+    if name == "openai" and not (env.get("DIYKEY_VLM_URL") or "").strip().lower().startswith(
+            ("http://", "https://")):
+        return "DIYKEY_VLM_URL is not an http(s) URL"
+    return None
+
+
+def warn_attributes_unavailable(env=None):
+    """Log once at startup when DIYKEY_DESCRIBE_ATTRS is on but attributes() cannot run, and
+    return the reason (None when off or fine): otherwise every describe just sends no labels."""
+    env = os.environ if env is None else env
+    if (env.get("DIYKEY_DESCRIBE_ATTRS") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
+    reason = attributes_unavailable(env)
+    if reason:
+        log.warning("DIYKEY_DESCRIBE_ATTRS is on but no VLM can answer describe prompts: %s",
+                    reason)
+    return reason
+
+
+def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None, kind=None):
     """Protect key:value labels for one object crop (BGR) using Protect's describe prompt;
     [] when off, unavailable, unparseable or on any error. backend: callable(rgb, prompt,
-    system=..., max_tokens=...), unlike describe's (rgb, prompt)."""
+    system=..., max_tokens=...), unlike describe's (rgb, prompt). kind (person, vehicle, ...)
+    only names the object in log lines."""
+    kind = kind or "object"
     try:
         name = None
         if backend is None:
             name = os.environ.get("DIYKEY_VLM", "off").strip().lower()
-            if name not in ("mlx", "transformers"):
+            if name not in RUNNERS:
                 return []
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        kwargs = {"system": system_prompt, "max_tokens": max_tokens or ATTR_MAX_NEW_TOKENS}
+        if name == "openai":
+            kwargs["timeout"] = attr_timeout()
         with _lock:
             _touch()
             if backend is None:
@@ -350,14 +440,16 @@ def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None):
                 backend = _get_backend(name, os.environ.get("DIYKEY_VLM_MODEL", ""))
                 if backend is None:
                     return []
-            raw = backend(rgb, user_prompt, system=system_prompt,
-                          max_tokens=max_tokens or ATTR_MAX_NEW_TOKENS)
-        labels = parse_attribute_reply(getattr(raw, "text", raw))
-        if not labels:
-            log.info("VLM attributes: no labels in reply %r", str(raw)[:300])
-        return labels
+            raw = backend(rgb, user_prompt, **kwargs)
+        text = getattr(raw, "text", raw)
+        labels, problem = _parse_attribute_reply(text if isinstance(text, str) else None)
+        if problem:
+            log.warning("VLM attributes (%s): %s; no labels", kind, problem)
+        elif not labels:
+            log.info("VLM attributes (%s): the reply has no labels", kind)
+        return drop_vehicle_detail(labels)
     except Exception as e:
-        log.warning("VLM attributes failed: %s", e)
+        log.warning("VLM attributes (%s) failed: %s", kind, e)
         return []
 
 

@@ -807,6 +807,7 @@ class TestDescribePrompts(_StateDirTest):
         self.assertEqual(labels, ["top:hoodie", "carry:box"])
         crop, system, user = attrs.call_args.args
         self.assertEqual((system, user), ("SYS person", "Describe PERSON"))
+        self.assertEqual(attrs.call_args.kwargs, {"kind": "person"})
         self.assertEqual(crop.shape[:2], (130, 52))  # 40x100 box + 15 % margin, clipped at 200
 
     def test_vehicle_prompt_without_person(self):

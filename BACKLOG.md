@@ -125,8 +125,10 @@ firmware: confirm each field and action from Protect's code or a live capture be
   first. Protect does send changeDescribePrompts to a key in deep mode, and resends it until
   `getInfo` reports its hash (reconcileAiKeyConfig, Protect 7.3.74; log "changeDescribePrompts:
   stored N bytes"). To verify live: how good InternVL3.5-1B's JSON is ("describe
-  attributes (person): [...]" vs "no labels in reply"), and the extra seconds per describe.
-  Still missing: footwear (Protect drops it); vehicleBrand without the VLM path.
+  attributes (person): [...]" vs the "VLM attributes (person): ...; no labels" warning), and
+  the extra seconds per describe.
+  Still missing: footwear (Protect drops it); vehicleBrand/Model/Year (the VLM path drops
+  them unless DIYKEY_VLM_VEHICLE_DETAIL=1: a 2B model guesses them).
 - ~~**Package attribute**~~ built 2026-11-16: `describe_labels` sends
   `carrying:package` for a person frame with a package/parcel/box tag (Protect's `carry` map
   has no package, but `carrying:` passes the sanitizer). Not live-checked in Find Anything.
