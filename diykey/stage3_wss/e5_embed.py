@@ -34,6 +34,30 @@ def enabled(env=None):
     return bool(model_path(env))
 
 
+def warn_legacy_switch(env=None):
+    """Warn when DIYKEY_E5=1 is set without a usable DIYKEY_E5_MODEL folder, and return that
+    text (None when the settings are fine): this module only runs a local ONNX folder, so
+    without one session search would quietly find nothing."""
+    env = os.environ if env is None else env
+    if (env.get("DIYKEY_E5") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
+    path = model_path(env)
+    if not path:
+        found = "DIYKEY_E5_MODEL is not set"
+    else:
+        try:
+            text_onnx.find_files(path)
+            return None
+        except ValueError as e:
+            found = f"DIYKEY_E5_MODEL is not a usable model folder ({e})"
+    problem = (f"DIYKEY_E5=1 is set but {found}: Deep Analysis session search now needs "
+               f"DIYKEY_E5_MODEL set to a {MODEL_NAME} folder (ONNX model and tokenizer.json). "
+               f"Fetch one with docker/fetch-session-search.sh {MODEL_NAME} <folder>, which "
+               f"also runs outside Docker.")
+    log.warning("%s", problem)
+    return problem
+
+
 def requested(model):
     """True when an NL_PARSE asks for this encoder: Protect compares the name before "@"."""
     return str(model or "").split("@")[0].strip() == MODEL_NAME

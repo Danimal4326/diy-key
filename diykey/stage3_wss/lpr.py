@@ -12,7 +12,10 @@ up/service-expanded/modules):
    namesTopK, objectType, topKCandidate: [{name, confidence}], color?, vehicleType?}},
    lprSnapshots: [snapshotSchema], inferMs, preProcessMs, status, timeElapsedMs}
 lprAttrs is keyed by the *vehicle* trackerId because Protect saves the plate onto the
-smart-detect object whose attributes.trackerId matches (M/785414:36-58).
+smart-detect object whose attributes.trackerId matches. lprSnapshots is always []: Protect
+saves each snapshot as its own licensePlate object, never linked to the plate's named group
+(only vehicles are grouped), so it would show as an unnamed second card on the License
+Plates page.
 """
 import importlib.util
 import logging
@@ -26,15 +29,19 @@ log = logging.getLogger("diykey.lpr")
 
 COORD_END = 1000  # roi coords are normalised 0..1000 (M/346308:76-80)
 
-# Snapshot trackerID = vehicle trackerId + this. Unknown whether the real firmware reuses the
-# vehicle id for the plate snapshot; the offset keeps the plate JPEG's multipart key from
-# colliding with a vehicle snapshot of the same tracker. lprAttrs stays on the vehicle id.
+# Plate descriptor trackerID in eventTracks = vehicle trackerId + this, so it can't be taken
+# for the vehicle's own track. lprAttrs stays on the vehicle id.
 PLATE_TRACKER_OFFSET = 200000
 
 # enrich.py:73-79. Plate-detector score floor; plates narrower than PLATE_MIN_PX (crop pixels)
 # aren't reported (pi-port live: every read under 75 px was wrong).
 PLATE_SCORE_THRESH = float(os.environ.get("DIYKEY_LPR_THRESH", "0.5"))
 PLATE_MIN_PX = int(os.environ.get("DIYKEY_LPR_MIN_PX") or 60)
+# OCR floor: a plate whose least certain character scores under this is not reported. The
+# detector finds plate *shapes* even when IR flare or blur leaves the characters unreadable,
+# and the OCR always emits some text; one unreadable character makes the whole read wrong,
+# so the weakest character decides.
+PLATE_OCR_MIN = float(os.environ.get("DIYKEY_LPR_OCR_MIN") or 0.4)
 # enrich.py CROP_MARGIN 1.3 grows the box 15% each side (the frame can lag the box).
 CROP_MARGIN = 0.15
 TOP_K = 5
@@ -136,10 +143,86 @@ def dominant_color(frame_rgb, coord):
     return str(values[i]), int(round(100 * counts[i] / counts.sum()))
 
 
+# CLIP colour: pixel hue can't tell paint from reflections (a silver hood mirroring a blue sky
+# reads blue). CLIP alone is brittle on small crops and its 224 px centre crop sees only the
+# middle of a wide box, so it is averaged over the centre crop and the box padded square.
+# choose_color takes the neutral answer (white/gray/black) when only one method gives one:
+# coloured light and reflections push both toward vivid. Protect has no silver (folds into gray,
+# like COLOR_ALIASES). IR/greyscale crops have no colour for CLIP, so the pixel heuristic stays.
+CLIP_COLOR_LABELS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown",
+                     "black", "white", "gray", "silver")
+CLIP_COLOR_TEMPLATES = ("a photo of a {} car.", "a photo of a {} vehicle.")
+NEUTRAL_COLORS = frozenset({"white", "gray", "black"})
+GRAYSCALE_MAX_SAT = 0.08  # median HSV saturation of an IR night crop is ~0
+
+
+def _box_crop(frame_rgb, coord):
+    fh, fw = frame_rgb.shape[:2]
+    x, y, w, h = (float(v) for v in coord[:4])
+    x1, x2 = max(0, int(x * fw / COORD_END)), min(fw, int((x + w) * fw / COORD_END))
+    y1, y2 = max(0, int(y * fh / COORD_END)), min(fh, int((y + h) * fh / COORD_END))
+    return frame_rgb[y1:y2, x1:x2]
+
+
+def _pad_square(img, value=128):
+    h, w = img.shape[:2]
+    side = max(h, w)
+    out = np.full((side, side, 3), value, dtype=img.dtype)
+    y, x = (side - h) // 2, (side - w) // 2
+    out[y:y + h, x:x + w] = img
+    return out
+
+
+def clip_color_probs(frame_rgb, coord):
+    """{Protect colour: probability} from CLIP zero-shot over the vehicle box (mean of the centre
+    crop and the box padded square), or None when CLIP is off or unavailable, the crop is empty,
+    or the crop is greyscale (IR)."""
+    try:
+        import clip_embed
+    except ImportError:
+        return None
+    if not clip_embed.enabled():
+        return None
+    crop = _box_crop(frame_rgb, coord)
+    if crop.size == 0 or crop.shape[0] < 16 or crop.shape[1] < 16:
+        return None
+    sample = crop[::4, ::4].reshape(-1, 3)
+    if float(np.median(_rgb_to_hsv(sample)[:, 1])) < GRAYSCALE_MAX_SAT:
+        return None
+    bgr = np.ascontiguousarray(crop[..., ::-1])  # image_embed wants BGR
+    merged = {}
+    views = (bgr, _pad_square(bgr))
+    for view in views:
+        probs = clip_embed.label_probs(clip_embed.image_embed(view), list(CLIP_COLOR_LABELS),
+                                       CLIP_COLOR_TEMPLATES)
+        if not probs:
+            return None
+        for name, p in probs.items():
+            name = COLOR_ALIASES.get(name, name)
+            merged[name] = merged.get(name, 0.0) + p / len(views)
+    return merged
+
+
+def choose_color(clip_probs, pixel):
+    """(color, confidence 0-100) from CLIP's probabilities and the pixel heuristic's
+    (color, confidence); either may be None. CLIP wins, except that when exactly one of the two
+    calls the car neutral (white/gray/black), the neutral answer wins."""
+    if pixel:
+        pixel = (COLOR_ALIASES.get(pixel[0], pixel[0]), pixel[1])
+    if not clip_probs:
+        return pixel
+    name = max(clip_probs, key=clip_probs.get)
+    clip = (name, int(round(100 * clip_probs[name])))
+    if pixel and pixel[0] != name and pixel[0] in NEUTRAL_COLORS and name not in NEUTRAL_COLORS:
+        return pixel
+    return clip
+
+
 def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
     """{vehicleType?, color?} as {val, confidence}, or None. Confidence is 0-100 as in
     pi-port's descriptor attributes (scale there came from the Protect decompile). A camera
-    vehicleType/color in the ROI wins over the detector label and the colour heuristic."""
+    vehicleType/color in the ROI wins over the detector label; otherwise colour comes from
+    choose_color (CLIP, with the pixel heuristic as fallback and neutral tiebreak)."""
     roi_attrs = roi_attrs or {}
     attrs = {}
     vt = roi_attrs.get("vehicleType") or {}
@@ -154,7 +237,17 @@ def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
             attrs["color"] = {"val": name,
                               "confidence": color_attr.get("confidence", 70)}
     elif frame_rgb is not None:
-        color = dominant_color(frame_rgb, coord)
+        try:
+            probs = clip_color_probs(frame_rgb, coord)
+        except Exception as e:  # noqa: BLE001 -- keep the rest of the LPR result without colour
+            log.warning("CLIP colour inference failed; continuing without it: %r", e)
+            probs = None
+        pixel = dominant_color(frame_rgb, coord)
+        color = choose_color(probs, pixel)
+        log.debug("vehicle colour %s (clip %s, pixel %s)", color,
+                  None if probs is None else
+                  {k: round(v, 2) for k, v in sorted(probs.items(), key=lambda kv: -kv[1])[:3]},
+                  pixel)
         if color:
             name = COLOR_ALIASES.get(color[0], color[0])
             if name in PROTECT_COLORS:
@@ -194,12 +287,32 @@ def _alpr_reader(crop):
     for r in results:
         if r.detection.confidence < PLATE_SCORE_THRESH or not r.ocr or not r.ocr.text:
             continue
-        conf = r.ocr.confidence
-        conf = float(np.mean(conf)) if isinstance(conf, (list, tuple, np.ndarray)) else float(conf)
+        conf = ocr_confidence(r.ocr.text, r.ocr.confidence)
+        if conf is None:
+            log.debug("plate %r dropped: OCR character confidence under %.2f (%s)",
+                      r.ocr.text, PLATE_OCR_MIN, r.ocr.confidence)
+            continue
         b = r.detection.bounding_box
         out.append((r.ocr.text, min(float(r.detection.confidence), conf),
                     (int(b.x1), int(b.y1), int(b.x2), int(b.y2))))
     return out
+
+
+def ocr_confidence(text, probs, floor=None):
+    """Mean OCR confidence over the plate's own characters, or None when any of them is
+    under `floor` (default PLATE_OCR_MIN) or there are none.
+
+    fast-plate-ocr returns one probability per model slot, trailing pad slots included, and
+    strips the pad from the text; the pad slots are near-certain, so averaging them all lets
+    an unreadable plate look confident. Only the first len(text) slots are the characters."""
+    floor = PLATE_OCR_MIN if floor is None else floor
+    if isinstance(probs, (list, tuple, np.ndarray)):
+        chars = [float(p) for p in list(probs)[:len(text or "")]]
+    else:
+        chars = [float(probs)] if text else []
+    if not chars or min(chars) < floor:
+        return None
+    return float(np.mean(chars))
 
 
 def _crop(img, coord, margin):
@@ -234,16 +347,6 @@ def _norm_box(x1, y1, x2, y2, fw, fh):
             round((x2 - x1) * COORD_END / fw, 1), round((y2 - y1) * COORD_END / fh, 1)]
 
 
-def _jpeg(img):
-    try:
-        import cv2
-        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        return buf.tobytes() if ok else b""
-    except Exception:
-        log.debug("plate JPEG encode failed", exc_info=True)
-        return b""
-
-
 def plate_descriptor(snap_id, text, conf, coord):
     """One lprInferenceSchema eventTracks descriptor (all fields required, M/315148:26-38;
     Protect's smartDetectObjectDescriptorAjvParse also wants coord = 4 finite numbers and
@@ -256,13 +359,13 @@ def plate_descriptor(snap_id, text, conf, coord):
             "stationary": False, "tag": "", "trackerID": snap_id, "zones": []}
 
 
-def build_lpr(camera_id, event_id, frames, vehicle_meta, start_ms=None, reader=None):
+def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
     """(lpr_json, jpegs) for an event's vehicle tracks, or None when no plate was read.
 
     frames: {ts: BGR ndarray}. vehicle_meta: [{ts, roi: {coord: [x, y, w, h] 0..1000,
     objectType, trackerId}}] (M/346308:76-80, 96: roi is a single object). reader: optional
     callable(crop) -> [(text, confidence, bbox)] replacing fast-alpr (tests).
-    jpegs: {str(snapshot trackerID): plate crop JPEG}, snapshot id = trackerId + offset.
+    jpegs: always {} (no plate snapshots are sent, see the module docstring).
     """
     global _unavailable_logged
     t0 = time.monotonic()
@@ -274,7 +377,7 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, start_ms=None, reader=N
             return None
         reader = _alpr_reader
     pre_s = infer_s = 0.0
-    best = {}    # trackerId -> dict(text, conf, ts, coord, frame, plate, label)
+    best = {}    # trackerId -> the read with the highest confidence
     cands = {}   # trackerId -> {text: best confidence}
     for m in vehicle_meta or ():
         roi = m.get("roi") or {}
@@ -316,8 +419,8 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, start_ms=None, reader=N
                 best[tid] = {"text": text, "conf": conf, "ts": ts, "coord": coord,
                              "frame": frame, "box_px": (ox + x1, oy + y1, ox + x2, oy + y2),
                              "label": roi.get("label") or m.get("label"),
-                             "attrs": roi.get("attributes") or {},
-                             "plate": crop[max(0, y1):y2, max(0, x1):x2]}
+                             "roi_conf": roi.get("confidence"),
+                             "attrs": roi.get("attributes") or {}}
     if not best:
         return None
 
@@ -339,28 +442,18 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, start_ms=None, reader=N
         va = vehicle_attributes(b["label"], b["frame"][..., ::-1], b["coord"], b["attrs"])
         if va:
             entry.update(va)
-        attrs[str(tid)] = entry
+        plate_conf = int(round(100 * b["conf"]))
+        # Protect replaces the vehicle object's attributes with lprAttrs[vehicle id], dropping
+        # the camera's confidence, and its thumbnail card shows attributes.confidence: send the
+        # camera's own (0-100, sent at roi level) when the roi carries one, else the plate read's.
+        roi_conf = b.get("roi_conf")
+        attrs[str(tid)] = {**entry, "confidence": roi_conf if isinstance(roi_conf, (int, float))
+                           else plate_conf}
+        # No plate snapshot (see the module docstring): the plate rides on the vehicle object.
         snap_id = tid + PLATE_TRACKER_OFFSET
-        wall = int(start_ms) + int(b["ts"]) if start_ms is not None else int(b["ts"])
-        snaps.append({
-            "clockBestMonotonic": int(b["ts"]),
-            "clockBestWall": wall,
-            "smartDetectHeatmap": "",
-            # smartDetectSnapshot is the firmware's LOCAL file path; syswrapper only tests it with `-f`
-            # and uploads it as multipart part named str(trackerID) (SW:4019-4026), so Protect never
-            # sees the path (M/337954:92 only copies it into the parsed snapshot). Mirror the
-            # firmware's /tmp/<camera>_<id>.jpg. Name stays "": Protect uses it as the object's
-            # display name (M/482984:245) and, on a vehicle snapshot, as the plate flag (M/204401:43).
-            # Heatmap: nothing in SW or the save code reads it; "" until a capture shows otherwise.
-            "smartDetectSnapshot": f"/tmp/{camera_id}_{snap_id}.jpg",
-            "smartDetectSnapshotName": "",
-            "smartDetectSnapshotType": "licensePlate",
-            "trackerID": snap_id,
-        })
         fh, fw = b["frame"].shape[:2]
         tracks.append({"timestamp": int(b["ts"]), "descriptors": [plate_descriptor(
             snap_id, b["text"], b["conf"], _norm_box(*b["box_px"], fw, fh))]})
-        jpegs[str(snap_id)] = _jpeg(b["plate"]) if b["plate"].size else b""
     lpr_json = {
         "cameraId": camera_id,
         "eventId": event_id,

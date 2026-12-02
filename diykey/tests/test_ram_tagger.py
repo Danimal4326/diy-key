@@ -38,8 +38,8 @@ class RamImagesTest(unittest.TestCase):
         res = ram_tagger.build_result(FakeTagger(), "cam", "ev", {1000: self.path}, roi_meta=meta)
         km, = res["keyMomentsTags"]
         self.assertEqual(km["tagObjs"], roi)
-        # Infer agent 0.0.24.4 never sets it; Protect makes a new detection per entry (live
-        # 07:55 Camera B duplicate person, 16:18 Camera C three tiles of a parked car).
+        # Infer agent 0.0.24.4 never sets it; Protect makes a new detection per entry (live:
+        # a duplicate person, three tiles of a parked car).
         self.assertNotIn("searchSnapshots", km)
 
     def test_tracked_objects_use_thumbnail_tags(self):
@@ -74,10 +74,9 @@ class RamImagesTest(unittest.TestCase):
 
     def test_colour_goes_on_the_vehicle(self):
         tags = lambda *n: [{"tag": t, "confScore": 0.9} for t in n]
-        # Live 2026-11-10 08:44 Camera A gave "Red road, car, drive, ...".
         self.assertEqual(ram_tagger.describe(tags("road", "red", "car", "curb")),
                          "Road, red car and curb detected.")
-        # 08:43: scene memory dropped the parked car, leaving "Red woman, road, ...".
+        # No vehicle: the lone colour is dropped, not put on the woman.
         self.assertEqual(ram_tagger.describe(tags("red", "woman", "road")),
                          "Woman and road detected.")
         self.assertEqual(ram_tagger.describe(tags("white", "pickup truck")),
@@ -328,8 +327,6 @@ class CocoTagger:
 
 
 class ClaimedTypeTest(unittest.TestCase):
-    """Live 2026-11-09 18:35:45 Camera A: a crack diy-port called "animal" went out tagged
-    animal 0.82 though RAM++ saw crack/pavement and no animal on the crop."""
     NAMES = ["crack", "pavement", "dog", "man", "night"]
 
     def setUp(self):
@@ -367,7 +364,7 @@ class ClaimedTypeTest(unittest.TestCase):
 
     def test_coco_family_label_keeps_it(self):
         tagger = CocoTagger(["dog"], self.plus([0.88, 0.85, 0.1, 0.1, 0.1]))
-        tags = self.thumb(tagger)
+        tags = self.thumb(tagger, frame_tags={"dog"})
         self.assertIn("dog", tags)
         self.assertIn("animal", tags)
 
@@ -404,9 +401,6 @@ class ClaimedTypeTest(unittest.TestCase):
 
 
 class SpeciesTest(unittest.TestCase):
-    """Live 2026-11-09 18:27:07 Camera C: summary "A cat walking through a gate", whole
-    frame cat 0.90 / dog 0.95, but the object went out animal/night/bear 0.62, so a search for
-    "cat" found nothing."""
     NAMES = ["cat", "dog", "bird", "fence", "man"]
 
     def setUp(self):
@@ -428,7 +422,7 @@ class SpeciesTest(unittest.TestCase):
                                        self.small if img is None else img, self.hint, frame_tags)
         return {t["tag"]: t["confScore"] for t in tags}
 
-    def test_doorbell_cat_replaces_coco_bear(self):
+    def test_night_cat_replaces_coco_bear(self):
         got = self.tags(["bear"], [0.8, 0.1, 0.1, 0.7, 0.1], {"cat", "dog", "fence", "night"})
         self.assertEqual(got.get("cat"), 0.8)
         self.assertNotIn("bear", got)
@@ -443,7 +437,20 @@ class SpeciesTest(unittest.TestCase):
     def test_species_the_frame_never_named_is_dropped(self):
         got = self.tags(["bear"], [0.1, 0.1, 0.83, 0.1, 0.1], {"crack", "pavement"})
         self.assertNotIn("bird", got)
-        self.assertIn("bear", got)  # COCO's family label stays when no species is agreed
+        self.assertNotIn("bear", got)
+        self.assertIn("animal", got)
+
+    def test_squirrel_is_not_a_bear(self):
+        # COCO's bear on a crop whose whole frame names no animal.
+        got = self.tags(["bear"], [0.1] * 5, {"house", "yard", "grass", "stump"})
+        self.assertNotIn("bear", got)
+        self.assertIn("animal", got)
+
+    def test_a_real_bear_stays_a_bear(self):
+        self.assertIn("bear", self.tags(["bear"], [0.1] * 5, {"bear", "yard"}))
+        self.assertNotIn("bear", self.tags(["bear"], [0.1] * 5, None))
+        self.assertIn("bear", self.tags(["bear"], [0.1] * 5, None,
+                                        img=np.full((200, 300, 3), 100, np.uint8)))
 
     def test_coco_and_ram_plus_agreeing_give_one_tag(self):
         got = self.tags(["dog"], [0.1, 0.9, 0.1, 0.1, 0.1], {"dog"})
@@ -487,8 +494,6 @@ class SpeciesTest(unittest.TestCase):
 
 
 class ClipVetoTest(unittest.TestCase):
-    """Real crops 2026-11-09: the Camera A crack read "crack in the pavement" 0.99 under CLIP in
-    every frame; raccoons never above 0.30 for any non-animal label."""
     NAMES = ["cat", "dog", "bird", "fence", "man"]
 
     def setUp(self):

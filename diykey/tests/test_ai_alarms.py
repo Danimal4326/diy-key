@@ -56,7 +56,8 @@ def _object_tags(detector_tags, hint):
     with mock.patch.object(clip_embed, "image_embed", return_value=None):
         out = ram_tagger.thumbnail_tags(_FakeTagger(detector_tags),
                                         [{"trackerID": 1, "keyMomentMs": 5, "img": img,
-                                          "hint": hint}])
+                                          "hint": hint}],
+                                        set(detector_tags))  # a video event's frames see it too
     return {t["tag"] for t in out[0]["tags"]}
 
 
@@ -335,6 +336,71 @@ class TestTimePhrases(unittest.TestCase):
         reply = self._parse("police cars")
         tags = {tag for key in reply["keyTags"] for tag in key["tags"]}
         self.assertIn("police car", tags)
+
+
+
+
+class TestEmergencyVehicles(_VocabCase):
+    """One-word and colloquial emergency-vehicle words map to their RAM tags and type."""
+
+    def setUp(self):
+        super().setUp()
+        nl_search._linker = None
+        nl_search._vocab = set(nl_search.FALLBACK_VOCAB) | {
+            "fire truck", "police car", "ambulance", "truck", "car", "vehicle", "fire",
+            "engine", "officer"}
+
+    def _tags(self, q):
+        r = nl_search.parse(q)
+        return {k["matchedWord"]: k["tags"] for k in r["keyTags"]}, r["objectTypes"]
+
+    def test_fallback_vocab_has_the_kinds_the_aliases_resolve_to(self):
+        # Without DIYKEY_RAM_TAGS, parse() drops any tag missing from FALLBACK_VOCAB.
+        with mock.patch.dict(os.environ, {"DIYKEY_RAM_TAGS": ""}), \
+                mock.patch.object(nl_search, "_vocab", None):
+            for q, tag in (("firetruck", "fire truck"), ("fire engine", "fire truck"),
+                           ("ambulance", "ambulance"), ("school bus", "school bus"),
+                           ("tow truck", "tow truck")):
+                r = nl_search.parse(q)
+                tags = [t for k in r["keyTags"] for t in k["tags"]]
+                self.assertIn(tag, tags, q)
+
+    def test_spellings_of_fire_truck(self):
+        for q in ("firetruck", "fire truck", "fire engine", "fire trucks"):
+            tags, types = self._tags(q)
+            flat = [t for ts in tags.values() for t in ts]
+            self.assertIn("fire truck", flat, q)
+            self.assertNotIn("fire", flat, q)  # never the "fire" (flames) tag
+            self.assertIn("vehicle", flat, q)
+            self.assertEqual(types, ["vehicle"], q)
+
+    def test_ambulance_is_a_vehicle(self):
+        tags, types = self._tags("ambulance")
+        self.assertEqual(types, ["vehicle"])
+        self.assertEqual(tags["ambulance"], ["ambulance", "vehicle"])
+
+    def test_cop_car_is_police_car(self):
+        tags, _ = self._tags("cop car")
+        flat = [t for ts in tags.values() for t in ts]
+        self.assertIn("police car", flat)
+        self.assertNotIn("officer", flat)
+
+
+class TestFiretruckLikeFireTruck(TestEmergencyVehicles):
+    def test_same_reply_shape(self):
+        a, b = nl_search.parse("firetruck"), nl_search.parse("fire truck")
+        self.assertEqual(bool(a.get("exact_match")), bool(b.get("exact_match")))
+        self.assertEqual(a["objectTypes"], b["objectTypes"])
+
+
+class TestExactOnlyForDetectorLabels(TestEmergencyVehicles):
+    """Protect's exact mode ranks by label confidence, so RAM++-only kinds use the vectors."""
+
+    def test_ambulance_not_exact(self):
+        self.assertFalse(nl_search.parse("ambulance").get("exact_match"))
+
+    def test_car_still_exact(self):
+        self.assertTrue(nl_search.parse("car").get("exact_match"))
 
 
 if __name__ == "__main__":

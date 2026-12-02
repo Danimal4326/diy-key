@@ -13,7 +13,7 @@ stopped. Each configuration ran in a fresh process. Memory is the change in macO
 `phys_footprint` (`_footprint_mb`, as at warm-up): "load" is right after the session or model
 loads, "end" is after every run. Times are wall seconds, and "warm" is the median after the
 first pass. Test inputs:
-- 16 frames from 8 Camera A/doorbell clips: day, IR night, snow, people, cars, a travel trailer;
+- 16 frames from 8 Camera A/Camera C clips: day, IR night, snow, people, cars, a travel trailer;
 - 5 YuNet face crops from those frames: 32-237 px;
 - 44 crops for CLIP: the 16 whole frames and 28 YOLO objects.
 
@@ -79,7 +79,7 @@ Findings:
 ## 3. A smaller VLM than SmolVLM2-2.2B
 
 All runs went through `vlm_describe.py` itself: the same preprocess, prompt, 448 single tile,
-greedy decoding and post-processing, on 8 Camera A/doorbell frames. Then a brand-text probe on
+greedy decoding and post-processing, on 8 Camera A/Camera C frames. Then a brand-text probe on
 3 frames: "Read any company name, logo or brand text visible on the vehicles…". These clips have
 no company van. The only real text is the Honda badge on the red CR-V and the travel trailer's
 decal, so the probe is weak evidence.

@@ -13,10 +13,11 @@ full frame by IoU; when nothing overlaps, the box (with a margin) is run on its
 own, which helps small or IR-washed objects.
 
 Verdicts follow the firmware's verifier (ui-infer-gateway second_verifier.py, fw 2.2.8): it
-keeps the camera's detection unless it is sure of another type, and reports
-min(det% + max(2, prob% / 20), 99) for a kept one. Its bar is 0.995 on a classifier's softmax;
-our detector's YOLO scores rarely reach that, so ours is DIYKEY_VERIFY_OVERRIDE (default 0.8).
-With no frame the status is "skipped", as in the firmware.
+keeps the camera's detection unless it is sure of another type. When the detector agrees it
+reports min(det% + max(2, prob% / 20), 99); otherwise a kept one keeps the camera's det%. Its
+bar is 0.995 on a classifier's softmax; our detector's YOLO scores rarely reach that, so ours
+is DIYKEY_VERIFY_OVERRIDE (default 0.8). With no frame the status is "skipped", as in the
+firmware.
 """
 import logging
 import os

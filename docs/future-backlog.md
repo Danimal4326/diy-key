@@ -99,7 +99,7 @@ language-confidence threshold of 0.75 apply. The result goes to `/aiprocessors/s
 
 **Open check:** the FAQ is inconsistent. Its comparison table lists speech to text for all camera
 types (G3/ONVIF through an AI Port), while its text says AI-series cameras only. What matters is
-whether a camera produces speech smart detections: a Camera C speech event (`smartAudioDetect`,
+whether a camera produces speech smart detections: a speech event on Camera C (`smartAudioDetect`,
 `alrmSpeak`) was seen live on 2026-11-08. Confirm early that Protect sends `speechToText` for it.
 
 ## Decided against, for now

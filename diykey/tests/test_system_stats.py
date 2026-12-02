@@ -86,5 +86,55 @@ class TestCollect(unittest.TestCase):
         self.assertEqual(raw["ram"]["usedFraction"], 0.5)
 
 
+class TestDarwin(unittest.TestCase):
+    """macOS readers (mach host_statistics, ioreg)."""
+
+    @staticmethod
+    def _vm_words():
+        """vm_statistics64 as 32-bit words (uint64 fields take two). Every word gets a distinct
+        filler, and the four fields we read get known values at their real indices, so an
+        off-by-one index changes the result."""
+        words = [9000 + i for i in range(38)]
+        words[3] = 100     # wire_count
+        words[22] = 20     # purgeable_count
+        words[32] = 50     # compressor_page_count
+        words[35] = 300    # internal_page_count
+        return words
+
+    def test_used_bytes_is_app_plus_wired_plus_compressed(self):
+        page = 16384
+        self.assertEqual(system_stats._darwin_used_bytes(self._vm_words(), page),
+                         (300 - 20 + 100 + 50) * page)
+
+    def test_ram_fraction_from_fake_vm_stats(self):
+        page = 16384
+        total = 1000 * page  # 1000 pages of RAM
+        with mock.patch.object(system_stats, "_darwin_memsize", return_value=total), \
+                mock.patch.object(system_stats, "_host_statistics",
+                                  return_value=self._vm_words()), \
+                mock.patch.object(system_stats.os, "sysconf", return_value=page):
+            total_kb, avail_kb = system_stats._darwin_ram_kb()
+        used = (total_kb - avail_kb) / total_kb
+        # used pages = (internal 300 - purgeable 20) + wired 100 + compressed 50 = 430 of 1000
+        self.assertEqual(total_kb, 1000 * page // 1024)
+        self.assertAlmostEqual(used, 0.43)
+
+    def test_gpu_parses_ioreg(self):
+        out = b'"PerformanceStatistics" = {"Renderer Utilization %"=5,"Device Utilization %"=68}'
+        with mock.patch.object(system_stats.subprocess, "run",
+                               return_value=mock.Mock(stdout=out)):
+            self.assertEqual(system_stats._darwin_gpu_load_percent(), 68.0)
+        with mock.patch.object(system_stats.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(system_stats._darwin_gpu_load_percent())
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_live_readers_return_values(self):
+        idle, total = system_stats._read_cpu_times()
+        self.assertGreater(total, idle)
+        total_kb, avail_kb = system_stats._read_ram_kb()
+        self.assertGreater(total_kb, avail_kb)
+        self.assertTrue(0.0 < system_stats._ram_used_fraction() < 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

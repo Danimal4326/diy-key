@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -83,8 +84,9 @@ BACKENDS = RUNNERS + ("off",)
 
 _lock = threading.Lock()        # one inference at a time
 _load_lock = threading.Lock()
-_loaded = {}                    # (backend, model) -> callable(rgb, prompt) -> str
-_failed = set()                 # (backend, model) that failed to load: logged once
+_loaded = {}                    # (backend, model, mtime) -> inference callable
+_failed = set()                 # (backend, model, mtime) that failed to load: logged once
+_last_used = 0.0                # monotonic time of the last describe/attributes call
 
 
 def preprocess(bgr, crop_top=True):
@@ -134,15 +136,15 @@ def _mlx_backend(model_id):
     model, processor = load(model_id)
     config = load_config(model_id)
 
-    def run(rgb, prompt):
+    def run(rgb, prompt, system=None, max_tokens=None):
         # Single-tile like the firmware: hand the model a 448 square-bounded
         # image rather than letting a dynamic-resolution model tile 1280 px.
         pil = Image.fromarray(rgb)
         pil.thumbnail((TILE, TILE), Image.LANCZOS)
         formatted = apply_chat_template(processor, config,
-                                        SYSTEM + "\n" + prompt, num_images=1)
+                                        (system or SYSTEM) + "\n" + prompt, num_images=1)
         out = generate(model, processor, formatted, [pil],
-                       max_tokens=MAX_NEW_TOKENS, temperature=0.0,
+                       max_tokens=max_tokens or MAX_NEW_TOKENS, temperature=0.0,
                        repetition_penalty=REPETITION_PENALTY, verbose=False)
         return getattr(out, "text", out)
     return run
@@ -174,14 +176,17 @@ def _transformers_backend(model_path):
     gen = dict(max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
                repetition_penalty=REPETITION_PENALTY)
 
-    def run(rgb, prompt):
+    def run(rgb, prompt, system=None, max_tokens=None):
         # One 448x448 bicubic tile, squashed (no aspect keep), as T.Resize did.
         tile = cv2.resize(rgb, (TILE, TILE), interpolation=cv2.INTER_CUBIC)
         x = torch.from_numpy(tile).permute(2, 0, 1).float() / 255.0
         x = ((x - mean) / std).unsqueeze(0).to(dev, dtype)
+        # Callers hold vlm_describe._lock, so swapping the system message is safe.
+        model.system_message = system or SYSTEM
         with torch.no_grad():
             # InternVL's chat() wants "<image>\n" or prepends it itself.
-            return model.chat(tok, x, "<image>\n" + prompt, gen)
+            return model.chat(tok, x, "<image>\n" + prompt,
+                              dict(gen, max_new_tokens=max_tokens or MAX_NEW_TOKENS))
     return run
 
 
@@ -272,6 +277,7 @@ def describe(bgr, backend=None, context=None, crop_top=True):
     event, what to ignore). crop_top: see preprocess.
     """
     try:
+        name = None
         if backend is None:
             name = os.environ.get("DIYKEY_VLM", "off").strip().lower()
             if name not in RUNNERS:
@@ -279,14 +285,120 @@ def describe(bgr, backend=None, context=None, crop_top=True):
                     _failed.add(("bad", name))
                     log.warning("DIYKEY_VLM=%r unknown (want %s)", name, BACKENDS)
                 return None
-            backend = _get_backend(name, os.environ.get("DIYKEY_VLM_MODEL", ""))
-            if backend is None:
-                return None
         rgb = preprocess(bgr, crop_top=crop_top)
         prompt = f"{PROMPT}\n{context}" if context else PROMPT
         with _lock:
+            _touch()
+            if backend is None:
+                # Look up under the lock the idle sweep clears the registry with, or the sweep
+                # could drop this backend before the call and the next event load a second copy.
+                backend = _get_backend(name, os.environ.get("DIYKEY_VLM_MODEL", ""))
+                if backend is None:
+                    return None
             raw = backend(rgb, prompt)
         return postprocess(raw) or None
     except Exception as e:
         log.warning("VLM describe failed: %s", e)
         return None
+
+
+# Deep-mode attributes with Protect's own describe prompt (changeDescribePrompts):
+# the prompt asks for {"description": ..., "labels": ["key:value", ...]} JSON, which needs
+# more room than the 128-token summary.
+ATTR_MAX_NEW_TOKENS = 384
+
+
+def parse_attribute_reply(text):
+    """["key:value", ...] from a describe-prompt reply, or [] when it is not that JSON. Small
+    VLMs wrap JSON in prose or ``` fences, so the outermost {...} is parsed."""
+    if not text:
+        return []
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return []
+    try:
+        obj = json.loads(text[start:end + 1])
+    except ValueError:
+        return []
+    labels = obj.get("labels") if isinstance(obj, dict) else None
+    out = []
+    for label in labels if isinstance(labels, list) else []:
+        if isinstance(label, str):
+            key, sep, val = label.strip().partition(":")
+            if sep and key and val and val.strip().lower() != key.lower():
+                label = f"{key.strip()}:{val.strip()}"
+                if label not in out:
+                    out.append(label)
+    return out
+
+
+def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None):
+    """Protect key:value labels for one object crop (BGR) using Protect's describe prompt;
+    [] when off, unavailable, unparseable or on any error. backend: callable(rgb, prompt,
+    system=..., max_tokens=...), unlike describe's (rgb, prompt)."""
+    try:
+        name = None
+        if backend is None:
+            name = os.environ.get("DIYKEY_VLM", "off").strip().lower()
+            if name not in ("mlx", "transformers"):
+                return []
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        with _lock:
+            _touch()
+            if backend is None:
+                # Under the lock, as in describe().
+                backend = _get_backend(name, os.environ.get("DIYKEY_VLM_MODEL", ""))
+                if backend is None:
+                    return []
+            raw = backend(rgb, user_prompt, system=system_prompt,
+                          max_tokens=max_tokens or ATTR_MAX_NEW_TOKENS)
+        labels = parse_attribute_reply(getattr(raw, "text", raw))
+        if not labels:
+            log.info("VLM attributes: no labels in reply %r", str(raw)[:300])
+        return labels
+    except Exception as e:
+        log.warning("VLM attributes failed: %s", e)
+        return []
+
+
+def _touch():
+    global _last_used
+    _last_used = time.monotonic()
+
+
+def loaded():
+    return bool(_loaded)
+
+
+def prewarm():
+    """Load the configured backend in the background when it isn't loaded (an event has
+    arrived after an idle unload: tagging runs first, so the summary finds it ready)."""
+    if _loaded or not enabled():
+        return None
+    _touch()  # so the idle sweep doesn't drop it again before the summary uses it
+    name = os.environ.get("DIYKEY_VLM", "off").strip().lower()
+    t = threading.Thread(target=_get_backend,
+                         args=(name, os.environ.get("DIYKEY_VLM_MODEL", "")),
+                         daemon=True, name="diykey-vlm-prewarm")
+    t.start()
+    return t
+
+
+def unload_if_idle(idle_s, now=None):
+    """Drop the loaded backends when unused for idle_s (idle_unload); True when dropped.
+    Skips while an inference or a load holds its lock; the next call loads it again."""
+    now = time.monotonic() if now is None else now
+    if not _loaded or now - _last_used < idle_s or not _lock.acquire(blocking=False):
+        return False
+    try:
+        if not _load_lock.acquire(blocking=False):
+            return False
+        try:
+            if not _loaded or now - _last_used < idle_s:
+                return False
+            _loaded.clear()
+            return True
+        finally:
+            _load_lock.release()
+    finally:
+        _lock.release()

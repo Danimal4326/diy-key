@@ -23,8 +23,8 @@ of the same weights (DIYKEY_CLIP_FP16_WEIGHTS, default ~/.diy-key/models/<FP16_F
 once from the FP32 checkpoint when missing, restart afterwards to drop that copy's memory). The
 model is built on the meta device and the FP16 tensors land straight on the GPU, so no FP32 copy
 stays in the process: plain .half() after an FP32 load saved nothing (+2.4 GB either way, the
-allocator keeps the FP32 pages). Mac B (M1 Pro) 2026-11-10, after 16 frames: +1,088 MB vs +2,832 MB
-FP32 (Mac A logged +3,077 MB); 44 Camera A crops x 15 queries moved cosine by <= 0.0009, i.e. <= 0.28
+allocator keeps the FP32 pages). On an M1 Pro after 16 frames: +1,088 MB vs +2,832 MB FP32;
+44 camera crops x 15 queries moved cosine by <= 0.0009, i.e. <= 0.28
 points of Protect's (cos-0.08)/0.32 similarity, no result crossed 50 %, every top-3 the same.
 FP32-stored image vectors still match FP16 queries (<= 0.04 points), so no re-index is needed.
 docs/memory-speed-2026-11.md.
@@ -102,7 +102,7 @@ def _load_fp16(open_clip, torch, device):
     model.attn_mask = torch.full((n, n), float("-inf"), device=device).triu_(1)
     if device == "mps":
         # load_file(device="mps") leaves ~2 GB of staging buffers in the MPS driver; the first
-        # image made them resident (+845 -> +2,085 MB on Mac B) unless they are released here.
+        # image made them resident (+845 -> +2,085 MB on an M1 Pro) unless they are released here.
         torch.mps.empty_cache()
     cfg = open_clip.get_pretrained_cfg(OPEN_CLIP_NAME, "openai")
     preprocess = open_clip.image_transform(
@@ -316,13 +316,14 @@ LABEL_TEMPLATES = ("a photo of a {}.", "a black and white night photo of a {}.")
 _label_cache = {}
 
 
-def label_matrix(labels):
-    """Unit text vectors, one row per label (cached), or None without CLIP."""
-    key = tuple(labels)
+def label_matrix(labels, templates=LABEL_TEMPLATES):
+    """Unit text vectors, one row per label (cached), or None without CLIP. templates: the
+    prompts averaged per label (default LABEL_TEMPLATES)."""
+    key = (tuple(labels), tuple(templates))
     if key not in _label_cache:
         rows = []
         for label in labels:
-            vecs = [text_embed(t.format(label)) for t in LABEL_TEMPLATES]
+            vecs = [text_embed(t.format(label)) for t in templates]
             if any(v is None for v in vecs):
                 return None
             v = np.mean(np.asarray(vecs, np.float32), 0)
@@ -331,12 +332,12 @@ def label_matrix(labels):
     return _label_cache[key]
 
 
-def label_probs(image_vec, labels):
+def label_probs(image_vec, labels, templates=None):
     """{label: probability} for a unit image vector over these labels (softmax of 100 x cosine,
-    CLIP's logit scale), or None without CLIP or an image vector."""
+    CLIP's logit scale), or None without CLIP or an image vector. templates: as label_matrix."""
     if not image_vec:
         return None
-    m = label_matrix(labels)
+    m = label_matrix(labels) if templates is None else label_matrix(labels, templates)
     if m is None:
         return None
     logits = 100.0 * (m @ np.asarray(image_vec, np.float32))

@@ -84,11 +84,9 @@ ATTR_TO_RAM = {"grey": "gray", "bike": "bicycle"}
 # an object of that type, so a "suv" or "deer" rule can still match a crop the detector called
 # "car" or nothing at all.
 UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal"}
-# ...but only when one of our own models backs the type up (claimed_type_supported). Live
-# 2026-11-09 18:35:45 Camera A (event 00000000, tracker 2818): diy-port called a crack junction in
-# the pavement "animal" (82, box static for all 21 s of the clip); RAM++ tagged the frame crack 0.88
-# and found no animal on the crop, yet the row went out tagged animal 0.82, so animal alarm rules and
-# tag search matched a crack. 14 Camera A "animal" detections that week, most with crack tags.
+# ...but only when one of our own models backs the type up (claimed_type_supported): the
+# detector calls static things such as a pavement crack "animal", which animal alarm rules and
+# tag search would then match.
 # Words that back each type when RAM++ finds them on the crop: the ones that are both RAM++ tags
 # and enabled rows of Protect's ram_tags.csv (7.3.70; RamPlus.tags drops the rest).
 KIND_WORDS = {
@@ -105,23 +103,15 @@ KIND_WORDS = {
 }
 
 
-# Species on an animal crop. plus_filter keeps only words Protect turns into a filter label, which
-# has no species, so a RAM++ "cat" never reached the object row that search queries. Live
-# 2026-11-09 18:27:07 Camera C (event 00000000, tracker 74537): the summary said "A cat
-# walking through a gate" and the whole frame was tagged cat 0.90, but the object went out as
-# animal/night/bear 0.62 (COCO's guess), so Find Anything and Spotlight found no cat.
-# A crop's species is kept only when the event's whole-frame tags name it too: on tiny crops
-# RAM++ invents animals (2026-11-09 18:35 Camera A crack crop: bird 0.83, skier, diver; the whole
-# frame said crack and pavement). A size floor would not separate the two (crack crop ~205x105 px).
-# Without whole frames (image tasks), the crop's short side must reach DIYKEY_SPECIES_MIN_PX.
+# Species on an animal crop, which plus_filter would drop (Protect's filter labels have no
+# species). Kept only when the event's whole-frame tags name it too, as on tiny crops RAM++
+# invents animals (a pavement crack as bird); without whole frames (image tasks) the crop's
+# short side must reach DIYKEY_SPECIES_MIN_PX.
 SPECIES = KIND_WORDS["animal"] - {"animal", "pet", "wildlife"}
 
 
-# CLIP as a second opinion on a claimed animal. Real crops 2026-11-09 (3 frames each, labels =
-# SPECIES + "animal" + NOT_ANIMAL): the 18:35 Camera A crack read "crack in the pavement" 0.99 in
-# every frame, where COCO said airplane and RAM++ bird/skier/person; two Camera B raccoons (02:24,
-# 02:30) never had a non-animal label above 0.30. Species from CLIP alone were right in only 3 of
-# 6 raccoon frames (bear/cat otherwise), so CLIP vetoes here and does not name species.
+# CLIP as a second opinion on a claimed animal: it tells a non-animal (a pavement crack) from an
+# animal reliably but often names the wrong species, so it vetoes here and does not name species.
 NOT_ANIMAL = ("crack in the pavement", "stain on the pavement", "empty yard", "empty driveway",
               "shadow", "pile of leaves", "tree stump", "garbage bin", "blanket", "person", "car",
               "bicycle")
@@ -171,9 +161,8 @@ def _trust_claimed_type():
 PLUS_PERSON_ONLY = {"man", "woman", "boy", "girl"}
 PLUS_VEHICLE_ONLY = {"sedan", "suv", "truck", "van", "bus", "motorcycle", "bicycle", "pickup truck",
                      "minivan", "taxi", "limo"}
-# Also kept on a vehicle crop though Protect makes no filter label of them. Live 2026-11-09 Camera A
-# clips: only a crop reached the threshold (police car 0.95 against 0.62 on the whole frame, school
-# bus 1.00 against 0.66), and none of 35 ordinary vehicle crops did.
+# Also kept on a vehicle crop though Protect makes no filter label of them: RAM++ names these
+# confidently only on a crop, not the whole frame, and not on ordinary vehicles.
 PLUS_VEHICLE_KINDS = {"police car", "ambulance", "fire truck", "school bus", "tow truck"}
 # Used when DIYKEY_RAM_TAGS is unset: the RAM++ tags Protect's convertRamTagsToLabels turns into a
 # Find Anything filter (gender, clothing type, accessory, vehicle type), all enabled rows of
@@ -326,6 +315,58 @@ def label_tag(tag):
     return noun in _LABEL_NOUNS or tag in UMBRELLA.values()
 
 
+# Deep-mode describe labels. Protect's sanitizeSessionLabels (Protect 7.3.70) drops a label
+# unless it is "key:value" with a key in LABEL_NAMESPACES, so these are the labels Protect's
+# own convertRamTagsToLabels derives from thumbnail tags, plus animal `species`. Vehicle and
+# species labels need a detector box of that family in the frame, as Protect only derives
+# vehicleType/color for a vehicle object.
+_UPPER = {"shirt", "hoodie", "coat", "suit"}
+_LOWER = {"skirt", "pant", "short"}
+_ACCESSORIES = {"glasses", "hat", "backpack", "handbag", "helmet", "mask"}
+_VEHICLE_TYPES = {"bike": "bike", "bicycle": "bike", "motorcycle": "motorcycle", "sedan": "car",
+                  "suv": "suv", "truck": "truck", "van": "van", "bus": "bus"}
+# Protect's describe `carry` map has no "package", but a `carrying:` label passes the
+# sanitizer unchanged, so a person frame with a parcel tag files under Find Anything's
+# Carrying filter as `carrying:package`.
+_PACKAGE_TAGS = {"package", "parcel", "box", "cardboard box", "cardboard", "carton"}
+DESCRIBE_SPECIES = {"dog", "cat", "bird", "deer", "horse", "cow", "rabbit", "squirrel",
+                    "raccoon", "fox", "skunk", "bear", "coyote", "rodent", "reptile"}
+
+
+def describe_labels(tags, families=()):
+    """Protect key:value labels for a frame's tags. families: the Protect object families
+    (person/vehicle/animal) the detector found in the frame."""
+    out = []
+    for tag in tags:
+        tag = str(tag).lower()
+        first, _, rest = tag.partition(" ")
+        colour, noun = (first, rest) if first in _LABEL_COLOURS and rest else (None, tag)
+        colour = "gray" if colour == "grey" else colour
+        found = []
+        if colour and (noun in _UPPER or noun == "clothing"):
+            found.append(f"upperClothingColor:{colour}")
+        if colour and noun in _LOWER:
+            found.append(f"lowerClothingColor:{colour}")
+        acc = "glasses" if noun == "glass" else noun
+        if acc in _ACCESSORIES:
+            found.append(f"accessory:{acc}")
+        if noun in _UPPER or noun in _LOWER:
+            found.append(f"clothingType:{noun}")
+        if noun in ("man", "boy"):
+            found.append("gender:male")
+        elif noun in ("woman", "girl"):
+            found.append("gender:female")
+        if "vehicle" in families and noun in _VEHICLE_TYPES:
+            found.append(f"vehicleType:{_VEHICLE_TYPES[noun]}")
+            if colour:
+                found.append(f"color:{colour}")
+        if "person" in families and noun in _PACKAGE_TAGS:
+            found.append("carrying:package")
+        if "animal" in families and noun in DESCRIBE_SPECIES:
+            found.append(f"species:{noun}")
+        out.extend(x for x in found if x not in out)
+    return out
+
 # Protect names a class by family (personMeta/vehicleMeta) or by the concrete objectType of a
 # legacy roiMeta entry (car/truck/dog); normalise before the family/umbrella/species lookups.
 TYPE_ALIASES = {
@@ -344,8 +385,8 @@ def normalise_object_type(object_type):
 
 def plus_filter(plus_tags, object_type):
     """RAM++ tags that fit a crop of this Protect object type (see PLUS_PERSON_ONLY). On a
-    person/vehicle/animal crop only label-producing tags survive: live 2026-11-07 doorbell person
-    crop got oven/food/baker/tray, which would pollute Find Anything."""
+    person/vehicle/animal crop only label-producing tags survive: RAM++ puts words like
+    oven/baker/tray on person crops, which would pollute Find Anything."""
     kinds = PLUS_VEHICLE_KINDS if object_type == "vehicle" else ()
     out = {t: v for t, v in plus_tags.items() if label_tag(t) or t in kinds} \
         if object_type else dict(plus_tags)
@@ -488,6 +529,17 @@ def crop_tags(tagger, img_bgr, hint, frame_tags=None):
         for t in family_tags:
             found.pop(t, None)
         found[best] = round(species[best], 3)
+    elif object_type == "animal":
+        # COCO's family label needs the same backing: it knows 10 animals, so any other gets
+        # the nearest (a squirrel as bear). A real bear is still named by RAM++ on the crop or
+        # the whole frame.
+        for t in [t for t in family_tags if t in found]:
+            if t in raw_plus:
+                continue
+            backed = t in frame_tags if frame_tags is not None \
+                else min(img_bgr.shape[:2]) >= _species_min_px()
+            if not backed:
+                del found[t]
     # Colour only on a vehicle: Protect's label port emits color: for vehicles alone
     # (protect_labels.py:35-38), and a lone red/white on a person matched colour rules.
     for key in (("vehicleType", "color") if object_type == "vehicle" else ()):
@@ -520,10 +572,8 @@ COLOURS = {"white", "black", "grey", "gray", "silver", "red", "blue", "green", "
            "orange", "brown", "purple", "pink", "beige", "gold"}
 
 
-# What a lone colour tag can describe. It is the vehicle's (camera attribute or RAM++ on the
-# frame); clothing colours come as one tag ("black jacket"). Live 2026-11-10 08:43-08:45 Camera A:
-# put on the first thing it gave "Red road, car" and, once scene memory dropped the parked car,
-# "Red woman".
+# What a lone colour tag can describe. It is the vehicle's (camera attribute or RAM++ on the frame);
+# clothing colours come as one tag ("black jacket"), so a lone colour never goes on a road or person.
 _COLOURABLE = {"car", "vehicle"} | PLUS_VEHICLE_ONLY | PLUS_VEHICLE_KINDS
 
 
@@ -679,9 +729,8 @@ def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, obje
     RunRecognizeAnything sets tags and tagObjs on each key moment but never that field; its
     only writer is the JSON loader, and /tmp/snapshots crops are face/LPR/pose only, so the
     upload loop at SW:4062-4070 has nothing to send. Protect turns every entry into a NEW
-    smartDetectObject (M/12387:244-262): live 2026-11-08 07:55 on Camera B one walker became
-    two person detections with one trackerId, and 16:18 on Camera C a parked car became three
-    tiles. Tracked objects are therefore tagged through thumbnailTags only; a package is an
+    smartDetectObject, so a tracked walker or parked car would show up several times.
+    Tracked objects are therefore tagged through thumbnailTags only; a package is an
     object Protect did not track, so a new detection is what it needs. Each package adds a key
     moment with its searchSnapshots entry and a thumbnailTags entry with its embedding
     (package_detect.key_moment_entry, thumbnail_entry); its JPEG is the caller's to send."""

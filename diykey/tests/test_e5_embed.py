@@ -43,6 +43,24 @@ class TestSettings(unittest.TestCase):
         self.assertFalse(e5_embed.enabled({"DIYKEY_E5_MODEL": "  "}))
         self.assertTrue(e5_embed.enabled({"DIYKEY_E5_MODEL": "/models/multilingual-e5-small"}))
 
+    def test_legacy_switch_without_a_model_folder_warns(self):
+        for env in ({"DIYKEY_E5": "1"}, {"DIYKEY_E5": "on", "DIYKEY_E5_MODEL": "/no/such/e5"}):
+            with self.assertLogs("diykey.e5", "WARNING") as cm:
+                problem = e5_embed.warn_legacy_switch(env)
+            self.assertEqual(cm.output, ["WARNING:diykey.e5:" + problem])
+            self.assertIn("DIYKEY_E5_MODEL", problem)
+            self.assertIn("docker/fetch-session-search.sh multilingual-e5-small", problem)
+
+    def test_legacy_switch_quiet_when_off_or_usable(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder))
+        for name in ("model.onnx", "tokenizer.json"):
+            open(os.path.join(folder, name), "w").close()
+        for env in ({}, {"DIYKEY_E5": "0"}, {"DIYKEY_E5_MODEL": "/no/such/e5"},
+                    {"DIYKEY_E5": "1", "DIYKEY_E5_MODEL": folder}):
+            with self.assertNoLogs("diykey.e5", "WARNING"):
+                self.assertIsNone(e5_embed.warn_legacy_switch(env), env)
+
     def test_requested_matches_protects_model_name(self):
         # encodeSessionSearchQuery sends exactly this name and compares before "@".
         self.assertTrue(e5_embed.requested("multilingual-e5-small"))

@@ -190,7 +190,6 @@ class TestFirmwarePin(unittest.TestCase):
                          "aikey.rk3588.v2.2.8.0.emu.260901.0000")
 
 
-
 class TorchThreadsTest(unittest.TestCase):
     def test_default_is_capped_at_eight(self):
         with mock.patch.object(config.os, "cpu_count", return_value=24):
@@ -207,6 +206,16 @@ class TorchThreadsTest(unittest.TestCase):
         with mock.patch.object(config.os, "cpu_count", return_value=24):
             self.assertEqual(config.torch_threads({"DIYKEY_TORCH_THREADS": "lots"}), 8)
             self.assertEqual(config.torch_threads({"DIYKEY_TORCH_THREADS": "0"}), 8)
+
+
+class TestDebugLoggers(unittest.TestCase):
+    def test_named_loggers_get_debug(self):
+        import logging
+        with mock.patch.dict(os.environ, {"DIYKEY_DEBUG_LOGGERS": "diykey.t1, diykey.t2"}):
+            config.apply_logging()
+        self.assertEqual(logging.getLogger("diykey.t1").level, logging.DEBUG)
+        self.assertEqual(logging.getLogger("diykey.t2").level, logging.DEBUG)
+        self.assertEqual(logging.getLogger("diykey.t3").level, logging.NOTSET)
 
 
 if __name__ == "__main__":

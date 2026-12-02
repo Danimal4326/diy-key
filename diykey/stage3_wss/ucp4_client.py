@@ -57,17 +57,20 @@ import rerank_server  # noqa: E402
 import reid_model  # noqa: E402
 import second_verifier  # noqa: E402
 import face_recog  # noqa: E402
+import idle_unload  # noqa: E402
 import lpr  # noqa: E402
 import face_enhance  # noqa: E402
 import vlm_describe  # noqa: E402
 import scene_memory  # noqa: E402
 import package_detect  # noqa: E402
 import speech_to_text  # noqa: E402
+import pg_access  # noqa: E402
 from ucp4_wire import (  # noqa: E402,F401 -- re-exported for callers and tests
     RECORD_FORMAT_JSON, RECORD_FORMAT_RAW, RECORD_TYPE_BODY, RECORD_TYPE_HEAD,
     pack_message, pack_record, unpack_all_records)
 from task_meta import (  # noqa: E402,F401
-    EPOCH_MS_MIN, _flatten_meta, _meta_start_ms, _meta_wall_ms, _roi_derived_metas)
+    EPOCH_MS_MIN, _event_vehicles, _flatten_meta, _meta_start_ms, _meta_wall_ms,
+    _roi_derived_metas)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -126,10 +129,9 @@ def _feature_flags(env=None):
     return {
         "supportPoseEstimation": _feature(True),
         # Gates the Person class in Second Stage Verification: Protect builds the NVR's in-memory
-        # aiFeatureFlag.supportPersonReId from adopted AI Keys' getInfo (live 2026-10-29 on
-        # Mac B: Person unselectable until advertised, then a browser reload). Live 2026-11-07
-        # (Protect 7.3.74): turning it off hid Person again. No ReID model is needed for SSV
-        # itself; DIYKEY_PERSON_REID=0 turns it off.
+        # aiFeatureFlag.supportPersonReId from adopted AI Keys' getInfo; the UI needs a browser
+        # reload after it changes. No ReID model is needed for SSV itself;
+        # DIYKEY_PERSON_REID=0 turns it off.
         "supportPersonReId": _feature(_enabled(env, "DIYKEY_PERSON_REID")),
         "supportFaceEnhancement": _feature(_enabled(env, "DIYKEY_FACE_ENHANCE")),
         "supportRetroactiveProcessing": _feature(ram),
@@ -238,45 +240,10 @@ def _simulate_update(ws, target, body, mac_nosep):
     _request_restart(f"firmware update to {target}", ws)
 
 
-def _psql_path():
-    """psql from DIYKEY_PG_BIN, else PATH, else Homebrew's postgresql@17 (macOS service)."""
-    pg_bin = os.environ.get("DIYKEY_PG_BIN")
-    if pg_bin:
-        return os.path.join(pg_bin, "psql")
-    return shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
-
-
-def _psql_cmd(database="postgres"):
-    """(argv, None) for psql as a superuser of this instance's PostgreSQL (``database``),
-    or (None, reason) when this host has no reachable PostgreSQL.
-
-    macOS service: DIYKEY_PG_SOCKET=<instance>/pg, psql runs as the login user.
-    Linux system PostgreSQL: none needed -- as root psql runs as the postgres OS user over
-    /var/run/postgresql, so peer auth works. DIYKEY_PG_USER overrides the OS user (any user
-    that can authenticate as a superuser works).
-    """
-    sock = os.environ.get("DIYKEY_PG_SOCKET")
-    user = os.environ.get("DIYKEY_PG_USER")
-    if sys.platform != "darwin" and not sock and os.geteuid() == 0:
-        sock = "/var/run/postgresql"
-        user = user or "postgres"
-    if not sock and not user:
-        return None, "no DIYKEY_PG_SOCKET/DIYKEY_PG_USER"
-    cmd = [_psql_path(), "-d", database, "-q", "-v", "ON_ERROR_STOP=1"]
-    if sock:
-        cmd += ["-h", sock]
-    runuser = shutil.which("runuser")
-    if user and os.geteuid() == 0 and user != "root" and runuser:
-        cmd = [runuser, "-u", user, "--"] + cmd
-    elif user and user != "root":
-        cmd += ["-U", user]
-    return cmd, None
-
-
 def _pg_password_plan(new_password):
     """(argv, stdin) that gives role ``unifi-protect`` the password Protect rotated to, or
-    (None, reason) when this host has no reachable PostgreSQL (see _psql_cmd)."""
-    cmd, reason = _psql_cmd()
+    (None, reason) when this host has no reachable PostgreSQL (see pg_access.psql_cmd)."""
+    cmd, reason = pg_access.psql_cmd()
     if cmd is None:
         return None, reason
     # The password never goes in argv (it would show in ps): quoted as a SQL literal instead,
@@ -324,7 +291,7 @@ def _psql_usage(now=None):
         return _psql_usage_cache["value"]
     value = None
     budget = _psql_budget_bytes()
-    cmd, _ = _psql_cmd("unifi-protect")
+    cmd, _ = pg_access.psql_cmd("unifi-protect")
     if cmd is not None and budget > 0:
         try:
             r = subprocess.run(cmd + ["-At"], input=PSQL_USED_BYTES_SQL,
@@ -725,6 +692,7 @@ def _factory_reset(action):
              "ucp4 and nl-search; waiting for a fresh adopt POST (no tokenless reconnect)", action)
     config.clear_adopt_state(STATE_DIR)
     _used_tokens.clear()
+    _clear_describe_prompts()  # a new console must send its own (its hash would otherwise match)
     _reset_pending.set()
     ws = _nl_ws
     if ws is not None:
@@ -757,7 +725,7 @@ def _decode_b64_strings(value):
 
 def _change_describe_prompts(body):
     """Echoes Protect's own configHash: Protect resends the prompts until getInfo reports the same
-    value. Kept across factoryReset, since the hash always matches what is stored."""
+    value."""
     body = body if isinstance(body, dict) else {}
     prompts, config_hash = body.get("describePrompts"), body.get("configHash")
     if prompts is None or not isinstance(config_hash, str) or not config_hash:
@@ -938,6 +906,8 @@ def handle_action(head, body, device_info):
         # POST the result (multipart field `ram`) to the console's resUrl.
         # Face/LPR share of the queue for getTaskQueueInfo: the models run when _wanted_metas
         # has entries for them (same gates as _handle_recognize).
+        # After an idle unload, start reloading the VLM now; tagging runs before the summary.
+        vlm_describe.prewarm()
         wanted = _wanted_metas(body or {})
         extra = tuple(g for g in ("face", "lpr") if g in wanted)
         fetch = _Prefetch()
@@ -1318,8 +1288,8 @@ _tagger_warned = False
 
 def _footprint_mb():
     """This process's memory in MB as Activity Monitor counts it (macOS phys_footprint, which
-    includes compressed and swapped pages), or None. Live 2026-11-10 15:57: Mac A's main
-    process was 13 GB footprint but 2 MB RSS on a swapping 16 GB Mac, so RSS hides it."""
+    includes compressed and swapped pages), or None. RSS hides a process that has been
+    swapped out."""
     try:
         if sys.platform == "darwin":
             import ctypes
@@ -1669,14 +1639,11 @@ def _wanted_metas(body):
     boxes) is passed separately as face_meta (see _handle_recognize)."""
     metas = {}
     derived = _roi_derived_metas(body)
-    # Live 2026-11-07, Protect 7.3.74: Settings > Intelligence > "Legacy Camera Enhancement"
-    # (face + plates for older cameras) was ON for All cameras with the Face Recognition
-    # legal permission ticked, yet changeAiInferAgentSettings kept sending
-    # enableFaceRecognize False (flipped from True at 21:01:36 while that card was edited;
-    # re-sent False 21:05:30, 21:10:47). Tasks for those cameras arrive with ramType
-    # 'videoWithRecognition' (21:04, doorbell 00000000): Protect already chose them for
-    # recognition, so the per-processor flags are not consulted there. Other ramTypes keep
-    # the 7.3.70 gates (explicit metas + enable flags).
+    # Protect 7.3.74: with "Legacy Camera Enhancement" on, changeAiInferAgentSettings can
+    # still send enableFaceRecognize False, but those cameras' tasks arrive with ramType
+    # 'videoWithRecognition': Protect already chose them for recognition, so the
+    # per-processor flags are not consulted there. Other ramTypes keep the 7.3.70 gates
+    # (explicit metas + enable flags).
     legacy = body.get("ramType") == "videoWithRecognition"
     if _enabled(os.environ, "DIYKEY_FACE") and (
             legacy or ai_setting_enabled("enableFaceRecognize")):
@@ -1690,6 +1657,7 @@ def _wanted_metas(body):
         vehicle = _flatten_meta(body.get("vehicleMeta"))
         if not vehicle and "vehicle" in derived:
             vehicle = derived["vehicle"]
+        vehicle = _event_vehicles(body, vehicle)
         if vehicle:
             metas["lpr"] = vehicle
     return metas
@@ -1719,8 +1687,10 @@ def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
                                 face_meta=face_meta)
                 except TypeError:  # face_recog without the face_meta keyword yet
                     out = build(camera_id, event_id, bgr, metas[name], start_ms=meta_start)
-            else:
+            elif name == "face":
                 out = build(camera_id, event_id, bgr, metas[name], start_ms=meta_start)
+            else:
+                out = build(camera_id, event_id, bgr, metas[name])
         except Exception as e:  # noqa: BLE001 -- the other parts still go
             log.warning("%s failed for event %s: %r", name, event_id, e)
             continue
@@ -1746,24 +1716,41 @@ def _merge_images(images, new, source, event_id):
         images[key] = jpeg
 
 
-def _vlm_frame(body, frames):
-    """The still for the auto summary: the firmware's VLM agent uses the RAM key frame, else
-    the first thumbnail frame, else the first key-moment frame (aikey-fw 2.2.8 ui-vlm-agent
-    app.py:343-348). We keep no "best" frame, so: first thumbnail, else the middle key moment."""
-    for ms in body.get("thumbnailMs") or []:
+def _vlm_key_ms(body, frames):
+    """The ms of the still for the auto summary, picked like the AI Key 2.2.8 infer agent's
+    keyFrameFile: of the thumbnailMeta moments (one full frame each), the one whose objects'
+    confidences sum highest, the earliest on a tie. Without one, the first thumbnailMs frame
+    (diy-key only), else the first key moment, as ui-vlm-agent falls back. None without a frame."""
+    sums = {}
+    for entry in _flatten_meta(body.get("thumbnailMeta")):
+        try:
+            ts = int(float(entry["ts"]))
+            conf = float(entry["roi"].get("confidence") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts in frames:
+            sums[ts] = sums.get(ts, 0.0) + conf
+    if sums:
+        top = max(sums.values())
+        return min(ts for ts, total in sums.items() if total == top)
+    for ms in list(body.get("thumbnailMs") or []) + sorted(body.get("keyMoments") or []):
         if ms in frames:
-            return frames[ms]
-    moments = [ms for ms in sorted(body.get("keyMoments") or []) if ms in frames]
-    return frames[moments[len(moments) // 2]] if moments else None
+            return ms
+    return None
+
+
+def _vlm_frame(body, frames):
+    """Path of the frame _vlm_key_ms picks, or None."""
+    ms = _vlm_key_ms(body, frames)
+    return frames[ms] if ms is not None else None
 
 
 # What triggered the event, for the auto summary. The firmware's auto summary gets no object
 # type, box or history (fw 2.2.8 ui-vlm-agent app.py: one fixed prompt, one frame); Protect's Deep
-# Understanding is the precedent for describing a crop of one object. Live 2026-11-08 Camera A:
-# passing cars were summarised as "Red car parked in driveway" from the whole frame.
-VLM_CROP_SCALE = 3.0  # Camera A's boxes land about 1 s off fast cars, so a tight crop misses them
+# Understanding is the precedent for describing a crop of one object. From the whole frame a
+# VLM describes passing cars as parked.
+VLM_CROP_SCALE = 3.0  # boxes can land about 1 s off fast cars, so a tight crop misses them
 VLM_EDGE_MARGIN = 20      # on 0..1000: a box this close to the frame edge is cut off or too near
-VLM_MAX_BOX_AREA = 0.4    # fraction of the frame: a box bigger than this is right at the lens
 VLM_EDGE_VEHICLE_SCALE = 1.5  # see _vlm_event_crop
 _VLM_KIND = {"person": "person", "vehicle": "vehicle", "car": "vehicle", "truck": "vehicle",
              "bus": "vehicle", "motorcycle": "vehicle", "bicycle": "vehicle", "animal": "animal",
@@ -1829,37 +1816,26 @@ def _package_blockers(body):
     return out
 
 
-def _vlm_box_is_clear(coord):
-    """False for a box touching the frame edge or filling most of it. Live 2026-11-08 19:36
-    Camera C: the largest box [41, 111, 544, 880] was the walker right beside the camera, blown
-    out by the IR light with the head blurred, and the summary said "walking into a dark room";
-    the standing frame a second earlier had a clear box."""
-    return not _vlm_box_at_edge(coord) and coord[2] * coord[3] <= VLM_MAX_BOX_AREA * 1000 * 1000
-
-
 def _vlm_box_at_edge(coord):
     x, y, w, h = coord
     return (x < VLM_EDGE_MARGIN or y < VLM_EDGE_MARGIN or x + w > 1000 - VLM_EDGE_MARGIN
             or y + h > 1000 - VLM_EDGE_MARGIN)
 
 
-def _vlm_trigger(triggers, frames):
-    """The trigger box to describe, from those we have a frame for: a person if there is one,
-    then the largest clear box, or the largest of any if none is clear. None without a frame."""
-    usable = [t for t in triggers if t["ts"] in frames]
-    group = [t for t in usable if t["objectType"] == "person"] or usable
-    clear = [t for t in group if _vlm_box_is_clear(t["coord"])]
-    return max(clear or group, key=lambda t: t["coord"][2] * t["coord"][3], default=None)
+def _vlm_trigger(triggers, key_ms):
+    """The trigger box to describe on the key frame: a person if there is one, else the
+    largest box. None when the key frame has no box."""
+    group = [t for t in triggers if t["ts"] == key_ms]
+    group = [t for t in group if t["objectType"] == "person"] or group
+    return max(group, key=lambda t: t["coord"][2] * t["coord"][3], default=None)
 
 
 def _vlm_event_crop(img, coord, object_type=None):
     """The box expanded to VLM_CROP_SCALE times its size about its centre, clamped to the frame
     and below the timestamp band the whole-frame path crops off; None if nothing is left.
 
-    A vehicle box at the frame edge gets VLM_EDGE_VEHICLE_SCALE and keeps the band. Live
-    2026-11-09 07:49 Camera A: a garbage truck at the top left, box [0, 8, 212, 201]; the 3x crop
-    took in the parked red car and the band cut the truck in half, and the summary said "A red
-    car driving down the road"."""
+    A vehicle box at the frame edge gets VLM_EDGE_VEHICLE_SCALE and keeps the band: the 3x crop
+    would take in its neighbours and the band could cut it in half."""
     h, w = img.shape[:2]
     edge_vehicle = _VLM_KIND.get(object_type) == "vehicle" and _vlm_box_at_edge(coord)
     scale = VLM_EDGE_VEHICLE_SCALE if edge_vehicle else VLM_CROP_SCALE
@@ -1884,7 +1860,7 @@ def _vlm_event_subject(body, frames):
     import cv2
     if not _truthy(os.environ.get("DIYKEY_VLM_EVENT_CONTEXT", "1")):
         return None, None
-    trigger = _vlm_trigger(_event_triggers(body), frames)
+    trigger = _vlm_trigger(_event_triggers(body), _vlm_key_ms(body, frames))
     img = cv2.imread(frames[trigger["ts"]]) if trigger else None
     crop = _vlm_event_crop(img, trigger["coord"], trigger["objectType"]) if img is not None else None
     return (crop, _vlm_context(trigger)) if crop is not None else (None, None)
@@ -2039,6 +2015,59 @@ SEARCH_RERANK_URI = ":7445/search-reranking"
 DESCRIBE_MODEL = "diykey-vlm"
 PPE_MODEL = "ppe_mlabel"
 
+# Protect's describe prompts (changeDescribePrompts) are keyed by describeComboKey and arrive
+# base64. DIYKEY_DESCRIBE_ATTRS (off: a small VLM's JSON is unproven) runs the main object's
+# prompt, person first, for Protect's VLM-only attributes (carry, ageRange, vehicleBrand, ...).
+_ATTR_FAMILIES = ("person", "vehicle", "animal")
+
+
+def _describe_prompt_configs():
+    """Stored describe prompts, decoded, keyed by describeComboKey ({} before any arrive)."""
+    record = config.read_describe_prompts(STATE_DIR)
+    # "prompts" is the file's other layout (decoded prompts only). Protect won't resend while
+    # the stored hash matches, so it has to stay readable.
+    prompts = record.get("decoded") or record.get("prompts")
+    return prompts if isinstance(prompts, dict) else {}
+
+
+def _clear_describe_prompts():
+    try:
+        os.remove(config.describe_prompts_path(STATE_DIR))
+    except OSError:
+        pass
+
+
+def _attribute_labels(tagger, img):
+    """VLM key:value labels for the frame's main object with Protect's prompt for its type,
+    or [] (off, no prompt, nothing detected, VLM failure)."""
+    if not _truthy(os.environ.get("DIYKEY_DESCRIBE_ATTRS")):
+        return []
+    prompts = _describe_prompt_configs()
+    if not prompts or tagger is None:
+        return []
+    h, w = img.shape[:2]
+    best = {}
+    for label, _score, (x, y, bw, bh) in tagger.detect(img):
+        fam = next((f for f, members in ram_tagger.FAMILY.items() if label in members), None)
+        if fam and bw * bh > best.get(fam, (0, None))[0]:
+            best[fam] = (bw * bh, (x, y, bw, bh))
+    fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
+    if fam is None:
+        return []
+    cfg = prompts[fam]
+    if not cfg.get("systemPrompt") or not cfg.get("userPrompt"):
+        return []
+    x, y, bw, bh = best[fam][1]
+    margin = float(cfg.get("bboxMargin") or 0)
+    mx, my = (bw * margin, bh * margin) if margin < 1 else (margin, margin)
+    x0, y0 = max(0, int(x - mx)), max(0, int(y - my))
+    x1, y1 = min(w, int(x + bw + mx)), min(h, int(y + bh + my))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return []
+    labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"])
+    log.info("describe attributes (%s): %s", fam, labels)
+    return labels
+
 
 def _describe_frame(console_host, mac_nosep, payload):
     """The BGR still a describe task is about: the middle object of the first video that
@@ -2080,14 +2109,19 @@ def _describe_frame(console_host, mac_nosep, payload):
 
 
 def _describe_labels(img):
-    """ram_tagger tags (Protect's `labels`, sanitised on its side, M/402297:62) when
-    DIYKEY_RAM_MODEL loads, else None. Colour/night tags are kept: they are the search
-    vocabulary."""
+    """Protect key:value attribute labels (gender:male, upperClothingColor:red,
+    vehicleType:car, species:dog, ...) from the frame's ram_tagger tags when DIYKEY_RAM_MODEL
+    loads, else None. Bare tags are not sent: sanitizeSessionLabels drops any label without
+    a known "key:" (see ram_tagger.describe_labels)."""
     tagger = _get_tagger()
     if not tagger:
         return None
     try:
-        labels = [t["tag"] for t in tagger.tag_frame(img)]
+        tags = [t["tag"] for t in tagger.tag_frame(img)]
+        families = {ram_tagger.normalise_object_type(t) for t in tags}
+        families |= {fam for fam, members in ram_tagger.FAMILY.items()
+                     if any(t in members for t in tags)}
+        labels = ram_tagger.describe_labels(tags, families)
     except Exception as e:  # noqa: BLE001 -- labels are optional
         log.warning("describe: tagging failed: %r", e)
         return None
@@ -2150,6 +2184,9 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
         else:
             body["description"] = text
             labels = _describe_labels(img)
+            attrs = _attribute_labels(_get_tagger(), img)
+            if attrs:
+                labels = attrs + [x for x in labels or [] if x not in attrs]
             if labels:
                 body["labels"] = labels
             vec = _desc_embedding(text)
@@ -2779,9 +2816,12 @@ def main():
     if missing:
         log.warning("AI Key Advanced alarms (natural-language Alarm Manager rules) won't fire "
                     "reliably -- missing: %s", ", ".join(missing))
+    e5_embed.warn_legacy_switch()
     threading.Thread(target=_warm_models, daemon=True, name="diykey-warm").start()
     # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
     rerank_server.start()
+    idle_unload.start([("VLM", vlm_describe.unload_if_idle),
+                       ("face enhance", face_enhance.unload_if_idle)], footprint=_footprint_mb)
     # Keep the 1 s samples running from process start so Protect's 5-minute poll always
     # gets a block average instead of a value sampled inside the RPC.
     start_system_metrics_sampler()
@@ -2814,6 +2854,9 @@ def main():
         if token is not None and not send_token:
             log.info("token already used on a prior connection -- reconnecting tokenless "
                      "(fingerprint should already be pinned)")
+        # Protect opens our PostgreSQL right after the socket is up: admit this console first
+        # (a moved or re-adopting console is otherwise refused) and check the setup.
+        pg_access.ensure_console(host, bind_ip=device_info["ip"])
         _reset_pending.clear()
         connected = threading.Event()
         try:

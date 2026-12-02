@@ -20,11 +20,13 @@ landmarks the input goes back unchanged.
 
 DIYKEY_FACE_ENHANCE_PROVIDER: "coreml" (default, then CPU), "mlprogram" (CoreML MLProgram,
 compiled once into a cache next to the model; far less memory on Apple Silicon) or "cpu".
-Sessions load lazily and run under one lock (ucp4 tasks run concurrently).
+Sessions load lazily and run under one lock (ucp4 tasks run concurrently); idle_unload
+drops them after DIYKEY_IDLE_UNLOAD_MIN unused.
 """
 import logging
 import os
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -76,6 +78,7 @@ _key = None  # (path, mtime_ns) the current session or failure came from
 _detector = None
 _detector_key = None  # (path, mtime) the detector or its failure came from
 _logged = set()
+_last_used = 0.0  # time.monotonic() of the last enhance()
 
 
 def _warn_once(kind, msg, *args):
@@ -325,6 +328,7 @@ def restore(session, img_bgr, landmarks, scale):
 def enhance(jpeg_bytes, session=None, detector=None):
     """Return enhanced JPEG bytes, or ``jpeg_bytes`` unchanged on any failure or when no face
     landmarks are found (the firmware's upload-the-original fallback)."""
+    global _last_used
     try:
         arr = np.frombuffer(jpeg_bytes or b"", dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR) if arr.size else None
@@ -335,6 +339,7 @@ def enhance(jpeg_bytes, session=None, detector=None):
                    len(jpeg_bytes or b""))
         return jpeg_bytes
     with _lock:
+        _last_used = time.monotonic()
         sess = session if session is not None else _load_session()
         if sess is None:
             return jpeg_bytes
@@ -357,3 +362,24 @@ def enhance(jpeg_bytes, session=None, detector=None):
         _warn_once("encode", "face enhance: JPEG encode failed")
         return jpeg_bytes
     return buf.tobytes()
+
+
+def unload_if_idle(idle_s, now=None):
+    """Drop the GFPGAN session and the YuNet detector when unused for idle_s (idle_unload);
+    True when dropped. Skips while an enhance holds the lock; the next enhance() loads both
+    again."""
+    global _session, _detector, _detector_key
+    now = time.monotonic() if now is None else now
+    if _session is None and _detector is None:
+        return False
+    if now - _last_used < idle_s or not _lock.acquire(blocking=False):
+        return False
+    try:
+        if (_session is None and _detector is None) or now - _last_used < idle_s:
+            return False
+        # _key stays, so a failed model load is still not retried until the file changes;
+        # _detector_key is cleared because _load_detector returns its cache for a known key.
+        _session, _detector, _detector_key = None, None, None
+        return True
+    finally:
+        _lock.release()
