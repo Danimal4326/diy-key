@@ -2,8 +2,8 @@
 # DIY-Key on Linux (Orange Pi 5 Plus / RK3588)
 
 How to run the AI work on the deployed runtime: Debian/Ubuntu on an Orange Pi 5 Plus, one
-systemd unit per instance, a system PostgreSQL with pgvector. The macOS workflow is unchanged;
-see [`macos.md`](macos.md).
+systemd unit per instance, a system PostgreSQL with pgvector. For macOS see
+[`macos.md`](macos.md).
 
 ## What runs where
 
@@ -91,7 +91,7 @@ The RK3588 board has no packages for these extensions.
 
 ## Configure an instance
 
-Create the unit as before (identity is fixed at creation):
+Create the unit (identity is fixed at creation):
 
 ```bash
 cd diykey
@@ -131,6 +131,9 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_VLM=openai       # or a VLM server with an OpenAI-compatible chat endpoint:
 # DIYKEY_VLM_URL=http://127.0.0.1:8000/v3/chat/completions   # full URL (OVMS /v3, most others /v1)
 # DIYKEY_VLM_MODEL=<model name the server expects>
+# DIYKEY_DEEP_MODE=1      # Deep Understanding: describe sessions instead of tagging events (needs DIYKEY_VLM)
+# DIYKEY_DESCRIBE_ATTRS=1 # and answer Protect's attribute questions with the VLM (any backend)
+# DIYKEY_IDLE_UNLOAD_MIN=60  # free the VLM and face enhance after this many idle minutes
 # DIYKEY_STT=openai       # speech to text via an OpenAI-compatible Whisper server; default off
 # DIYKEY_STT_URL=http://127.0.0.1:8001/v3/audio/transcriptions   # full URL (OVMS /v3, most others /v1)
 # DIYKEY_STT_MODEL=<model name the server expects>
@@ -140,14 +143,14 @@ DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
 # DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
 # DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU
 # DIYKEY_REID_DEVICE=GPU  # re-ID on an Intel GPU via OpenVINO (pip install openvino), f32
-# DIYKEY_E5_MODEL=/opt/diy-key-models/multilingual-e5-small     # Deep Analysis search (deep mode)
+# DIYKEY_E5_MODEL=/opt/diy-key-models/multilingual-e5-small     # Deep Analysis search (deep mode); DIYKEY_E5=1 alone does nothing
 # DIYKEY_RERANK_MODEL=/opt/diy-key-models/ms-marco-MiniLM-L6-v2  # its reranker on 127.0.0.1:8123
 # Package detection (off by default; docker.md, "Package detection"): adds package objects to
 # events of the listed cameras only. export_owlv2.py builds the model.
 # DIYKEY_PACKAGE_MODEL=/root/models/package/owlv2-package.onnx
 # DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>   # unset = no camera
 # DIYKEY_PACKAGE_MIN=0.25   # detector score a parcel needs; +0.1 without RAM++
-# DIYKEY_PACKAGE_FRAMES=2   # last key frames searched per event, ~1.4 s each on the CPU
+# DIYKEY_PACKAGE_FRAMES=2   # last key frames searched per event, a second or more each on the CPU
 # DIYKEY_PACKAGE_DEVICE=CPU-OV  # OpenVINO CPU, or GPU; default onnxruntime CPU
 # DIYKEY_TASK_WORKERS=1
 # DIYKEY_TASK_QUEUE_MAX=200
@@ -185,6 +188,6 @@ the first `recognizeKeyFrames` task followed by `event …: <description>` and
   not implemented.
 - **One shared PostgreSQL.** The console's result database is the host cluster, so several
   instances on one board would share `:5432`; the macOS per-instance cluster is not used.
-- **RAM verified, CLIP not.** RAM tagging ran live on the board (2026-10-30, CPU); CLIP and
-  Find Anything have only been exercised on macOS against Protect 7.3.70.
+- **CLIP is untested on the board.** RAM tagging runs on the board's CPU; CLIP and Find Anything
+  have not been tried there yet.
 - `scripts/diykey_*.sh` remain the macOS service; the Linux path is systemd only.

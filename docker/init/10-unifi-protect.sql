@@ -4,6 +4,6 @@
 -- "unifi-protect" with the real device's default password, rotates it later
 -- (changeUserPassword, which diy-key applies over the shared socket), and runs its own schema
 -- migration. That migration creates extensions (vector, pg_trgm, intarray), so the role must be
--- a superuser (confirmed live).
+-- a superuser.
 CREATE ROLE "unifi-protect" WITH LOGIN SUPERUSER PASSWORD 'unifi-protect';
 CREATE DATABASE "unifi-protect" OWNER "unifi-protect";

@@ -9,7 +9,7 @@
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
 #             nl-search :7443, callbacks :7444.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
-#             "unifi-protect" and migrates its AI-result schema there (confirmed live). Only
+#             "unifi-protect" and migrates its AI-result schema there. Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
 #             diykey's /var/run/postgresql socket, over which diy-key applies the password
 #             Protect rotates to.

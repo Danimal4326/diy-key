@@ -108,10 +108,17 @@ torch records in the file (local paths) are removed, so the output is the same w
 built. Expect about 3 GB of RAM and under a minute of CPU, plus a 349 MB download.
 
 diy-key runs it with onnxruntime on demand, once per face the Faces page's Enhance asks for, and
-on the CPU outside macOS (about 0.4 s per face with 8 threads on a Core Ultra 9 285K). Set `DIYKEY_FACE_ENHANCE=1` (advertises the feature) and
+on the CPU outside macOS (under a second per face). Set `DIYKEY_FACE_ENHANCE=1` (advertises the feature) and
 `DIYKEY_FACE_ENHANCE_MODEL` to the `.onnx` file; with Docker, put both files in the folder
 mounted at `/models`. Keep `GFPGAN-LICENSE` with the model: `gfpgan_1.3.onnx` is GFPGAN's
 weights converted to ONNX, with the checkpoint's noise fixed.
+
+GFPGAN's code is Apache-2.0, but its weights were trained on
+[FFHQ](https://github.com/NVlabs/ffhq-dataset), which NVIDIA licenses under CC BY-NC-SA 4.0
+(non-commercial use only). Whether that licence carries over to the weights is unsettled. Using
+the export is the builder's choice and meant for non-commercial use; the Docker image builds it
+in only when asked (`DIYKEY_WITH_FACE_ENHANCE=1`), and an image built with it should not be
+published.
 
 **OWLv2** is Google's open-vocabulary detector (`google/owlv2-base-patch16-ensemble` on Hugging
 Face, at a pinned revision, every file checked against its sha256), loaded with transformers.
