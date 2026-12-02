@@ -120,7 +120,7 @@ def dominant_color(frame_rgb, coord):
     return str(values[i]), int(round(100 * counts[i] / counts.sum()))
 
 
-# CLIP colour. Pixel hue can't tell paint from reflections: on 2026-11-21 a silver Lexus on the
+# CLIP colour. Pixel hue can't tell paint from reflections: on 2026-11-21 a silver Lexus on
 # Camera A read "blue" (57-74 %) because its hood mirrored a clear sky (hood pixels 99-100 % blue,
 # median saturation ~0.5), and neither white balance nor a saturation cutoff fixes that without
 # losing real blue cars. CLIP judges the whole car, but alone it is brittle on small crops: a

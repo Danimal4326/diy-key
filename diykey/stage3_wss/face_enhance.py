@@ -50,7 +50,7 @@ FaceRecognizerSF.alignCrop does the same against ArcFace's template.
 onnxruntime tries CoreMLExecutionProvider (Apple Silicon) then CPU, as
 DIYKEY_FACE_ENHANCE_PROVIDER picks: "coreml" (default, CoreML's default
 NeuralNetwork format), "mlprogram" (CoreML MLProgram, cached compile next to the
-model) or "cpu". Measured on Mac B (M1 Pro, 16 GB) 2026-11-10, five Camera A/doorbell
+model) or "cpu". Measured on Mac B (M1 Pro, 16 GB) 2026-11-10, five Camera A/Camera C
 face crops: the default format splits GFPGAN into 29 CoreML partitions (492 of 557
 nodes), loads in 6.7 s, ends +3,568 MB and runs 1.25 s per face; MLProgram takes all
 557 nodes in one partition, loads in 1.0 s from its cache (2.6 s cold), ends
