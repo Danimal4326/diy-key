@@ -154,6 +154,13 @@ CLIP_COLOR_LABELS = ("red", "orange", "yellow", "green", "blue", "purple", "pink
 CLIP_COLOR_TEMPLATES = ("a photo of a {} car.", "a photo of a {} vehicle.")
 NEUTRAL_COLORS = frozenset({"white", "gray", "black"})
 GRAYSCALE_MAX_SAT = 0.08  # median HSV saturation of an IR night crop is ~0
+# Protect's vehicle-meta rois carry no class, so the type comes from CLIP (prompt -> Protect
+# vehicleType). Shape survives IR, so unlike colour it also runs on greyscale crops; a weak
+# winner is left out rather than shown as a wrong type.
+CLIP_TYPE_LABELS = {"car": "car", "SUV": "suv", "pickup truck": "truck", "truck": "truck",
+                    "van": "van", "bus": "bus", "motorcycle": "motorcycle", "bicycle": "bike"}
+CLIP_TYPE_TEMPLATES = ("a photo of a {}.", "a photo of a {} on the road.")
+CLIP_TYPE_MIN = 0.5
 
 
 def _box_crop(frame_rgb, coord):
@@ -173,10 +180,9 @@ def _pad_square(img, value=128):
     return out
 
 
-def clip_color_probs(frame_rgb, coord):
-    """{Protect colour: probability} from CLIP zero-shot over the vehicle box (mean of the centre
-    crop and the box padded square), or None when CLIP is off or unavailable, the crop is empty,
-    or the crop is greyscale (IR)."""
+def _clip_box_vectors(frame_rgb, coord):
+    """(clip_embed, [vectors of the centre crop and the box padded square]) for the vehicle
+    box, or None when CLIP is off or unavailable or the crop is empty or tiny."""
     try:
         import clip_embed
     except ImportError:
@@ -186,21 +192,55 @@ def clip_color_probs(frame_rgb, coord):
     crop = _box_crop(frame_rgb, coord)
     if crop.size == 0 or crop.shape[0] < 16 or crop.shape[1] < 16:
         return None
-    sample = crop[::4, ::4].reshape(-1, 3)
-    if float(np.median(_rgb_to_hsv(sample)[:, 1])) < GRAYSCALE_MAX_SAT:
-        return None
     bgr = np.ascontiguousarray(crop[..., ::-1])  # image_embed wants BGR
+    return clip_embed, [clip_embed.image_embed(view) for view in (bgr, _pad_square(bgr))]
+
+
+def _mean_label_probs(clip, vectors, labels, templates, aliases):
+    """{alias(label): probability averaged over the views}, or None if any view fails."""
     merged = {}
-    views = (bgr, _pad_square(bgr))
-    for view in views:
-        probs = clip_embed.label_probs(clip_embed.image_embed(view), list(CLIP_COLOR_LABELS),
-                                       CLIP_COLOR_TEMPLATES)
+    for vec in vectors:
+        probs = clip.label_probs(vec, list(labels), templates)
         if not probs:
             return None
         for name, p in probs.items():
-            name = COLOR_ALIASES.get(name, name)
-            merged[name] = merged.get(name, 0.0) + p / len(views)
+            name = aliases.get(name, name)
+            merged[name] = merged.get(name, 0.0) + p / len(vectors)
     return merged
+
+
+def _is_greyscale(frame_rgb, coord):
+    crop = _box_crop(frame_rgb, coord)
+    if crop.size == 0:
+        return True
+    sample = crop[::4, ::4].reshape(-1, 3)
+    return float(np.median(_rgb_to_hsv(sample)[:, 1])) < GRAYSCALE_MAX_SAT
+
+
+def clip_color_probs(frame_rgb, coord, box=None):
+    """{Protect colour: probability} from CLIP zero-shot over the vehicle box (mean of the centre
+    crop and the box padded square), or None when CLIP is off or unavailable, the crop is empty,
+    or the crop is greyscale (IR). box: _clip_box_vectors' result, to reuse its vectors."""
+    if _is_greyscale(frame_rgb, coord):
+        return None
+    box = box or _clip_box_vectors(frame_rgb, coord)
+    if not box:
+        return None
+    return _mean_label_probs(box[0], box[1], CLIP_COLOR_LABELS, CLIP_COLOR_TEMPLATES,
+                             COLOR_ALIASES)
+
+
+def clip_vehicle_type(box):
+    """(Protect vehicleType, confidence 0-100) from CLIP over _clip_box_vectors' result, or None
+    when CLIP is unavailable or no type reaches CLIP_TYPE_MIN."""
+    if not box:
+        return None
+    probs = _mean_label_probs(box[0], box[1], CLIP_TYPE_LABELS, CLIP_TYPE_TEMPLATES,
+                              CLIP_TYPE_LABELS)
+    if not probs:
+        return None
+    name = max(probs, key=probs.get)
+    return (name, int(round(100 * probs[name]))) if probs[name] >= CLIP_TYPE_MIN else None
 
 
 def choose_color(clip_probs, pixel):
@@ -221,16 +261,32 @@ def choose_color(clip_probs, pixel):
 def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
     """{vehicleType?, color?} as {val, confidence}, or None. Confidence is 0-100 as in
     pi-port's descriptor attributes (scale there came from the Protect decompile). A camera
-    vehicleType/color in the ROI wins over the detector label; otherwise colour comes from
-    choose_color (CLIP, with the pixel heuristic as fallback and neutral tiebreak)."""
+    vehicleType/color in the ROI wins over the detector label; otherwise the type comes from
+    CLIP (clip_vehicle_type) and colour from choose_color (CLIP, with the pixel heuristic as
+    fallback and neutral tiebreak). Both share one pair of CLIP box vectors."""
     roi_attrs = roi_attrs or {}
     attrs = {}
     vt = roi_attrs.get("vehicleType") or {}
     vtype = vt.get("val") or VEHICLE_TYPES.get((label or "").strip())
+    color_attr = roi_attrs.get("color") or {}
+    box = None
+    if frame_rgb is not None and (not vtype or (not color_attr.get("val")
+                                                and not _is_greyscale(frame_rgb, coord))):
+        try:
+            box = _clip_box_vectors(frame_rgb, coord)
+        except Exception as e:  # noqa: BLE001 -- keep the rest of the LPR result without CLIP
+            log.warning("CLIP vehicle embedding failed; continuing without it: %r", e)
     if vtype:
         attrs["vehicleType"] = {"val": str(vtype).lower(),
                                 "confidence": vt.get("confidence", 70)}
-    color_attr = roi_attrs.get("color") or {}
+    else:
+        try:
+            clip_type = clip_vehicle_type(box)
+        except Exception as e:  # noqa: BLE001
+            log.warning("CLIP vehicle type failed; continuing without it: %r", e)
+            clip_type = None
+        if clip_type:
+            attrs["vehicleType"] = {"val": clip_type[0], "confidence": clip_type[1]}
     if color_attr.get("val"):
         name = COLOR_ALIASES.get(str(color_attr["val"]).lower(), str(color_attr["val"]).lower())
         if name in PROTECT_COLORS:
@@ -238,7 +294,7 @@ def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
                               "confidence": color_attr.get("confidence", 70)}
     elif frame_rgb is not None:
         try:
-            probs = clip_color_probs(frame_rgb, coord)
+            probs = clip_color_probs(frame_rgb, coord, box)
         except Exception as e:  # noqa: BLE001 -- keep the rest of the LPR result without colour
             log.warning("CLIP colour inference failed; continuing without it: %r", e)
             probs = None
