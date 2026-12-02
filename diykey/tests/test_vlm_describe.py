@@ -323,6 +323,43 @@ class TestAttributes(unittest.TestCase):
                 '["top:hoodie", "topColor:red", "species:species", "bare", "top:hoodie", 7]}\n```')
         self.assertEqual(vd.parse_attribute_reply(text), ["top:hoodie", "topColor:red"])
 
+    def test_placeholder_values_dropped_in_every_namespace(self):
+        valid = ["hairColor:blonde", "facialHair:beard", "accessory:glasses", "top:t-shirt",
+                 "vehicleType:car", "color:gray", "species:dog"]
+        junk = ["hairColor:unknown", "facialHair:None", "accessory:none", "top:N/A",
+                "bodyStyle:unspecified", "color:Unknown", "species:n.a.", "gender:?",
+                "ageRange:not visible", "breed:unclear", "hairLength: unknown "]
+        reply = json.dumps({"description": "d", "labels": junk[:5] + valid + junk[5:]})
+        self.assertEqual(vd.parse_attribute_reply(reply), valid)
+
+    def _parse(self, *labels):
+        return vd.parse_attribute_reply(json.dumps({"description": "d", "labels": list(labels)}))
+
+    def test_closed_lists_keep_in_list_values(self):
+        for key, values in vd.CLOSED_VOCAB.items():
+            for value in values:
+                self.assertEqual(self._parse(f"{key}:{value}"), [f"{key}:{value}"])
+
+    def test_closed_lists_take_protect_spelling(self):
+        self.assertEqual(
+            self._parse("vehicleUse:School Bus", "facialHair:clean-shaven", "VehicleType:SUV",
+                        "hairColor:Blonde", "species: Dog ", "size:LARGE", "collar:True"),
+            ["vehicleUse:schoolbus", "facialHair:cleanshaven", "vehicleType:suv",
+             "hairColor:blonde", "species:dog", "size:large", "collar:true"])
+
+    def test_closed_lists_drop_off_list_values(self):
+        self.assertEqual(self._parse(
+            "vehicleUse:station wagon", "vehicleUse:pickup", "gender:man", "ageRange:30s",
+            "facialHair:shaved", "hairColor:auburn", "hairLength:shoulder", "accessory:backpack",
+            "vehicleType:sedan", "bodyStyle:station wagon", "species:lion", "size:huge",
+            "collar:false", "vehicleUse:delivery"), ["vehicleUse:delivery"])
+
+    def test_open_namespaces_keep_any_value(self):
+        self.assertEqual(self._parse("color:dark_gray", "breed:labrador", "top:t-shirt",
+                                     "vehicleModel:F-150"),
+                         ["color:dark_gray", "breed:labrador", "top:t-shirt",
+                          "vehicleModel:F-150"])
+
     def test_parse_garbage(self):
         for text in (None, "", "no json", "{not json}", '{"labels": "x"}', "[1]"):
             self.assertEqual(vd.parse_attribute_reply(text), [])
@@ -452,7 +489,7 @@ class TestAttributes(unittest.TestCase):
 
     def test_person_attributes_not_filtered(self):
         labels = ["gender:male", "ageRange:adult", "upperClothingColor:red", "carry:box",
-                  "accessory:backpack"]
+                  "accessory:glasses"]
         reply = json.dumps({"description": "d", "labels": labels})
         with mock.patch.dict(os.environ):
             os.environ.pop("DIYKEY_VLM_VEHICLE_DETAIL", None)

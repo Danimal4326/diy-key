@@ -623,19 +623,25 @@ def _has_vehicle(objects):
 _COLOUR_MIN_PX = 16
 
 
-def vehicle_crop_objects(tagger, img_bgr):
-    """thumbnailTags-shaped entries for a still with no tracked objects (a describe frame): the
-    largest vehicle box, tagged with the colour of its own crop as the plate card gets it
-    (lpr: CLIP, pixel heuristic as fallback), or [] when the detector finds no vehicle."""
+def vehicle_crop_objects(tagger, img_bgr, box=None):
+    """thumbnailTags-shaped entries for a still with no tracked objects (a describe frame): one
+    vehicle, tagged with the colour of its own crop as the plate card gets it (lpr: CLIP, pixel
+    heuristic as fallback), or [] when there is no vehicle.
+
+    box: the vehicle's pixel box (x, y, w, h) when the request gives one; else the largest
+    vehicle box the detector finds."""
     import lpr  # only the describe path needs lpr's colour helpers
 
     h, w = img_bgr.shape[:2]
-    boxes = [(bw * bh, score, label, (x, y, bw, bh))
-             for label, score, (x, y, bw, bh) in tagger.detect(img_bgr)
-             if label in lpr.VEHICLE_TYPES]
-    if not boxes:
-        return []
-    _area, score, label, (x, y, bw, bh) = max(boxes)
+    if box is not None:
+        score, label, (x, y, bw, bh) = 1.0, None, box
+    else:
+        boxes = [(bw * bh, score, label, (x, y, bw, bh))
+                 for label, score, (x, y, bw, bh) in tagger.detect(img_bgr)
+                 if label in lpr.VEHICLE_TYPES]
+        if not boxes:
+            return []
+        _area, score, label, (x, y, bw, bh) = max(boxes)
     tags = [{"tag": UMBRELLA["vehicle"], "confScore": round(score, 3)}]
     x0, y0 = max(0, int(x)), max(0, int(y))
     x1, y1 = min(w, int(x + bw)), min(h, int(y + bh))

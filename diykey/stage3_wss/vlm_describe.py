@@ -37,6 +37,8 @@ Backends (DIYKEY_VLM, default "off" so nothing loads unless asked):
 attributes() runs Protect's own describe prompt (deep mode, DIYKEY_DESCRIBE_ATTRS) on any of
 these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds instead of 14.
 Its vehicleBrand/vehicleModel/vehicleYear labels are dropped unless DIYKEY_VLM_VEHICLE_DETAIL=1.
+Placeholder values (unknown, none, n/a, ...) and values off Protect's closed lists (CLOSED_VOCAB)
+are always dropped.
 
 Imports are lazy, so the module costs nothing when off; a missing dependency
 logs once and every call returns None. One inference at a time under a module
@@ -47,6 +49,7 @@ import base64
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -336,6 +339,50 @@ def attr_timeout(env=None):
     return ATTR_TIMEOUT_S
 
 
+# Values a VLM writes when it can't tell, compared without case or punctuation. Protect's
+# sanitizeSessionLabels screens these for vehicleModel only (Protect 7.3.74) and stores the rest,
+# e.g. hairColor:unknown, as session labels.
+_PLACEHOLDER_VALUES = {"", "unknown", "unspecified", "none", "na", "null", "notvisible",
+                       "notapplicable", "unclear", "uncertain", "undetermined", "unsure"}
+# The describe schema's closed lists (DESCRIBE_VOCAB, Protect 7.3.74) for namespaces that
+# sanitizeSessionLabels passes with any value; a small VLM writes off-list values (vehicleUse:
+# pickup). vehicleBrand is left out: the sanitizer accepts brands the schema lacks. The person
+# keys (top, carry, ...) are already mapped through fixed lists by the sanitizer.
+CLOSED_VOCAB = {
+    "gender": ("male", "female"),
+    "ageRange": ("child", "teen", "adult", "senior"),
+    "facialHair": ("beard", "mustache", "goatee", "stubble", "cleanshaven"),
+    "hairColor": ("black", "brown", "blonde", "gray", "white", "red", "dark", "light"),
+    "hairLength": ("bald", "short", "medium", "long"),
+    "accessory": ("glasses", "sunglasses", "mask", "hat", "cap", "beanie", "hood", "helmet"),
+    "vehicleType": ("bike", "motorcycle", "car", "suv", "truck", "van", "bus"),
+    "bodyStyle": ("sedan", "hatchback", "coupe", "wagon", "convertible", "pickup", "minivan"),
+    "vehicleUse": ("delivery", "taxi", "police", "ambulance", "fire", "schoolbus", "transit",
+                   "construction", "tow", "commercial"),
+    "species": ("dog", "cat", "bird", "deer", "horse", "cow", "rabbit", "squirrel", "raccoon",
+                "fox", "skunk", "bear", "coyote", "rodent", "reptile"),
+    "size": ("small", "medium", "large"),
+    "collar": ("true",),
+}
+_CLOSED_KEYS = {k.lower(): k for k in CLOSED_VOCAB}
+
+
+def _ident(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _attribute_label(key, val):
+    """key:val as sent to Protect, or None for a placeholder or a value off a closed list. A
+    closed-list value takes Protect's spelling ("School Bus" -> schoolbus)."""
+    ident = _ident(val)
+    if ident in _PLACEHOLDER_VALUES or ident == _ident(key):
+        return None
+    closed = _CLOSED_KEYS.get(key.lower())
+    if closed:
+        return f"{closed}:{ident}" if ident in CLOSED_VOCAB[closed] else None
+    return f"{key}:{val}"
+
+
 def _parse_attribute_reply(text):
     """(labels, problem): problem says why the reply is not the prompt's JSON, else None."""
     if not text or not text.strip():
@@ -358,10 +405,9 @@ def _parse_attribute_reply(text):
     for label in labels:
         if isinstance(label, str):
             key, sep, val = label.strip().partition(":")
-            if sep and key and val and val.strip().lower() != key.lower():
-                label = f"{key.strip()}:{val.strip()}"
-                if label not in out:
-                    out.append(label)
+            label = _attribute_label(key.strip(), val.strip()) if sep and key.strip() else None
+            if label and label not in out:
+                out.append(label)
     return out, None
 
 

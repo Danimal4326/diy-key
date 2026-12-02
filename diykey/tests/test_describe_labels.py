@@ -123,6 +123,12 @@ class VehicleCropObjectsTest(unittest.TestCase):
         objects = ram_tagger.vehicle_crop_objects(tagger, self.frame)
         self.assertEqual(ram_tagger.object_colour(objects), "white")
 
+    def test_request_box_wins_over_the_largest(self):
+        self.frame[10:30, 10:40] = (0, 0, 200)  # small red car: the request's vehicle
+        tagger = FakeDetector([("car", 0.6, (200, 50, 160, 100))])
+        objects = ram_tagger.vehicle_crop_objects(tagger, self.frame, box=(10, 10, 30, 20))
+        self.assertEqual(ram_tagger.object_colour(objects), "red")
+
     def test_no_vehicle(self):
         tagger = FakeDetector([("person", 0.9, (10, 10, 30, 80)),
                                ("boat", 0.9, (200, 50, 160, 100))])

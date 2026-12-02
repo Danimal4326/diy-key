@@ -789,7 +789,7 @@ class TestDescribePrompts(_StateDirTest):
         self.assertEqual(ucp4_client._describe_prompt_configs(), decoded)
         self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
 
-    def _attrs(self, detections, env="1"):
+    def _attrs(self, detections, env="1", main=None, box=None):
         import numpy as np
         self._call("changeDescribePrompts", self._attr_body())
         tagger = mock.Mock()
@@ -798,7 +798,7 @@ class TestDescribePrompts(_StateDirTest):
         with mock.patch.dict(os.environ, {"DIYKEY_DESCRIBE_ATTRS": env}), \
                 mock.patch.object(ucp4_client.vlm_describe, "attributes",
                                   return_value=["top:hoodie", "carry:box"]) as attrs:
-            return ucp4_client._attribute_labels(tagger, img), attrs
+            return ucp4_client._attribute_labels(tagger, img, main, box), attrs
 
     def test_person_prompt_on_largest_person_crop(self):
         labels, attrs = self._attrs([("car", 0.9, (0, 0, 300, 150)),
@@ -813,6 +813,28 @@ class TestDescribePrompts(_StateDirTest):
     def test_vehicle_prompt_without_person(self):
         _labels, attrs = self._attrs([("truck", 0.9, (10, 10, 100, 50))])
         self.assertEqual(attrs.call_args.args[1], "SYS vehicle")
+
+    _CAR_AND_PERSON = [("car", 0.9, (10, 20, 100, 50)), ("person", 0.9, (200, 40, 40, 100))]
+
+    def test_session_main_object_picks_the_prompt_and_box(self):
+        # A person walking past a vehicle session must not get the person prompt.
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="vehicle")
+        crop, system, _user = attrs.call_args.args
+        self.assertEqual((system, attrs.call_args.kwargs), ("SYS vehicle", {"kind": "vehicle"}))
+        self.assertEqual(crop.shape[:2], (65, 125))  # 100x50 car box + 15 % margin, clipped at 0
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="person")
+        self.assertEqual(attrs.call_args.args[1], "SYS person")
+        self.assertEqual(attrs.call_args.args[0].shape[:2], (130, 52))
+
+    def test_main_object_not_in_frame_gives_no_labels(self):
+        labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], main="vehicle")
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
+
+    def test_request_box_is_cropped_without_the_detector(self):
+        _labels, attrs = self._attrs(self._CAR_AND_PERSON, main="vehicle",
+                                     box=(300.0, 100.0, 60.0, 40.0))
+        self.assertEqual(attrs.call_args.args[0].shape[:2], (52, 78))  # 60x40 + 15 % margin
 
     def test_off_by_default_and_without_prompt(self):
         labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], env="0")
@@ -2347,6 +2369,36 @@ class TestDeepDescribe(_StateDirTest):
         labels, crop = self._labels(self.TASK, tags=["car", "sedan", "person"])
         self.assertNotIn("color:white", labels)
         crop.assert_not_called()
+
+    def test_vehicle_session_frame_and_box_come_from_the_request(self):
+        # Overall middle object is the animal at 2000; the vehicle (main object) is at 3000.
+        task = self._task()
+        task["payload"]["videos"][0]["objects"] = [
+            {"ts": 1500, "objectType": "animal", "coord": [0, 0, 100, 100]},
+            {"ts": 2000, "objectType": "animal", "coord": [0, 0, 100, 100]},
+            {"ts": 3000, "objectType": "vehicle", "coord": [250, 0, 500, 1000]}]
+        with mock.patch.object(ucp4_client.ram_tagger, "vehicle_crop_objects",
+                               return_value=self._WHITE_CAR) as crop, \
+                mock.patch.object(ucp4_client, "_attribute_labels", return_value=[]) as attrs:
+            self._run(task=task, tags=["car"])
+        self.assertEqual(self.extract.call_args.args[2], [3000])
+        box = (1.0, 0.0, 2.0, 4.0)  # coord on the 4x4 frame
+        self.assertEqual(crop.call_args.args[2], box)
+        self.assertEqual(attrs.call_args.args[2:], ("vehicle", box))
+
+    def test_no_request_box_without_object_types(self):
+        with mock.patch.object(ucp4_client, "_attribute_labels", return_value=[]) as attrs:
+            self._run(tags=["car"])
+        self.assertEqual(attrs.call_args.args[2:], (None, None))
+        self.assertEqual(self.extract.call_args.args[2], [3000])
+
+    def test_bad_request_coord_is_no_box(self):
+        import numpy as np
+        img = np.zeros((10, 20, 3), "uint8")
+        for coord in (None, [1, 2], ["x", 0, 1, 1], [0, 0, 0, 5], "abcd"):
+            self.assertIsNone(ucp4_client._request_box(coord, img), coord)
+        self.assertEqual(ucp4_client._request_box([500, 100, 250, 500], img),
+                         (10.0, 1.0, 5.0, 5.0))
 
     def test_crop_colour_replaces_the_vlm_colour(self):
         labels, _crop = self._labels(self._task("vehicle"),
