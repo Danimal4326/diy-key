@@ -2270,11 +2270,12 @@ class TestDeepDescribe(_StateDirTest):
                                     "objects": [{"ts": 2000}, {"ts": 4000}, {"ts": 3000}]}]}}
 
     def _run(self, task=None, text="A person walks.", env=None, tags=None, vec=None,
-             clip="/c.mp4", frame=True, version=None, vlm=True):
+             clip="/c.mp4", frame=True, version=None, vlm=True, detections=()):
         import numpy as np
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         tagger = mock.Mock()
         tagger.tag_frame.return_value = [{"tag": t} for t in tags or []]
+        tagger.detect.return_value = list(detections)
         with mock.patch.dict(os.environ, env or {}), \
                 mock.patch.object(ucp4_client.clip_fetch, "fetch_clip",
                                   mock.Mock(return_value=clip)) as fc, \
@@ -2295,6 +2296,77 @@ class TestDeepDescribe(_StateDirTest):
                                          **({"version": version} if version else {}))
         self.fetch_clip, self.extract = fc, ef
         return post
+
+    def test_vehicle_colour_not_from_frame_tags(self):
+        # The frame's "white sedan" may be a parked car; this frame's car crop is IR (no colour).
+        post = self._run(tags=["car", "white sedan"], detections=[("car", 0.8, (0, 0, 4, 4))])
+        self.assertEqual(post.call_args.kwargs["json"]["labels"], ["vehicleType:car"])
+
+    _WHITE_CAR = [{"tags": [{"tag": "white", "confScore": 0.8},
+                            {"tag": "vehicle", "confScore": 0.9}]}]
+
+    def _task(self, *object_types, images=False):
+        import copy
+        task = copy.deepcopy(self.TASK)
+        objs = [{"ts": 3000, "objectType": t} for t in object_types]
+        if images:
+            task["payload"]["images"] = objs
+            task["payload"]["videos"][0]["objects"] = [{"ts": 3000}]
+        else:
+            task["payload"]["videos"][0]["objects"] = objs
+        return task
+
+    def _labels(self, task, attrs=(), tags=("car", "sedan")):
+        with mock.patch.object(ucp4_client.ram_tagger, "vehicle_crop_objects",
+                               return_value=self._WHITE_CAR) as crop, \
+                mock.patch.object(ucp4_client, "_attribute_labels", return_value=list(attrs)):
+            body = self._run(task=task, tags=list(tags)).call_args.kwargs["json"]
+        return body.get("labels"), crop
+
+    def test_main_object_ranking(self):
+        main = ucp4_client._describe_main_object
+        self.assertEqual(main(self._task("vehicle", "person")["payload"]), "person")
+        self.assertEqual(main(self._task("car", "face")["payload"]), "face")
+        self.assertEqual(main(self._task("animal", "car")["payload"]), "vehicle")
+        self.assertEqual(main(self._task("vehicle", "person", images=True)["payload"]), "person")
+        self.assertIsNone(main(self.TASK["payload"]))
+        self.assertIsNone(main({"videos": [None, {"objects": [None]}], "images": None}))
+
+    def test_crop_colour_only_for_a_vehicle_session(self):
+        labels, crop = self._labels(self._task("vehicle"))
+        self.assertEqual(labels, ["vehicleType:car", "color:white"])
+        for task in (self._task("person", "vehicle"), self._task("vehicle", "face"),
+                     self._task("vehicle", "person", images=True)):
+            labels, crop = self._labels(task, tags=["car", "white sedan", "man"])
+            self.assertFalse(any(x.startswith("color:") for x in labels), labels)
+            crop.assert_not_called()
+
+    def test_crop_colour_without_object_types_follows_the_frame(self):
+        labels, _crop = self._labels(self.TASK)
+        self.assertEqual(labels, ["vehicleType:car", "color:white"])
+        labels, crop = self._labels(self.TASK, tags=["car", "sedan", "person"])
+        self.assertNotIn("color:white", labels)
+        crop.assert_not_called()
+
+    def test_crop_colour_replaces_the_vlm_colour(self):
+        labels, _crop = self._labels(self._task("vehicle"),
+                                     attrs=["bodyStyle:pickup", "color:gray"])
+        self.assertEqual(labels, ["bodyStyle:pickup", "vehicleType:car", "color:white"])
+
+    def test_vlm_colour_kept_without_a_crop_colour(self):
+        labels, _crop = self._labels(self._task("person", "vehicle"),
+                                     attrs=["gender:male", "color:gray"])
+        self.assertIn("color:gray", labels)
+        self.assertEqual(ucp4_client._merge_describe_labels(["vehicleType:car"], ["color:gray"]),
+                         ["color:gray", "vehicleType:car"])
+        self.assertEqual(ucp4_client._merge_describe_labels(None, ["color:gray"]), ["color:gray"])
+
+    def test_merge_keeps_clothing_colours(self):
+        self.assertEqual(ucp4_client._merge_describe_labels(
+            ["color:white", "upperClothingColor:red"],
+            ["Color:gray", "upperClothingColor:blue", "lowerClothingColor:black"]),
+            ["upperClothingColor:blue", "lowerClothingColor:black", "color:white",
+             "upperClothingColor:red"])
 
     def test_describes_middle_object_frame(self):
         # Bare tags are dropped by Protect's sanitizeSessionLabels; only key:value labels go.

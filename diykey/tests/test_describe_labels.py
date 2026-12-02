@@ -4,6 +4,9 @@ sanitizeSessionLabels drops them."""
 import os
 import sys
 import unittest
+import unittest.mock
+
+import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "stage3_wss"))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -47,6 +50,93 @@ class DescribeLabelsTest(unittest.TestCase):
     def test_no_duplicates(self):
         self.assertEqual(ram_tagger.describe_labels(["man", "boy"], {"person"}),
                          ["gender:male"])
+
+
+def _vehicle(*tags):
+    return [{"tags": [{"tag": t, "confScore": 0.8} for t in tags] +
+             [{"tag": "vehicle", "confScore": 0.9}]}]
+
+
+class FakeDetector:
+    def __init__(self, boxes):
+        self.boxes = boxes
+
+    def detect(self, img):
+        return self.boxes
+
+
+class DescribeColourTest(unittest.TestCase):
+    """color:<c> for Protect's session-search colour filter, from the vehicle's own crop."""
+
+    def test_vehicle_crop_colour(self):
+        self.assertEqual(ram_tagger.describe_labels(["car", "sedan"], {"vehicle"},
+                                                    _vehicle("white")),
+                         ["vehicleType:car", "color:white"])
+
+    def test_frame_colour_alone_gives_none(self):
+        tags = ["white", "car", "white sedan"]
+        self.assertEqual(ram_tagger.describe_labels(tags, {"vehicle"}, _vehicle()),
+                         ["vehicleType:car"])
+        self.assertEqual(ram_tagger.describe_labels(tags, {"vehicle"}, []),
+                         ["vehicleType:car"])
+
+    def test_crop_colour_wins_over_frame(self):
+        self.assertEqual(ram_tagger.describe_labels(["white sedan"], {"vehicle"},
+                                                    _vehicle("red")),
+                         ["vehicleType:car", "color:red"])
+
+    def test_protect_colour_names(self):
+        for ours, protect in (("grey", "gray"), ("gray", "gray"), ("silver", "gray"),
+                              ("beige", "brown"), ("gold", "yellow"), ("white", "white")):
+            self.assertEqual(ram_tagger.describe_labels([], {"vehicle"}, _vehicle(ours)),
+                             [f"color:{protect}"], ours)
+        self.assertEqual(ram_tagger.describe_labels([], {"vehicle"}, _vehicle("grey van")),
+                         ["color:gray"])
+        self.assertIsNone(ram_tagger.session_colour("teal"))
+
+    def test_person_only_unchanged(self):
+        tags = ["man", "red shirt", "grey pant", "backpack", "white"]
+        self.assertEqual(ram_tagger.describe_labels(tags, {"person"}, []),
+                         ram_tagger.describe_labels(tags, {"person"}))
+        self.assertNotIn("color:white", ram_tagger.describe_labels(tags, {"person"}, []))
+
+
+@unittest.mock.patch.dict(os.environ, {"DIYKEY_CLIP": "0"})
+class VehicleCropObjectsTest(unittest.TestCase):
+    def setUp(self):
+        self.frame = np.zeros((200, 400, 3), np.uint8)
+        self.frame[:] = (40, 160, 40)  # green background, so the frame is not IR
+        self.frame[50:150, 200:360] = 245  # white car
+
+    def test_white_car(self):
+        tagger = FakeDetector([("person", 0.9, (10, 10, 30, 80)),
+                               ("car", 0.8, (200, 50, 160, 100))])
+        objects = ram_tagger.vehicle_crop_objects(tagger, self.frame)
+        self.assertEqual(ram_tagger.object_colour(objects), "white")
+        self.assertEqual(ram_tagger.describe_labels(["car", "sedan"], {"vehicle"}, objects),
+                         ["vehicleType:car", "color:white"])
+
+    def test_largest_vehicle(self):
+        self.frame[10:30, 10:40] = (0, 0, 200)  # small red car
+        tagger = FakeDetector([("car", 0.9, (10, 10, 30, 20)),
+                               ("car", 0.6, (200, 50, 160, 100))])
+        objects = ram_tagger.vehicle_crop_objects(tagger, self.frame)
+        self.assertEqual(ram_tagger.object_colour(objects), "white")
+
+    def test_no_vehicle(self):
+        tagger = FakeDetector([("person", 0.9, (10, 10, 30, 80)),
+                               ("boat", 0.9, (200, 50, 160, 100))])
+        self.assertEqual(ram_tagger.vehicle_crop_objects(tagger, self.frame), [])
+
+    def test_ir_frame_has_no_colour(self):
+        tagger = FakeDetector([("car", 0.8, (200, 50, 160, 100))])
+        grey = np.full((200, 400, 3), 90, np.uint8)
+        grey[50:150, 200:360] = 200
+        objects = ram_tagger.vehicle_crop_objects(tagger, grey)
+        self.assertEqual(len(objects), 1)
+        self.assertIsNone(ram_tagger.object_colour(objects))
+        self.assertEqual(ram_tagger.describe_labels(["white sedan"], {"vehicle"}, objects),
+                         ["vehicleType:car"])
 
 
 if __name__ == "__main__":

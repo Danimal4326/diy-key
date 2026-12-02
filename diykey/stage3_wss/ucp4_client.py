@@ -2109,11 +2109,31 @@ def _describe_frame(console_host, mac_nosep, payload):
     return img
 
 
-def _describe_labels(img):
+# Protect labels a session by its main object, ranked person > face > vehicle > animal
+# (pickPrimaryRepresentative, Protect 7.3.74).
+_MAIN_OBJECT_RANK = ("person", "face", "vehicle", "animal")
+
+
+def _describe_main_object(payload):
+    """The family Protect ranks first among the describe request's objects (videos[].objects[],
+    images[]), or None when none carries an objectType."""
+    entries = [o for video in payload.get("videos") or [] if isinstance(video, dict)
+               for o in video.get("objects") or []]
+    entries += payload.get("images") or []
+    types = {ram_tagger.normalise_object_type(o.get("objectType"))
+             for o in entries if isinstance(o, dict)}
+    return next((t for t in _MAIN_OBJECT_RANK if t in types), None)
+
+
+def _describe_labels(img, main_object=None):
     """Protect key:value attribute labels (gender:male, upperClothingColor:red,
     vehicleType:car, species:dog, ...) from the frame's ram_tagger tags when DIYKEY_RAM_MODEL
     loads, else None. Bare tags are not sent: sanitizeSessionLabels drops any label without
-    a known "key:" (see ram_tagger.describe_labels)."""
+    a known "key:" (see ram_tagger.describe_labels).
+
+    main_object: _describe_main_object of the request. A color: label (from the vehicle's own
+    crop) is added only when that is a vehicle; with None, when the frame's tags have a vehicle
+    and no person."""
     tagger = _get_tagger()
     if not tagger:
         return None
@@ -2122,11 +2142,29 @@ def _describe_labels(img):
         families = {ram_tagger.normalise_object_type(t) for t in tags}
         families |= {fam for fam, members in ram_tagger.FAMILY.items()
                      if any(t in members for t in tags)}
-        labels = ram_tagger.describe_labels(tags, families)
+        if main_object is None:
+            main_object = next((f for f in _MAIN_OBJECT_RANK if f in families), None)
+        # [] rather than None: the frame's tags must not give the colour either.
+        objects = (ram_tagger.vehicle_crop_objects(tagger, img) if main_object == "vehicle"
+                   else [])
+        labels = ram_tagger.describe_labels(tags, families, objects)
     except Exception as e:  # noqa: BLE001 -- labels are optional
         log.warning("describe: tagging failed: %r", e)
         return None
     return labels or None
+
+
+def _merge_describe_labels(tag_labels, attrs):
+    """The VLM's attribute labels first, then the tagger's not already there. A tagger color:
+    comes from the vehicle's own crop and replaces every VLM color:, so the session keeps one
+    colour."""
+    def is_colour(label):
+        return label.partition(":")[0].strip().lower() == "color"
+
+    tag_labels, attrs = tag_labels or [], attrs or []
+    if any(is_colour(x) for x in tag_labels):
+        attrs = [x for x in attrs if not is_colour(x)]
+    return attrs + [x for x in tag_labels if x not in attrs]
 
 
 def _describe_failed(payload, reason):
@@ -2184,10 +2222,9 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
                                               else "no description")
         else:
             body["description"] = text
-            labels = _describe_labels(img)
-            attrs = _attribute_labels(_get_tagger(), img)
-            if attrs:
-                labels = attrs + [x for x in labels or [] if x not in attrs]
+            labels = _merge_describe_labels(
+                _describe_labels(img, _describe_main_object(payload)),
+                _attribute_labels(_get_tagger(), img))
             if labels:
                 body["labels"] = labels
             vec = _desc_embedding(text)

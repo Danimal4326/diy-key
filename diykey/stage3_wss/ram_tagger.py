@@ -333,9 +333,25 @@ DESCRIBE_SPECIES = {"dog", "cat", "bird", "deer", "horse", "cow", "rabbit", "squ
                     "raccoon", "fox", "skunk", "bear", "coyote", "rodent", "reptile"}
 
 
-def describe_labels(tags, families=()):
+# Protect's sanitizeSessionLabels keeps color:<c> only for its LABEL_COLORS (gray, not grey) and
+# folds these into them; the session search's colour filter looks labels up by that name.
+_SESSION_COLOUR_ALIASES = {"grey": "gray", "silver": "gray", "beige": "brown", "gold": "yellow"}
+
+
+def session_colour(name):
+    """Protect's session-label colour for one of COLOURS, or None."""
+    name = _SESSION_COLOUR_ALIASES.get(name, name)
+    return name if name in _LABEL_COLOURS - {"grey"} else None
+
+
+def describe_labels(tags, families=(), objects=None):
     """Protect key:value labels for a frame's tags. families: the Protect object families
-    (person/vehicle/animal) the detector found in the frame."""
+    (person/vehicle/animal) the detector found in the frame.
+
+    objects: thumbnailTags-shaped entries for the frame's objects (vehicle_crop_objects), or
+    None. When given, the color: label comes from a vehicle's own crop (object_colour) and
+    never from the frame's tags: RAM++ on a whole frame gives a parked car's colour to a
+    passing one."""
     out = []
     for tag in tags:
         tag = str(tag).lower()
@@ -358,13 +374,16 @@ def describe_labels(tags, families=()):
             found.append("gender:female")
         if "vehicle" in families and noun in _VEHICLE_TYPES:
             found.append(f"vehicleType:{_VEHICLE_TYPES[noun]}")
-            if colour:
+            if colour and objects is None:
                 found.append(f"color:{colour}")
         if "person" in families and noun in _PACKAGE_TAGS:
             found.append("carrying:package")
         if "animal" in families and noun in DESCRIBE_SPECIES:
             found.append(f"species:{noun}")
         out.extend(x for x in found if x not in out)
+    colour = session_colour(object_colour(objects)) if objects else None
+    if colour and f"color:{colour}" not in out:
+        out.append(f"color:{colour}")
     return out
 
 # Protect names a class by family (personMeta/vehicleMeta) or by the concrete objectType of a
@@ -598,6 +617,40 @@ def object_colour(objects):
 
 def _has_vehicle(objects):
     return any(t["tag"] == UMBRELLA["vehicle"] for o in objects or () for t in o.get("tags") or ())
+
+
+# Below this, lpr skips CLIP and only the pixel heuristic would name the colour.
+_COLOUR_MIN_PX = 16
+
+
+def vehicle_crop_objects(tagger, img_bgr):
+    """thumbnailTags-shaped entries for a still with no tracked objects (a describe frame): the
+    largest vehicle box, tagged with the colour of its own crop as the plate card gets it
+    (lpr: CLIP, pixel heuristic as fallback), or [] when the detector finds no vehicle."""
+    import lpr  # only the describe path needs lpr's colour helpers
+
+    h, w = img_bgr.shape[:2]
+    boxes = [(bw * bh, score, label, (x, y, bw, bh))
+             for label, score, (x, y, bw, bh) in tagger.detect(img_bgr)
+             if label in lpr.VEHICLE_TYPES]
+    if not boxes:
+        return []
+    _area, score, label, (x, y, bw, bh) = max(boxes)
+    tags = [{"tag": UMBRELLA["vehicle"], "confScore": round(score, 3)}]
+    x0, y0 = max(0, int(x)), max(0, int(y))
+    x1, y1 = min(w, int(x + bw)), min(h, int(y + bh))
+    crop = img_bgr[y0:y1, x0:x1]
+    # An IR frame has no paint colour; the pixel heuristic would call every car gray or white.
+    # Checked on the frame, as a white or gray car's own crop is nearly greyscale by day.
+    if min(crop.shape[:2]) >= _COLOUR_MIN_PX and not is_greyscale(img_bgr):
+        coord = [x0 * lpr.COORD_END / w, y0 * lpr.COORD_END / h,
+                 (x1 - x0) * lpr.COORD_END / w, (y1 - y0) * lpr.COORD_END / h]
+        attrs = lpr.vehicle_attributes(label, img_bgr[..., ::-1], coord) or {}
+        colour = attrs.get("color")
+        if colour:
+            tags.insert(0, {"tag": colour["val"],
+                            "confScore": round(colour["confidence"] / 100, 3)})
+    return [{"tags": tags}]
 
 
 def describe(tags, objects=None):
