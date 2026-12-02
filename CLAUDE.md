@@ -104,6 +104,18 @@ only: no vendor code or binaries in the repo, no console modification.
   reconnect reporting the new version. Release builds are listed at
   `https://fw-update.ui.com/api/firmware?filter=eq~~product~~AI-Key&filter=eq~~platform~~OrinNX256`.
 - **Retroactive processing** is one-shot per AI Key record (starts only from `not_started`).
+- **Face Enhance needs `faceEnhanceSettings.allCameras: true`** (Protect bug). The task start calls
+  `pickTargetAiProcessor([FACE_ENHANCE])` without a camera id, while other features pass one
+  (`pickTargetAiProcessor([SPEECH_TO_TEXT], cameraId)`). `findPreferenceAiProcessor` keeps a key
+  only if `allCameras || (camera && cameras.includes(camera))`, so with a camera list every
+  Enhance is dropped. The route still answers 200, and the drop is logged at debug level only.
+  Confirmed live: with `allCameras: true`, `enhanceImage` reaches the key. The UI has no picker
+  for it; set it with `PATCH /api/nvr` `aiFeatureSettings`. User-facing note: `docs/features.md`.
+- **Second Stage Verification is per camera**: Protect sends `RequestAI second_verifier_mlabel`
+  only for a camera on the AI Key's reverification list (all cameras, or the camera listed) and
+  silently skips any other. Confirmed live (7.3.74): UniFi cameras trigger it, people were
+  confirmed with a small confidence bump. Protect overwrites the detection's type/confidence
+  with the verdict (`saveReverification`) and never deletes it.
 
 ## Traps
 
