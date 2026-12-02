@@ -385,7 +385,7 @@ class ProviderChoiceTest(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             if value is None:
                 os.environ.pop(fe.ENV_PROVIDER, None)
-            return fe._providers("/m/gfpgan_1.4.onnx", avail or self.BOTH)
+            return fe._providers("/m/gfpgan_1.3.onnx", avail or self.BOTH)
 
     def test_default_is_unchanged_coreml_then_cpu(self):
         self.assertEqual(self._provs(None), self.BOTH)

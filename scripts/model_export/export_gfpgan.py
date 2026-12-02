@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Build gfpgan_1.4.onnx, the face restorer diy-key loads from DIYKEY_FACE_ENHANCE_MODEL
+"""Build gfpgan_1.3.onnx, the face restorer diy-key loads from DIYKEY_FACE_ENHANCE_MODEL
 (Protect's Faces-page Enhance, ucp4 enhanceImage; diykey/stage3_wss/face_enhance.py).
 
 GFPGAN (TencentARC/GFPGAN, Apache-2.0) publishes PyTorch weights only; the ONNX copies passed
-around come without a recipe. v1.4 is the "clean" architecture (GFPGANv1Clean: a StyleGAN2
+around come without a recipe. v1.3 is the "clean" architecture (GFPGANv1Clean: a StyleGAN2
 decoder without NVIDIA's compiled CUDA ops), built with the arguments GFPGANer uses for
 arch='clean' (gfpgan/utils.py). Only the two clean arch files are imported from the checkout at
 tag v1.3.8. basicsr, which they import from, is replaced by the two names they use: a registry
@@ -28,7 +28,7 @@ Two runs on 2026-11-30, with work folders at different paths, gave byte-identica
 
   python export_gfpgan.py <work-dir> <out-dir>
 
-Writes gfpgan_1.4.onnx (~342 MB) and GFPGAN-LICENSE. Needs git and the packages in
+Writes gfpgan_1.3.onnx (~342 MB) and GFPGAN-LICENSE. Needs git and the packages in
 requirements.txt beside this script (see README.md).
 """
 import argparse
@@ -51,8 +51,9 @@ from _common import checkout, fetch, strip_stack_traces
 
 REPO = "https://github.com/TencentARC/GFPGAN.git"
 REF = "2eac2033893ca7f427f4035d80fe95b92649ac56"  # tag v1.3.8
-WEIGHTS = "https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.pth"
-WEIGHTS_SHA256 = "e2cd4703ab14f4d01fd1383a8a8b266f9a5833dacee8e6a79d3bf21a1b6be5ad"
+# v1.3 rather than the newer v1.4: on small, low-quality face crops it invents less detail.
+WEIGHTS = "https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.3.pth"
+WEIGHTS_SHA256 = "c953a88f2727c85c3d9ae72e2bd4846bbaf59fe6972ad94130e23e7017524a70"
 SIZE = 512
 MAX_DIFF = 1e-4  # largest |onnx - torch| on the [-1, 1] output
 MIN_PSNR = 80.0  # dB, after face_enhance's rounding to 8 bits
@@ -176,11 +177,11 @@ def main():
 
     os.makedirs(args.work_dir, exist_ok=True)
     src = checkout(REPO, REF, os.path.join(args.work_dir, "GFPGAN"))
-    weights = fetch(WEIGHTS, os.path.join(args.work_dir, "GFPGANv1.4.pth"), WEIGHTS_SHA256)
+    weights = fetch(WEIGHTS, os.path.join(args.work_dir, "GFPGANv1.3.pth"), WEIGHTS_SHA256)
 
     torch.manual_seed(0)
     model, eps = build_torch(src, weights)
-    built = os.path.join(args.work_dir, "gfpgan_1.4.onnx")
+    built = os.path.join(args.work_dir, "gfpgan_1.3.onnx")
     # optimize=False: onnxscript's optimiser drops the demodulation eps, and OpenVINO's GPU
     # plugin then returns NaN for the whole image (keeps_demod_eps refuses that graph).
     torch.onnx.export(model, (torch.zeros(1, 3, SIZE, SIZE),), built, input_names=["input"],
@@ -193,7 +194,7 @@ def main():
         sys.exit("export does not match the original model; nothing written")
 
     os.makedirs(args.out_dir, exist_ok=True)
-    dest = os.path.join(args.out_dir, "gfpgan_1.4.onnx")
+    dest = os.path.join(args.out_dir, "gfpgan_1.3.onnx")
     shutil.move(built, dest)
     shutil.copyfile(os.path.join(src, "LICENSE"), os.path.join(args.out_dir, "GFPGAN-LICENSE"))
     print(f"wrote {dest} ({os.path.getsize(dest) // 2**20} MB) and GFPGAN-LICENSE")

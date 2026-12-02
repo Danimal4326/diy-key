@@ -132,7 +132,7 @@ Every model, its setting and how to get it without Docker: [models.md](models.md
 | RAM++ | `DIYKEY_WITH_RAM_PLUS=1` | 1.85 GB | `DIYKEY_RAM_PLUS_MODEL` | as the detector |
 | CLIP ViT-L/14, OpenVINO IR (Find Anything) | on; `DIYKEY_WITH_CLIP=0` leaves it out | 860 MB, plus 220 MB for OpenVINO and Pillow in the CPU image | `DIYKEY_CLIP_MODEL`, `DIYKEY_CLIP_DEVICE` | OpenVINO `CPU` (default) / `GPU` |
 | OSNet-AIN x1.0, ONNX (person re-ID) | always | 9.5 MB | `DIYKEY_REID_MODEL`, `DIYKEY_REID_DEVICE` | onnxruntime (default) / OpenVINO `CPU-OV` (default with `compose.igpu.yaml`) or `GPU` |
-| GFPGAN v1.4, ONNX (Faces-page Enhance) | `DIYKEY_WITH_FACE_ENHANCE=1` | 342 MB | `DIYKEY_FACE_ENHANCE_MODEL`, `DIYKEY_FACE_ENHANCE` | onnxruntime CPU only |
+| GFPGAN v1.3, ONNX (Faces-page Enhance) | `DIYKEY_WITH_FACE_ENHANCE=1` | 342 MB | `DIYKEY_FACE_ENHANCE_MODEL`, `DIYKEY_FACE_ENHANCE` | onnxruntime CPU only |
 | OWLv2 B/16, ONNX (package detection) | `DIYKEY_WITH_PACKAGE=1` | 343 MB | `DIYKEY_PACKAGE_MODEL`, `DIYKEY_PACKAGE_CAMERAS`, `DIYKEY_PACKAGE_DEVICE` | onnxruntime (default) / OpenVINO `CPU-OV` or `GPU` |
 
 `diykey.env.example` sets the paths of the models that are always built in. Each model has its

@@ -7,7 +7,7 @@ no size limit (dispatchEnhanceImageTaskForObject, saveEnhancedImageForObject, Pr
 The AI Key firmware never fails the task: it uploads the original when enhancement produces
 nothing, so ``enhance()`` always returns JPEG bytes, the input unchanged on failure.
 
-Model: GFPGAN v1.4 (TencentARC, Apache-2.0), exported by scripts/model_export/export_gfpgan.py:
+Model: GFPGAN v1.3 (TencentARC, Apache-2.0), exported by scripts/model_export/export_gfpgan.py:
 1x3x512x512 float32 RGB in [-1, 1] in and out. DIYKEY_FACE_ENHANCE_MODEL points at the .onnx;
 unset or missing means pass-through. Do NOT swap in CodeFormer (S-Lab License) or GPEN
 (non-commercial weights): neither can ship alongside this AGPL project.
