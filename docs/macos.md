@@ -1,8 +1,8 @@
 # DIY-Key on macOS (Protect 7.3)
 
-How to build, configure and run DIY-Key as an AI Key on a Mac, as developed on the `MacOS`
-branch against UniFi Protect 7.3.70 on a UCG-Max. One Mac can run several instances; each is an
-AI Key with its own IP address, identity, state and PostgreSQL.
+How to build, configure and run DIY-Key as an AI Key on a Mac with UniFi Protect 7.3.70. One
+Mac can run several instances; each is an AI Key with its own IP address, identity, state and
+PostgreSQL.
 
 ## What it does
 
@@ -11,10 +11,10 @@ AI Key with its own IP address, identity, state and PostgreSQL.
 | Adoption, settings sync, firmware state | ✅ | `getInfo` advertises the AI Key feature flags (person re-ID, face, LPR, RAM, …) |
 | Basic Understanding (`recognizeKeyFrames`) | ✅ | Clip fetched as MP4, frames tagged by a COCO ONNX detector, per-object CLIP embeddings |
 | Retroactive processing | ✅ | Image tasks (`multipleImages`); one-shot per adoption |
-| Second Stage Verification (`RequestAI`) | ✅ (offline-tested) | Box (0–1000 `[x,y,w,h]`) matched against the detector |
+| Second Stage Verification (`RequestAI`) | ✅ | Box (0–1000 `[x,y,w,h]`) matched against the detector. Protect sends it only for cameras on the AI Key's reverification list |
 | Find Anything (typed search) | ✅ | The AI Key's nl-search WebSocket; CLIP ViT-L/14 text/image embeddings |
 | Firmware update | Simulated | Real file stored, version pinned, nothing installed |
-| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See the settings table below; each is off until its `DIYKEY_*` key is set |
+| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See the settings table below; each needs its model, and the VLM its `DIYKEY_VLM` backend |
 | Speech-to-text | ✅ (server needed) | `DIYKEY_STT=openai` and a Whisper server with an OpenAI-compatible transcription endpoint; off by default |
 
 ## Prerequisites
@@ -40,7 +40,7 @@ python3 -m venv venv
 venv/bin/pip install -r diykey/requirements.txt
 # Then only the optional stacks you use: requirements-clip.txt, requirements-lpr.txt,
 # requirements-vlm.txt.
-venv/bin/python -m unittest discover -s diykey/tests   # 482 tests; model-dep tests skip if not installed
+venv/bin/python -m unittest discover -s diykey/tests   # tests that need a model skip if it isn't installed
 ```
 
 ## Configure an instance
@@ -79,19 +79,19 @@ restart           touch to restart DIY-Key
 | `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
 | `DIYKEY_CLIP=1` | CLIP ViT-L/14 embeddings: per-object rows for search, query embeddings |
 | `DIYKEY_CLIP_MODEL` | Directory with the OpenVINO export of the same CLIP (`manifest.json`, `clip-vit-l-14-{image,text}.xml/.bin`, `bpe_simple_vocab_16e6.txt.gz`): runs CLIP without torch and turns it on unless `DIYKEY_CLIP` is off. Needs `requirements-clip-openvino.txt` |
-| `DIYKEY_CLIP_DEVICE` | OpenVINO device for `DIYKEY_CLIP_MODEL`: `CPU` (default) or `GPU` (Intel iGPU, low queue priority; falls back to CPU). `DIYKEY_CLIP_FP16=1` runs the GPU in f16 (~2.7x faster, <= 0.7 similarity points) |
+| `DIYKEY_CLIP_DEVICE` | OpenVINO device for `DIYKEY_CLIP_MODEL`: `CPU` (default) or `GPU` (Intel iGPU, low queue priority; falls back to CPU). `DIYKEY_CLIP_FP16=1` runs the GPU in f16: much faster, with search scores off by less than a point |
 | `DIYKEY_FACE`, `DIYKEY_LPR`, `DIYKEY_FACE_ENHANCE` | Advertise face recognition, licence plates, face enhancement (on by default; `0` hides the capability) |
 | `DIYKEY_VLM` | AI summary backend, `mlx`, `transformers` or `openai` (a VLM behind an OpenAI-compatible chat-completions endpoint); unset, `off` or `0` = not advertised |
 | `DIYKEY_VLM_MODEL` | AI summary model: an mlx-community repo (`mlx`), a local InternVL2-style checkpoint path (`transformers`), or the model name the server expects (`openai`) |
 | `DIYKEY_VLM_URL` | `openai` only: the full chat-completions URL, e.g. `http://127.0.0.1:8000/v3/chat/completions` (OpenVINO Model Server; most other servers use `/v1/chat/completions`). 14 s timeout for a summary |
-| `DIYKEY_DESCRIBE_ATTRS` | `1` to answer Protect's own describe prompts (`changeDescribePrompts`) with the VLM in deep mode, on the frame's main person/vehicle/animal crop, adding attribute labels such as carry, mobility, ageRange, bodyStyle, vehicleUse. Works with every `DIYKEY_VLM` backend (`mlx`, `transformers`, `openai`). Default off; a warning at start says when `DIYKEY_VLM` can't run it, and one per describe when the reply isn't usable JSON |
+| `DIYKEY_DESCRIBE_ATTRS` | `1` to answer Protect's own describe prompts (`changeDescribePrompts`) with the VLM in deep mode, on the crop of the session's main object (person, then vehicle, then animal, as Protect ranks them), adding attribute labels such as carry, mobility, ageRange, bodyStyle, vehicleUse. Placeholder answers (unknown, none) and values outside Protect's lists are dropped. Works with every `DIYKEY_VLM` backend (`mlx`, `transformers`, `openai`). Each description takes a few seconds longer; Protect still accepts it. Default off; a warning at start says when `DIYKEY_VLM` can't run it, and one per describe when the reply isn't usable JSON |
 | `DIYKEY_VLM_ATTR_TIMEOUT` | `openai` only: seconds a describe-prompt request may take (default 20; summaries keep 14). These replies are longer than a summary, and the summary and the labels share Protect's 30 s describe limit, so keep it under about 25 |
 | `DIYKEY_VLM_VEHICLE_DETAIL` | With `DIYKEY_DESCRIBE_ATTRS`: `1` to also keep the VLM's vehicle brand, model and year labels (`vehicleBrand`, `vehicleModel`, `vehicleYear`). Default off: a small VLM (around 2B) often gets them wrong, which puts wrong answers in search. Turn it on only with a model that reads them reliably. Vehicle type, colour, body style and use, and every person attribute, are always kept |
 | `DIYKEY_STT` | Speech to text: `openai` sends each speech event's audio (16 kHz mono WAV) to a transcription server and posts the lines to Protect; unset, `off` or `0` = refused and not advertised. It writes what people say near the cameras into the console's database |
 | `DIYKEY_STT_URL`, `DIYKEY_STT_MODEL` | The server's full transcription URL, e.g. `http://127.0.0.1:8001/v3/audio/transcriptions` (OpenVINO Model Server; most others `/v1/audio/transcriptions`), and the model name it expects. 300 s timeout |
 | `DIYKEY_STT_CAMERAS` | Comma-separated Protect camera ids that may be transcribed; any other camera's task is refused before its audio is fetched. Unset = every camera Protect sends |
 | `DIYKEY_STT_LANGUAGE` | ISO 639-1 code (`en`, `de`, ...) passed to the server; unset = the model detects the language |
-| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and, with `DIYKEY_E5_MODEL`, the description's e5 vector (`descEmbedding`). `getInfo` reports `aiMode: deep` only when this is on. `:7445/generate-embeddings` tasks get the 512-d OSNet vector per person crop (`smartDetectSessionObjects.reidEmbedding` is `vector(512)`) when `DIYKEY_REID_MODEL` is set, and are answered as failed without it |
+| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) offers Deep Understanding to Protect. When it is on for the NVR, Protect turns RAM off on this key and asks it for descriptions instead; the key replies with a VLM description of a representative frame, `key:value` labels from the RAM tagger if `DIYKEY_RAM_MODEL` is set (gender, clothing colour, vehicle type, species, ... for the session's main object), and, with `DIYKEY_E5_MODEL`, the description's vector for Deep Analysis search. A vehicle session also gets a `color:` label from the vehicle's own crop (none at night), so a colour search such as "a white car" keeps to white cars. Deep mode's person re-ID tasks need `DIYKEY_REID_MODEL` and fail without it |
 | `DIYKEY_E5_MODEL` | Folder with multilingual-e5-small (`.onnx` + `tokenizer.json`, from `docker/fetch-session-search.sh`): the 384-d vectors Deep Analysis search uses for searches and descriptions. Unset = off (`DIYKEY_E5=1` alone only logs a warning). `DIYKEY_DESC_EMBED=0` keeps them off descriptions; `DIYKEY_E5_DEVICE` as in [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_RERANK_MODEL` | Folder with the reranker (ms-marco-MiniLM-L6-v2) that Protect's `rerank()` calls on `127.0.0.1:8123`; the first instance on the Mac to start serves all of them. Session search also needs PostgreSQL extensions that have no macOS packages (see Notes). `DIYKEY_RERANK_MIDPOINT`, `DIYKEY_RERANK_TEMPERATURE`, `DIYKEY_RERANK_DEVICE`: [models.md](models.md#deep-analysis-search) |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
@@ -101,11 +101,12 @@ restart           touch to restart DIY-Key
 | `DIYKEY_LPR_THRESH`, `DIYKEY_LPR_MIN_PX` | Plate-detector score floor (default 0.5) and minimum plate width in pixels (60) |
 | `DIYKEY_LPR_OCR_MIN` | Lowest per-character OCR confidence a plate may have before it is dropped (default 0.4); stops unreadable plates (IR flare, blur) being sent |
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
+| `DIYKEY_FACE_MAX_ALIGN_RMS`, `DIYKEY_FACE_MAX_LANDMARK_ERR`, `DIYKEY_FACE_MIN_SHARPNESS` | Face quality gates: a face whose landmarks sit further from a frontal face than this, in pixels, on average (default 12) or at any one point (default 20) is not sent, nor one less sharp than 20 (`0` turns the sharpness gate off). The defaults drop profiles and keep three-quarter views; raise the first two to keep more side views |
 | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17: person re-ID vectors and tap-to-find. The `.pth` checkpoint runs with torch (Apple GPU); an `.onnx` from `scripts/model_export/export_osnet.py` runs with onnxruntime on the CPU, no torch |
 | `DIYKEY_REID_DEVICE` | With an `.onnx` re-ID model: `GPU` (Intel GPU) or `CPU-OV` runs it with OpenVINO in f32 (needs the `openvino` package); unset = onnxruntime, also the fallback if OpenVINO or the device is missing |
 | `DIYKEY_PACKAGE_MODEL` | OWLv2 ONNX from `scripts/model_export/export_owlv2.py`: adds a package detection (tile, search row, AI Trigger "package") to events of the cameras in `DIYKEY_PACKAGE_CAMERAS`, once per delivery. Not Protect's own Package detection. Unset = off; see [docker.md](docker.md#package-detection) |
 | `DIYKEY_PACKAGE_CAMERAS` | Comma-separated Protect camera ids package detection runs on; unset = none |
-| `DIYKEY_PACKAGE_MIN`, `DIYKEY_PACKAGE_FRAMES` | Detector score a parcel needs (default 0.25; 0.1 more without RAM++) and how many of the event's last key frames are searched (default 2, about 1.4 s each on 8 CPU threads) |
+| `DIYKEY_PACKAGE_MIN`, `DIYKEY_PACKAGE_FRAMES` | Detector score a parcel needs (default 0.25; 0.1 more without RAM++) and how many of the event's last key frames are searched (default 2, a second or more each on the CPU) |
 | `DIYKEY_PACKAGE_DEVICE` | `CPU-OV` or `GPU` runs the package model with OpenVINO (needs the `openvino` package); unset = onnxruntime on the CPU |
 | `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
 | `DIYKEY_PREFETCH_WORKERS` | Threads that download each event's clip and grab its frames as soon as the task arrives (default 2, `0` = off, download on the task worker). The task worker then only runs the models, so a slow download doesn't hold up the next event. In the timing line, `clip=`/`frames=` are then the prefetch times and `fetchwait=` is what the worker still waited |

@@ -114,7 +114,15 @@ database, or as the `postgres` superuser (`pg_superuser.secret` is then only the
 superuser's password, which the image requires). The file lives outside the data volume, so
 after changing `DIYKEY_CONSOLE_HOST` a `docker compose up -d` applies it.
 
-The console does not check the server certificate (confirmed live), so a self-signed one
+Each time the key connects to the console, diykey checks this access: that the rule admits the
+console it is connecting to, that PostgreSQL listens on the key's address, and a few minutes
+later that Protect has opened a session. It does not rewrite the file in Docker. The log shows
+`PostgreSQL access: console <address> admitted`, then `Protect opened N session(s)`; if Protect
+never logs in, a warning says so and quotes PostgreSQL's refusals. Without that login Protect
+keeps the key's results out of search, so a console that moved to another address needs
+`DIYKEY_CONSOLE_HOST` changed and `docker compose up -d`.
+
+The console does not check the server certificate, so a self-signed one
 (`CN=diy-key`, 10 years) is made the first time the container starts, and again if the
 container is recreated. To use your own, put `server.crt` and `server.key` in `docker/pg-ssl/`
 (or the folder named by `DIYKEY_PG_SSL_DIR` in `.env`); they are copied in on every start.
@@ -159,11 +167,18 @@ A device that cannot be opened falls back to the CPU, with a warning in the log.
 hides it too.
 
 **Face enhancement** is opt-in: GFPGAN is ~340 MB and runs only when someone clicks Enhance on
-the Faces page (0.4 to 1.3 s per face on the CPU). After building it in, remove
+the Faces page (about a second per face on the CPU). After building it in, remove
 `DIYKEY_FACE_ENHANCE=0` from `diykey.env` and uncomment `DIYKEY_FACE_ENHANCE_MODEL`. Its
 `GFPGAN-LICENSE` sits next to the model. The enhanced face comes back twice the size of
 Protect's crop; `DIYKEY_FACE_ENHANCE_SCALE` (1 to 4) changes that. A crop in which no face can
-be found goes back unchanged.
+be found goes back unchanged. `DIYKEY_IDLE_UNLOAD_MIN=<minutes>` frees GFPGAN's memory after it
+sits unused that long; the next Enhance loads it again in seconds.
+
+GFPGAN's code is Apache-2.0, but its weights were trained on
+[FFHQ](https://github.com/NVlabs/ffhq-dataset), which NVIDIA licenses under CC BY-NC-SA 4.0
+(non-commercial use only). Whether that licence carries over to the weights is unsettled.
+Building GFPGAN in is your choice and meant for non-commercial use; don't publish an image built
+with it.
 
 **RAM++**: uncomment `DIYKEY_RAM_PLUS_MODEL` in `diykey.env` after building it in. It needs
 several GB of RAM while building.
@@ -185,10 +200,10 @@ in `.env`) for files that are not built in:
 **RAM++ and `ram_tags.csv`.** Protect keeps a tag only if it is an enabled row of its own
 `ram_tags.csv` and drops the rest. That file is Ubiquiti's, so it is not in the image or the
 repository. Without it, diy-key keeps only a built-in set of about 30 RAM++ tags that Protect
-is known to accept. RAM++ then costs about 2.8 GB of memory and 2.5 s per task on the CPU for a
-few extra tags, which is why the image builds it only on request. With the file copied from
-your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
-`DIYKEY_RAM_TAGS=/models/ram_tags.csv`), about 2,600 of RAM++'s 4,585 tags get through, and
+is known to accept. RAM++ then costs about 2.8 GB of memory and a few seconds per task on the
+CPU for a few extra tags, which is why the image builds it only on request. With the file copied
+from your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
+`DIYKEY_RAM_TAGS=/models/ram_tags.csv`), more than half of RAM++'s 4,585 tags get through, and
 RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not depend on the file.
 
 Restart after changing settings: `docker compose restart diykey`. After changing a
@@ -197,8 +212,7 @@ Restart after changing settings: `docker compose restart diykey`. After changing
 ## Intel GPU (OpenVINO)
 
 On a host with an Intel GPU, the detector, RAM++ and CLIP can run on it through OpenVINO, which
-takes their load off the CPU. On an Arrow Lake iGPU the detector took about 11 ms, RAM++ about
-0.27 s per image and CLIP about 0.35 s per object and 30 ms per search query. diy-key asks for
+takes their load off the CPU and is faster: use it when the host has one. diy-key asks for
 low GPU priority, so an NVR detector on the same iGPU (Frigate, for example) is scheduled first.
 Face recognition, licence plates and face enhancement stay on the CPU. Re-ID stays on the CPU
 too, but on OpenVINO's CPU plugin: several times faster than onnxruntime, with the same
@@ -242,8 +256,8 @@ re-ID: osnet_ain_x1_0_msmt17.onnx on OpenVINO CPU f32
 The override's `DIYKEY_REID_DEVICE` replaces the one in `diykey.env`; to run re-ID elsewhere with
 it (`GPU`, or `CPU` for onnxruntime), set `DIYKEY_REID_DEVICE` in `.env`.
 
-CLIP's first start on the GPU compiles for about 5 s; the result is cached in the `state` volume
-(`openvino-cache`, about 1.7 GB), so later starts take about 1 s. If the GPU cannot be opened, diy-key logs
+CLIP's first start on the GPU compiles for a few seconds; the result is cached in the `state`
+volume (`openvino-cache`, about 1.7 GB), so later starts are quicker. If the GPU cannot be opened, diy-key logs
 `OpenVINO GPU unavailable ...; using onnxruntime` (detector, RAM++) or `CLIP: OpenVINO GPU
 failed ...` and runs on the CPU. OpenVINO's telemetry is turned off in the image (`OPENVINO_TELEMETRY_OPTOUT=1`).
 
@@ -308,13 +322,13 @@ DIYKEY_RENDER_GID=993                # from stat -c %g; the image has no render 
 
 and `docker compose up -d`. `docker compose logs -f vlm` shows the model load.
 
-**Cost**, measured on a Core Ultra 9 285K (Arrow Lake iGPU):
+**What to plan for:**
 
 | | |
 |---|---|
-| Memory | about 2.5 GB of system RAM while running (0.6 GB process, 1.9 GB GPU buffers); about 4.4 GB while the first start compiles |
-| Start | 12 s the first time, 2.4 s with the compile cache |
-| Summary | 0.8-1.1 s per still, the first after a start about 1.4 s; 1.6-1.9 s while a detector keeps the GPU busy |
+| Memory | about 2.5 GB of system RAM while running (most of it GPU buffers); about 4.4 GB while the first start compiles |
+| Start | slower the first time, while it compiles; a few seconds with the compile cache |
+| Summary | about a second per still; longer while a detector keeps the GPU busy |
 
 **Turn it off.** Drop `compose.vlm.yaml` from `COMPOSE_FILE` and `docker compose up -d
 --remove-orphans`. diykey then falls back to `DIYKEY_VLM=off` from `diykey.env` and does not
@@ -323,6 +337,48 @@ advertise AI Summary to Protect. `docker volume rm diy-key_vlm-cache` frees the 
 **Licences.** Qwen3-VL-2B-Instruct is Apache-2.0 (Alibaba Qwen), as is OpenVINO's export of it
 and OpenVINO Model Server (Intel). Both are fetched from their publishers; neither is
 redistributed here.
+
+## Deep Understanding
+
+In deep mode, Protect stops asking the key for tags and asks it to describe each detection
+session instead: a sentence from the VLM, plus `key:value` labels for the session's main object
+(person, vehicle or animal) that Protect's session search uses. A vehicle session gets a
+`color:` label from the vehicle's own crop (none at night), so a search such as "a white car"
+keeps to white cars.
+
+**Turn it on.** The VLM must be running ([AI Summary (VLM)](#ai-summary-vlm)). Then in
+`diykey.env`:
+
+```bash
+DIYKEY_DEEP_MODE=1
+```
+
+`docker compose restart diykey`, reload Protect in the browser, and turn on Deep Understanding
+in Protect. Person sessions also get re-ID vectors from the OSNet model in the image. The key's
+log shows one line per session: `describe <ids> pass=...: POST ... -> 200`.
+
+**Attributes.** Protect sends its own questions for each kind of object (age range, what a
+person carries, a vehicle's body style and use, ...). To have the VLM answer them on the main
+object's crop, add:
+
+```bash
+DIYKEY_DESCRIBE_ATTRS=1
+```
+
+The log then shows `describe attributes (person): [...]` per session. Each description takes a
+few seconds longer, which Protect still accepts. Answers Protect has no value for, and
+placeholders such as "unknown", are dropped. A 2B model sometimes guesses wrong, most often on
+what it can't see well, such as a vehicle's use or a person's hair. Two more settings:
+
+| Setting | Default | |
+|---|---|---|
+| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take. The sentence and the labels share Protect's 30 s limit, so keep it under about 25 |
+| `DIYKEY_VLM_VEHICLE_DETAIL` | off | `1` also keeps the vehicle's brand, model and year. A small VLM often gets them wrong, which puts wrong answers in search; turn it on only with a model that reads them reliably |
+
+To search sessions by their descriptions, add [Deep Analysis search](#deep-analysis-search).
+
+**Turn it off.** Turn Deep Understanding off in Protect, or remove `DIYKEY_DEEP_MODE` and
+restart. Descriptions already written stay.
 
 ## Speech to text
 
@@ -435,8 +491,8 @@ Protect 7.3.74 returns no results from an AI Key that lacks any of these three, 
   `127.0.0.1:8123`. diykey answers there with a small cross-encoder (`DIYKEY_RERANK_MODEL`).
   postgres shares diykey's network namespace, and the port is on loopback only.
 
-**Before you start.** Deep mode must already work: a VLM ([AI Summary (VLM)](#ai-summary-vlm)),
-`DIYKEY_DEEP_MODE=1` in `diykey.env`, and Deep Analysis on in Protect. Only sessions described
+**Before you start.** Deep mode must already work ([Deep Understanding](#deep-understanding)):
+a VLM, `DIYKEY_DEEP_MODE=1` in `diykey.env`, and Deep Analysis on in Protect. Only sessions described
 after this is on can be found: older descriptions have no vector.
 
 **Turn it on.** Fetch the two models (580 MB, into `docker/models/`):
@@ -547,10 +603,10 @@ It works best with **CLIP** (in the image by default) and **RAM++** (`DIYKEY_WIT
 
 **Plan for**, on the listed cameras only (other cameras cost nothing):
 
-- about 1.4 s of CPU per frame (8 threads), so about 3 s more per event with the default two
+- a second or more of CPU per frame, so a few seconds more per event with the default two
   frames;
-- with RAM++ on the CPU, about 2.5 s more for each parcel it checks (at most five per event;
-  about 0.3 s on an Intel GPU), so a parcel sitting in view costs that at every event;
+- with RAM++ on the CPU, a few seconds more for each parcel it checks (at most five per event;
+  much less on an Intel GPU), so a parcel sitting in view costs that at every event;
 - about 1.5 GB more memory with onnxruntime, 1 GB with `DIYKEY_PACKAGE_DEVICE=CPU-OV`, loaded at
   start.
 
