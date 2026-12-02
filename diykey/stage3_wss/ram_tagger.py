@@ -304,6 +304,61 @@ def label_tag(tag):
     return noun in _LABEL_NOUNS or tag in UMBRELLA.values()
 
 
+# Deep-mode describe labels. Protect's sanitizeSessionLabels (M/594367:333, 7.3.70) drops any
+# label without "key:value" whose key is not in LABEL_NAMESPACES, so the bare RAM++ tags
+# _handle_describe used to send ("man", "red shirt") were all dropped (Mac B, 2026-11-16).
+# describe_labels emits Protect's own convertRamTagsToLabels key:value labels from thumbnail
+# tags (M/587258), with grey folded to gray and bicycle to bike, plus animal `species` from the
+# describe vocab (M/743534:210).
+# Vehicle and species labels need a detector box of that family in the frame, as Protect only
+# derives vehicleType/color for a vehicle object.
+_UPPER = {"shirt", "hoodie", "coat", "suit"}
+_LOWER = {"skirt", "pant", "short"}
+_ACCESSORIES = {"glasses", "hat", "backpack", "handbag", "helmet", "mask"}
+_VEHICLE_TYPES = {"bike": "bike", "bicycle": "bike", "motorcycle": "motorcycle", "sedan": "car",
+                  "suv": "suv", "truck": "truck", "van": "van", "bus": "bus"}
+# Package attribute: Protect's describe `carry` map has no "package" (M/594367:246), but a
+# `carrying:` label passes the sanitizer unchanged, so a person frame with a parcel tag files
+# under Find Anything's Carrying filter as `carrying:package` (backlog "Package attribute").
+_PACKAGE_TAGS = {"package", "parcel", "box", "cardboard box", "cardboard", "carton"}
+DESCRIBE_SPECIES = {"dog", "cat", "bird", "deer", "horse", "cow", "rabbit", "squirrel",
+                    "raccoon", "fox", "skunk", "bear", "coyote", "rodent", "reptile"}
+
+
+def describe_labels(tags, families=()):
+    """Protect key:value labels for a frame's tags. families: the Protect object families
+    (person/vehicle/animal) the detector found in the frame."""
+    out = []
+    for tag in tags:
+        tag = str(tag).lower()
+        first, _, rest = tag.partition(" ")
+        colour, noun = (first, rest) if first in _LABEL_COLOURS and rest else (None, tag)
+        colour = "gray" if colour == "grey" else colour
+        found = []
+        if colour and (noun in _UPPER or noun == "clothing"):
+            found.append(f"upperClothingColor:{colour}")
+        if colour and noun in _LOWER:
+            found.append(f"lowerClothingColor:{colour}")
+        acc = "glasses" if noun == "glass" else noun
+        if acc in _ACCESSORIES:
+            found.append(f"accessory:{acc}")
+        if noun in _UPPER or noun in _LOWER:
+            found.append(f"clothingType:{noun}")
+        if noun in ("man", "boy"):
+            found.append("gender:male")
+        elif noun in ("woman", "girl"):
+            found.append("gender:female")
+        if "vehicle" in families and noun in _VEHICLE_TYPES:
+            found.append(f"vehicleType:{_VEHICLE_TYPES[noun]}")
+            if colour:
+                found.append(f"color:{colour}")
+        if "person" in families and noun in _PACKAGE_TAGS:
+            found.append("carrying:package")
+        if "animal" in families and noun in DESCRIBE_SPECIES:
+            found.append(f"species:{noun}")
+        out.extend(x for x in found if x not in out)
+    return out
+
 # Protect names a class by family (personMeta/vehicleMeta) or by the concrete objectType of a
 # legacy roiMeta entry (car/truck/dog); normalise before the family/umbrella/species lookups.
 TYPE_ALIASES = {
@@ -467,6 +522,18 @@ def crop_tags(tagger, img_bgr, hint, frame_tags=None):
         for t in family_tags:
             found.pop(t, None)
         found[best] = round(species[best], 3)
+    elif object_type == "animal":
+        # COCO's family label needs the same backing. It knows 10 animals, so anything else
+        # gets the nearest: live 2026-11-15 09:26 Camera B (event 00000000, tracker 18708) a
+        # black squirrel went out as bear 0.85; the summary said squirrel and the whole frame
+        # had no bear. A real bear is still named by RAM++ on the crop or the whole frame.
+        for t in [t for t in family_tags if t in found]:
+            if t in raw_plus:
+                continue
+            backed = t in frame_tags if frame_tags is not None \
+                else min(img_bgr.shape[:2]) >= _species_min_px()
+            if not backed:
+                del found[t]
     # Colour only on a vehicle: Protect's label port emits color: for vehicles alone
     # (protect_labels.py:35-38), and a lone red/white on a person matched colour rules.
     for key in (("vehicleType", "color") if object_type == "vehicle" else ()):
@@ -506,12 +573,38 @@ COLOURS = {"white", "black", "grey", "gray", "silver", "red", "blue", "green", "
 _COLOURABLE = {"car", "vehicle"} | PLUS_VEHICLE_ONLY | PLUS_VEHICLE_KINDS
 
 
-def describe(tags):
+def object_colour(objects):
+    """The colour of the first tracked vehicle in thumbnailTags entries, from its own crop (the
+    camera's color attribute, or a RAM++ "white van" style tag), or None when it has none."""
+    for o in objects or ():
+        tags = sorted(o.get("tags") or (), key=lambda t: -t.get("confScore", 0))
+        if all(t["tag"] != UMBRELLA["vehicle"] for t in tags):
+            continue
+        for t in tags:
+            first, _, rest = t["tag"].partition(" ")
+            if t["tag"] in COLOURS or (first in COLOURS and rest in _COLOURABLE):
+                return first
+        return None
+    return None
+
+
+def _has_vehicle(objects):
+    return any(t["tag"] == UMBRELLA["vehicle"] for o in objects or () for t in o.get("tags") or ())
+
+
+def describe(tags, objects=None):
     """One sentence from the tags, e.g. "Person and car detected at night." or "Person and
     white car detected." (a colour tag goes in front of the first vehicle; with none it is left
-    out)."""
+    out).
+
+    objects: the event's thumbnailTags. When one is a vehicle, the colour comes from its crop
+    only: RAM++ colours the whole frame, so live 2026-11-11 07:44 and 10:54 on Camera A a white
+    SUV and a van were described as "Red car, road, ..." after the parked red car."""
     names = [t["tag"] for t in tags if t["tag"] != NIGHT_TAG]
     colours = [n for n in names if n in COLOURS]
+    if _has_vehicle(objects):
+        colour = object_colour(objects)
+        colours = [colour] if colour else []
     things = [n for n in names if n not in COLOURS]
     target = next((i for i, n in enumerate(things) if n in _COLOURABLE), None)
     if colours and target is not None:
@@ -655,7 +748,7 @@ def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, obje
         "cameraId": camera_id,
         "eventId": event_id,
         "status": "success",
-        "description": describe(all_tags),
+        "description": describe(all_tags, thumbs),
         "keyMomentsTags": key_moments,
         **({"thumbnailTags": thumbs} if thumbs else {}),
         "inferBoxMs": infer_ms,

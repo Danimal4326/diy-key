@@ -183,5 +183,17 @@ class TestFirmwarePin(unittest.TestCase):
                          "aikey.rk3588.v2.2.8.0.emu.260901.0000")
 
 
+
+
+class TestDebugLoggers(unittest.TestCase):
+    def test_named_loggers_get_debug(self):
+        import logging
+        with mock.patch.dict(os.environ, {"DIYKEY_DEBUG_LOGGERS": "diykey.t1, diykey.t2"}):
+            config.apply_logging()
+        self.assertEqual(logging.getLogger("diykey.t1").level, logging.DEBUG)
+        self.assertEqual(logging.getLogger("diykey.t2").level, logging.DEBUG)
+        self.assertEqual(logging.getLogger("diykey.t3").level, logging.NOTSET)
+
+
 if __name__ == "__main__":
     unittest.main()

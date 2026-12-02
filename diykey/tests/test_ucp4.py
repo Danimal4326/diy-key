@@ -20,6 +20,7 @@ for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
         sys.path.insert(0, p)
 
 import ucp4_client  # noqa: E402
+import pg_access  # noqa: E402
 from core import config  # noqa: E402
 
 # The service environment must not leak into tests; each test sets what it needs.
@@ -681,9 +682,9 @@ class TestPgPasswordPlan(unittest.TestCase):
         clean = {k: v for k, v in os.environ.items() if not k.startswith("DIYKEY_PG")}
         clean.update(env)
         with mock.patch.dict(os.environ, clean, clear=True), \
-                mock.patch.object(ucp4_client.sys, "platform", platform), \
-                mock.patch.object(ucp4_client.os, "geteuid", return_value=euid), \
-                mock.patch.object(ucp4_client.shutil, "which", side_effect=which):
+                mock.patch.object(pg_access.sys, "platform", platform), \
+                mock.patch.object(pg_access.os, "geteuid", return_value=euid), \
+                mock.patch.object(pg_access.shutil, "which", side_effect=which):
             return ucp4_client._pg_password_plan("s3cret")
 
     def test_macos_instance_socket(self):
@@ -708,7 +709,7 @@ class TestPgPasswordPlan(unittest.TestCase):
 
     def test_embedded_quote_is_doubled(self):
         with mock.patch.dict(os.environ, {"DIYKEY_PG_SOCKET": "/tmp/pg"}, clear=False), \
-                mock.patch.object(ucp4_client.sys, "platform", "darwin"):
+                mock.patch.object(pg_access.sys, "platform", "darwin"):
             _, sql = ucp4_client._pg_password_plan("a'b")
         self.assertIn("PASSWORD 'a''b'", sql)
 
@@ -1148,6 +1149,33 @@ class TestRecognizeFaceLpr(_RecognizeTest):
         # vehicleMeta also explicit here.
         self.assertEqual(self.lpr.call_args.args[3][0]["roi"]["trackerId"], 9)
 
+    def _thumb(self, tid, otype="vehicle"):
+        return {"ts": self.START + 1000,
+                "roi": [{"name": "", "coord": [5, 6, 7, 8], "trackerId": tid, "confidence": 90,
+                         "attributes": {"objectType": otype}, "objectType": otype}]}
+
+    def test_plates_only_for_the_events_own_vehicle(self):
+        # Live 2026-11-20 Camera A: vehicleMeta carried parked tracker 114 as well as the
+        # event's vehicle; only the thumbnailMeta vehicle is the event's.
+        metas = self._metas()
+        metas["vehicleMeta"].append({"ts": self.START + 1000, "roi": {
+            "coord": [50, 60, 70, 80], "objectType": "vehicle", "trackerId": 114}})
+        with self.assertLogs("ucp4-client", "INFO") as cm:
+            self._run(self._body(thumbnailMeta=[self._thumb(9)], **metas), self.ON, self.BOTH)
+        self.assertEqual([m["roi"]["trackerId"] for m in self.lpr.call_args.args[3]], [9])
+        self.assertTrue(any("skipped 1 other vehicle" in m for m in cm.output))
+
+    def test_no_plates_when_the_event_has_no_vehicle(self):
+        # A person event with a parked car in view: the car's plate is not this event's.
+        self._run(self._body(thumbnailMeta=[self._thumb(5, "person")], **self._metas()),
+                  self.ON, self.BOTH)
+        self.lpr.assert_not_called()
+        self.face.assert_called_once()
+
+    def test_all_vehicles_without_thumbnail_meta(self):
+        self._run(self._body(**self._metas()), self.ON, self.BOTH)
+        self.assertEqual([m["roi"]["trackerId"] for m in self.lpr.call_args.args[3]], [9])
+
     def test_model_failure_keeps_other_part(self):
         plate = ({"cameraId": "cam1", "eventId": "ev1", "lprSnapshots": []}, {})
         ucp4_client._ai_settings.update(self.BOTH)
@@ -1249,8 +1277,21 @@ class TestRecognizePostVlm(_RecognizeTest):
         frames = {1: "a", 2: "b", 3: "c", 4: "d"}
         self.assertEqual(ucp4_client._vlm_frame({"thumbnailMs": [9, 3], "keyMoments": [1]},
                                                 frames), "c")
-        self.assertEqual(ucp4_client._vlm_frame({"keyMoments": [4, 1, 2]}, frames), "b")
+        self.assertEqual(ucp4_client._vlm_frame({"keyMoments": [4, 1, 2]}, frames), "a")
         self.assertIsNone(ucp4_client._vlm_frame({"keyMoments": [7]}, frames))
+
+    def test_frame_with_highest_summed_confidence(self):
+        frames = {1: "a", 2: "b", 3: "c"}
+        meta = [{"ts": 1, "roi": [{"confidence": 90}]},
+                {"ts": 2, "roi": [{"confidence": 60}, {"confidence": 50}]},
+                {"ts": 3, "roi": [{"confidence": 95}]},
+                {"ts": 9, "roi": [{"confidence": 99}]}]  # no frame for it
+        self.assertEqual(ucp4_client._vlm_frame({"thumbnailMeta": meta}, frames), "b")
+
+    def test_earliest_frame_wins_a_tie(self):
+        frames = {1: "a", 2: "b"}
+        meta = [{"ts": 2, "roi": [{"confidence": 80}]}, {"ts": 1, "roi": [{"confidence": 80}]}]
+        self.assertEqual(ucp4_client._vlm_frame({"thumbnailMeta": meta}, frames), "a")
 
 
 class TestVlmEventContext(_RecognizeTest):
@@ -1312,43 +1353,22 @@ class TestVlmEventContext(_RecognizeTest):
         self.assertEqual(describe.call_args.args[0].shape[:2], (300, 300))
 
     def test_prefers_a_person_then_the_largest(self):
-        frames = {self.MS: "x"}
         big = {"ts": self.MS, "coord": [0, 0, 500, 500], "objectType": "vehicle"}
         person = {"ts": self.MS, "coord": [0, 0, 10, 10], "objectType": "person"}
         small = {"ts": self.MS, "coord": [0, 0, 5, 5], "objectType": "person"}
-        self.assertIs(ucp4_client._vlm_trigger([big, small, person], frames), person)
-        self.assertIs(ucp4_client._vlm_trigger([big], frames), big)
+        self.assertIs(ucp4_client._vlm_trigger([big, small, person], self.MS), person)
+        self.assertIs(ucp4_client._vlm_trigger([big], self.MS), big)
 
-    def _boxes(self, *coords, otype="person"):
-        return [{"ts": self.MS + i, "coord": list(c), "objectType": otype}
-                for i, c in enumerate(coords)]
+    def test_only_boxes_on_the_key_frame(self):
+        on = {"ts": self.MS, "coord": [0, 0, 10, 10], "objectType": "vehicle"}
+        off = {"ts": self.MS + 1, "coord": [0, 0, 500, 500], "objectType": "person"}
+        self.assertIs(ucp4_client._vlm_trigger([off, on], self.MS), on)
+        self.assertIsNone(ucp4_client._vlm_trigger([off], self.MS))
 
-    def test_live_doorbell_walk_by_skips_the_blown_out_close_up(self):
-        # 2026-11-08 19:36 Camera C thumbnailMeta, in Protect's order.
-        boxes = self._boxes((348, 334, 326, 589), (41, 111, 544, 880), (255, 305, 462, 681))
-        frames = {t["ts"]: "x" for t in boxes}
-        self.assertIs(ucp4_client._vlm_trigger(boxes, frames), boxes[0])
-
-    def test_largest_of_the_clear_boxes(self):
-        boxes = self._boxes((100, 100, 100, 100), (300, 300, 300, 300))
-        self.assertIs(ucp4_client._vlm_trigger(boxes, {t["ts"]: "x" for t in boxes}), boxes[1])
-
-    def test_a_box_at_any_edge_or_too_big_is_not_clear(self):
-        for coord in ((0, 300, 100, 100), (300, 5, 100, 100), (900, 300, 95, 100),
-                      (300, 900, 100, 95), (100, 100, 700, 700)):
-            self.assertFalse(ucp4_client._vlm_box_is_clear(list(coord)), coord)
-        self.assertTrue(ucp4_client._vlm_box_is_clear([100, 100, 500, 500]))
-
-    def test_falls_back_to_the_largest_when_none_is_clear(self):
-        boxes = self._boxes((0, 0, 100, 100), (0, 0, 300, 300))
-        self.assertIs(ucp4_client._vlm_trigger(boxes, {t["ts"]: "x" for t in boxes}), boxes[1])
-
-    def test_a_person_at_the_edge_still_beats_a_clear_vehicle(self):
-        person = self._boxes((0, 0, 100, 100))
-        vehicle = self._boxes((300, 300, 200, 200), otype="vehicle")
-        vehicle[0]["ts"] = self.MS + 9
-        frames = {self.MS: "x", self.MS + 9: "x"}
-        self.assertIs(ucp4_client._vlm_trigger(vehicle + person, frames), person[0])
+    def test_edge_box_is_not_skipped(self):
+        # The firmware has no edge rule: an edge box on the key frame is still described.
+        edge = {"ts": self.MS, "coord": [0, 0, 900, 900], "objectType": "person"}
+        self.assertIs(ucp4_client._vlm_trigger([edge], self.MS), edge)
 
     def test_person_context(self):
         describe = self._summarise(self._meta(otype="person"))
@@ -1791,7 +1811,8 @@ class TestDeepDescribe(_StateDirTest):
         return post
 
     def test_describes_middle_object_frame(self):
-        post = self._run(tags=["person", "night"])
+        # Bare tags are dropped by Protect's sanitizeSessionLabels; only key:value labels go.
+        post = self._run(tags=["person", "man", "red shirt", "night"])
         self.assertEqual(post.call_args.args[0],
                          "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1")
         self.assertEqual(self.extract.call_args.args[1:], (1000, [3000]))  # median ts
@@ -1799,7 +1820,8 @@ class TestDeepDescribe(_StateDirTest):
         body = post.call_args.kwargs["json"]
         self.assertEqual(body, {"camera": "cam1", "event": "ev1", "pass": "close",
                                 "description": "A person walks.", "model": "diykey-vlm",
-                                "labels": ["person", "night"]})
+                                "labels": ["gender:male", "upperClothingColor:red",
+                                           "clothingType:shirt"]})
 
     def test_desc_embedding_needs_clip_and_opt_in(self):
         env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
@@ -1809,6 +1831,14 @@ class TestDeepDescribe(_StateDirTest):
                                                     vec=[1.0]).call_args.kwargs["json"])
         self.assertNotIn("descEmbedding", self._run(env={"DIYKEY_DESC_EMBED": "1"},
                                                     vec=[1.0]).call_args.kwargs["json"])
+
+    def test_desc_embedding_from_e5_first(self):
+        # e5 fills descEmbedding with no CLIP opt-in; it is the space session search queries in.
+        with mock.patch.object(ucp4_client.e5_embed, "passage_embed",
+                               mock.Mock(return_value=[0.1] * 384)) as pe:
+            body = self._run(vec=[0.5] * 384).call_args.kwargs["json"]
+        self.assertEqual(body["descEmbedding"], [0.1] * 384)
+        self.assertEqual(pe.call_args.args, ("A person walks.",))
 
     def test_desc_embedding_wrong_dimension_is_omitted(self):
         env = {"DIYKEY_CLIP": "1", "DIYKEY_DESC_EMBED": "1"}
@@ -1922,6 +1952,23 @@ class TestRoiShapes(unittest.TestCase):
             self.assertEqual(derived["vehicle"][0]["roi"]["objectType"], otype)
 
 
+class TestVerifyWindow(unittest.TestCase):
+    def test_covering_export_is_unchanged(self):
+        url = "/proxy/protect/api/video/export?camera=c&start=1000&end=9000"
+        self.assertEqual(ucp4_client._verify_window(url, [2000, 5000]), (url, 1000))
+
+    def test_zero_length_export_is_widened(self):
+        # Live 2026-11-08 13:48: start == end, thumbnail 4.75 s later.
+        url, start = ucp4_client._verify_window("/x/export?camera=c&start=1000&end=1000", [5750])
+        self.assertEqual(start, 3750)
+        self.assertIn("start=3750", url)
+        self.assertIn("end=7750", url)
+        self.assertIn("camera=c", url)
+
+    def test_export_without_times_is_unchanged(self):
+        self.assertEqual(ucp4_client._verify_window("/x/export?camera=c", [5]), ("/x/export?camera=c", 5))
+
+
 class TestRequestAiUrl(unittest.TestCase):
     def test_posts_a_relative_resurl_on_the_console(self):
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
@@ -2001,6 +2048,34 @@ class TestSegmentImage(unittest.TestCase):
 
 
 class TestNlSearchReply(unittest.TestCase):
+    PARSED = {"keyTags": [], "objectTypes": [], "txtEmbed": [0.2] * 768}
+
+    def _parse(self, model, vec):
+        with mock.patch.object(ucp4_client.nl_search, "parse",
+                               return_value=dict(self.PARSED)), \
+                mock.patch.object(ucp4_client.e5_embed, "query_embed",
+                                  mock.Mock(return_value=vec)) as qe:
+            reply = ucp4_client._nl_search_reply(
+                {"action": "NL_PARSE"}, {"querySentence": "bird", "model": model}, {})
+        return reply, qe
+
+    def test_nl_parse_e5_for_session_search(self):
+        # Live 2026-11-18 15:11: Protect rejected the CLIP reply ("NL_PARSE ran 'clip-ViT-L-14'
+        # but 'multilingual-e5-small' was requested"), so session search found nothing.
+        reply, qe = self._parse("multilingual-e5-small", [0.3] * 384)
+        self.assertEqual(qe.call_args.args, ("bird",))
+        self.assertEqual((reply["model"], reply["dim"], reply["txtEmbed"]),
+                         ("multilingual-e5-small", 384, [0.3] * 384))
+
+    def test_nl_parse_e5_unavailable_sends_empty_vector(self):
+        reply, _ = self._parse("multilingual-e5-small@1", None)
+        self.assertEqual((reply["model"], reply["txtEmbed"]), ("multilingual-e5-small", []))
+
+    def test_nl_parse_clip_unchanged(self):
+        reply, qe = self._parse("clip-ViT-L-14", [0.3] * 384)
+        qe.assert_not_called()
+        self.assertEqual(reply, self.PARSED)
+
     def test_image_search_absolutises_img_uri(self):
         resp = mock.Mock(status_code=200, content=b"")
         device = {"mac_nosep": "fec", "console_host": "10.0.0.5"}
@@ -2013,6 +2088,84 @@ class TestNlSearchReply(unittest.TestCase):
         self.assertEqual(reply, {"imgEmbed": []})
         self.assertEqual(get.call_args.args[0],
                          "https://10.0.0.5:7444/internal/image/i1")
+
+
+
+
+class TestDescribePrompts(_StateDirTest):
+    """changeDescribePrompts (M/796872): Protect's own describe prompts, used for VLM attribute
+    labels in deep-mode describe when DIYKEY_DESCRIBE_ATTRS is on (Mac B, 2026-11-16)."""
+    DEVICE = TestHandleAction.DEVICE
+
+    def setUp(self):
+        super().setUp()
+        ucp4_client._describe_prompts = None
+        self.addCleanup(setattr, ucp4_client, "_describe_prompts", None)
+
+    @staticmethod
+    def _body():
+        import base64
+
+        def b64(text):
+            return base64.b64encode(text.encode()).decode()
+        return {"configHash": "abc123", "describePrompts": {
+            "person": {"systemPrompt": b64("SYS person"), "userPrompt": b64("Describe PERSON"),
+                       "temperature": 0, "bboxMargin": 0.15, "describeSchema": b64("{}")},
+            "vehicle": {"systemPrompt": b64("SYS vehicle"),
+                        "userPrompt": b64("Describe VEHICLE"), "bboxMargin": 0.15}}}
+
+    def test_stores_decodes_and_echoes_hash(self):
+        reply = ucp4_client.handle_action({"action": "changeDescribePrompts"}, self._body(),
+                                          dict(self.DEVICE))
+        self.assertEqual(reply, {})
+        ucp4_client._describe_prompts = None  # reload from disk
+        prompts = ucp4_client._load_describe_prompts()["prompts"]
+        self.assertEqual(prompts["person"]["systemPrompt"], "SYS person")
+        self.assertEqual(prompts["vehicle"]["userPrompt"], "Describe VEHICLE")
+        info = ucp4_client.handle_action({"action": "getInfo"}, {}, dict(self.DEVICE))
+        self.assertEqual(info["featureFlags"]["describeConfigHash"], "abc123")
+
+    def test_factory_reset_forgets_prompts(self):
+        ucp4_client._store_describe_prompts(self._body())
+        ucp4_client._factory_reset("factoryReset")
+        ucp4_client._describe_prompts = None
+        self.assertIsNone(ucp4_client._describe_config_hash())
+
+    def test_no_hash_before_prompts(self):
+        info = ucp4_client.handle_action({"action": "getInfo"}, {}, dict(self.DEVICE))
+        self.assertNotIn("describeConfigHash", info["featureFlags"])
+
+    def _attrs(self, detections, env="1"):
+        import numpy as np
+        ucp4_client._store_describe_prompts(self._body())
+        tagger = mock.Mock()
+        tagger.detect.return_value = detections
+        img = np.zeros((200, 400, 3), dtype=np.uint8)
+        with mock.patch.dict(os.environ, {"DIYKEY_DESCRIBE_ATTRS": env}), \
+                mock.patch.object(ucp4_client.vlm_describe, "attributes",
+                                  return_value=["top:hoodie", "carry:box"]) as attrs:
+            return ucp4_client._attribute_labels(tagger, img), attrs
+
+    def test_person_prompt_on_largest_person_crop(self):
+        labels, attrs = self._attrs([("car", 0.9, (0, 0, 300, 150)),
+                                     ("person", 0.8, (100, 50, 20, 40)),
+                                     ("person", 0.9, (200, 40, 40, 100))])
+        self.assertEqual(labels, ["top:hoodie", "carry:box"])
+        crop, system, user = attrs.call_args.args
+        self.assertEqual((system, user), ("SYS person", "Describe PERSON"))
+        self.assertEqual(crop.shape[:2], (130, 52))  # 40x100 box + 15 % margin, clipped at 200
+
+    def test_vehicle_prompt_without_person(self):
+        _labels, attrs = self._attrs([("truck", 0.9, (10, 10, 100, 50))])
+        self.assertEqual(attrs.call_args.args[1], "SYS vehicle")
+
+    def test_off_by_default_and_without_prompt(self):
+        labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], env="0")
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
+        labels, attrs = self._attrs([("dog", 0.9, (200, 40, 40, 100))])  # no animal prompt
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
 
 
 if __name__ == "__main__":

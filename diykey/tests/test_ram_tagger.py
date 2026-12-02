@@ -83,6 +83,23 @@ class RamImagesTest(unittest.TestCase):
         self.assertEqual(ram_tagger.describe(tags("white", "pickup truck")),
                          "White pickup truck detected.")
 
+    def test_colour_comes_from_the_tracked_vehicle(self):
+        tags = lambda *n: [{"tag": t, "confScore": 0.9} for t in n]
+        obj = lambda *n: {"trackerID": 1, "keyMomentMs": 1, "tags": tags(*n)}
+        frame = tags("red", "car", "road")
+        # Live 2026-11-11 07:44 Camera A: a white SUV passing the parked red car.
+        self.assertEqual(ram_tagger.describe(frame, [obj("white", "suv", "vehicle")]),
+                         "White car and road detected.")
+        self.assertEqual(ram_tagger.describe(frame, [obj("white van", "vehicle")]),
+                         "White car and road detected.")
+        # A vehicle crop without a colour: no colour rather than the frame's.
+        self.assertEqual(ram_tagger.describe(frame, [obj("van", "vehicle")]),
+                         "Car and road detected.")
+        # Only people tracked, or no objects: the frame's colour, as before.
+        self.assertEqual(ram_tagger.describe(frame, [obj("man", "person")]),
+                         "Red car and road detected.")
+        self.assertEqual(ram_tagger.describe(frame, []), "Red car and road detected.")
+
     def test_build_result_without_roi(self):
         res = ram_tagger.build_result(FakeTagger(), "cam", "ev", {1000: self.path})
         self.assertIsInstance(res, dict)
@@ -353,7 +370,7 @@ class ClaimedTypeTest(unittest.TestCase):
 
     def test_coco_family_label_keeps_it(self):
         tagger = CocoTagger(["dog"], self.plus([0.88, 0.85, 0.1, 0.1, 0.1]))
-        tags = self.thumb(tagger)
+        tags = self.thumb(tagger, frame_tags={"dog"})
         self.assertIn("dog", tags)
         self.assertIn("animal", tags)
 
@@ -429,7 +446,21 @@ class SpeciesTest(unittest.TestCase):
     def test_species_the_frame_never_named_is_dropped(self):
         got = self.tags(["bear"], [0.1, 0.1, 0.83, 0.1, 0.1], {"crack", "pavement"})
         self.assertNotIn("bird", got)
-        self.assertIn("bear", got)  # COCO's family label stays when no species is agreed
+        self.assertNotIn("bear", got)  # COCO's guess needs backing too
+        self.assertIn("animal", got)
+
+    def test_squirrel_is_not_a_bear(self):
+        # Live 2026-11-15 09:26 Camera B: crop bear 0.85, whole frame house/yard/stump.
+        got = self.tags(["bear"], [0.1] * 5, {"house", "yard", "grass", "stump"})
+        self.assertNotIn("bear", got)
+        self.assertIn("animal", got)
+
+    def test_a_real_bear_stays_a_bear(self):
+        self.assertIn("bear", self.tags(["bear"], [0.1] * 5, {"bear", "yard"}))
+        # Image task (no whole frames): a crop big enough keeps it, a small one doesn't.
+        self.assertNotIn("bear", self.tags(["bear"], [0.1] * 5, None))
+        self.assertIn("bear", self.tags(["bear"], [0.1] * 5, None,
+                                        img=np.full((200, 300, 3), 100, np.uint8)))
 
     def test_coco_and_ram_plus_agreeing_give_one_tag(self):
         got = self.tags(["dog"], [0.1, 0.9, 0.1, 0.1, 0.1], {"dog"})

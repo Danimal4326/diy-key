@@ -67,6 +67,8 @@ class FaceResultTest(unittest.TestCase):
         attrs = face_json["faceAttrs"][str(fid)]
         self.assertEqual(len(attrs["faceEmbed"]), 128)
         self.assertTrue(all(isinstance(v, float) for v in attrs["faceEmbed"]))
+        # Unit length, as a real AI Port's faceEmbed is (live 2026-11-21).
+        self.assertAlmostEqual(float(np.linalg.norm(attrs["faceEmbed"])), 1.0, places=4)
         self.assertEqual(attrs["faceMask"], {"confidence": face_recog.FACE_MASK_CONF, "val": "none"})
         self.assertEqual(attrs["matchedName"], "")
         self.assertEqual(attrs["namesTopK"], [])
@@ -201,19 +203,37 @@ class AlignmentQualityTest(unittest.TestCase):
     """The cheap stand-in for the AI Key's SmartFace_lmk + QA models."""
 
     def test_perfect_template_has_no_error(self):
-        # YuNet order: right eye, left eye, nose, right mouth, left mouth
-        pts = face_recog.ARCFACE_DST[[1, 0, 2, 4, 3]]
+        # YuNet order (right eye = image-left) is ARCFACE_DST's order.
+        pts = face_recog.ARCFACE_DST.copy()
         rms, max_err = face_recog.alignment_quality(pts)
         self.assertIsNotNone(rms)
         self.assertLess(rms, 0.01)
         self.assertLess(max_err, 0.01)
 
     def test_moved_landmark_is_flagged(self):
-        pts = face_recog.ARCFACE_DST[[1, 0, 2, 4, 3]].copy()
+        pts = face_recog.ARCFACE_DST.copy()
         pts[2, 0] += 120.0
         rms, max_err = face_recog.alignment_quality(pts)
         self.assertGreater(rms, face_recog.FACE_MAX_ALIGN_RMS)
         self.assertGreater(max_err, face_recog.FACE_MAX_LANDMARK_ERR)
+
+    def test_mirrored_landmarks_fail_and_frontal_passes(self):
+        # A frontal face with small detector noise passes; the same points with left and
+        # right swapped (the old bug) can't be fitted by rotation+scale and fail.
+        noisy = face_recog.ARCFACE_DST + np.array(
+            [[1, -1], [-1, 1], [1, 1], [-1, -1], [1, 0]], np.float32)
+        rms, max_err = face_recog.alignment_quality(noisy)
+        self.assertLess(rms, face_recog.FACE_MAX_ALIGN_RMS)
+        self.assertLess(max_err, face_recog.FACE_MAX_LANDMARK_ERR)
+        rms, _ = face_recog.alignment_quality(noisy[[1, 0, 2, 4, 3]])
+        self.assertGreater(rms, face_recog.FACE_MAX_ALIGN_RMS)
+
+    def test_profile_is_dropped(self):
+        # Live profile (2026-11-23): both eyes at one x, mouth corners stacked.
+        pts = np.array([[819, 889], [820, 889], [826, 900], [819, 911], [818, 913]],
+                       np.float32)
+        rms, _ = face_recog.alignment_quality(pts)
+        self.assertGreater(rms, face_recog.FACE_MAX_ALIGN_RMS)
 
     def test_bad_shape_is_rejected(self):
         self.assertEqual(face_recog.alignment_quality([1, 2, 3, 4]), (None, None))
@@ -274,6 +294,34 @@ class FaceMetaTest(unittest.TestCase):
         embed.assert_not_called()
         self.assertEqual(infer.call_count, 1 + 1)  # ts 1000 not covered, ts 2000 too
         self.assertIsNotNone(res)
+
+
+class EmbeddingListTest(unittest.TestCase):
+    def test_normalised(self):
+        self.assertEqual(face_recog._embedding_list(np.array([[3.0, 4.0]], np.float32)),
+                         [0.6, 0.8])
+
+    def test_zero_vector_left_alone(self):
+        self.assertEqual(face_recog._embedding_list(np.zeros(2)), [0.0, 0.0])
+
+
+class TestInferRuns(unittest.TestCase):
+    """Regression: _infer used cv2 without importing it (NameError on every face, 11-24)."""
+
+    def test_infer_with_a_detected_face(self):
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("cv2 not installed")
+        m = face_recog._Models()
+        row = np.array([10, 10, 40, 40, 20, 22, 40, 22, 30, 30, 22, 40, 38, 40, 0.9],
+                       np.float32)
+        m._yunet = mock.Mock()
+        m._yunet.detect.return_value = (1, np.array([row]))
+        m._sface = mock.Mock()
+        m._sface.alignCrop.return_value = np.zeros((112, 112, 3), np.uint8)
+        m._sface.feature.return_value = np.ones((1, 128), np.float32)
+        self.assertIsInstance(m._infer(np.zeros((64, 64, 3), np.uint8)), list)
 
 
 if __name__ == "__main__":

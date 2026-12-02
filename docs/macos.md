@@ -62,7 +62,9 @@ restart           touch to restart DIY-Key
 2. **Write `~/.diy-key/<name>/diykey.env`** from `scripts/diykey.env.example`: a new MAC
    (`FCECDA` + 6 random hex digits), device ID and GUID (`uuidgen | tr A-Z a-z`), the bind IP and
    the console address. Keep the identity fixed once adopted.
-3. **Create the instance's PostgreSQL** (listens on the bind IP, admits only the console over SSL):
+3. **Create the instance's PostgreSQL** (listens on the bind IP, admits only the console over SSL;
+   each ucp4 connect moves that rule to the console being connected to, so a console that moves or
+   re-adopts the key still gets in):
    ```bash
    DIYKEY_INSTANCE=<name> scripts/diykey_pg_init.sh
    ```
@@ -73,16 +75,20 @@ restart           touch to restart DIY-Key
 |---|---|
 | `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_GUID`, `DIYKEY_HOSTNAME` | Identity (required except hostname) |
 | `DIYKEY_BIND_IP` | The instance's own address: listeners, outbound ucp4 and nl-search, PostgreSQL |
-| `DIYKEY_CONSOLE_HOST` | Console address (tokenless reconnect, PostgreSQL access rule) |
+| `DIYKEY_CONSOLE_HOST` | Console address for the tokenless reconnect. The PostgreSQL access rule follows the adopted console (`adopt_state.json` hosts), so it's only the starting rule |
 | `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
 | `DIYKEY_CLIP=1` | CLIP ViT-L/14 embeddings: per-object rows for search, query embeddings |
-| `DIYKEY_FACE`, `DIYKEY_LPR`, `DIYKEY_FACE_ENHANCE` | `1` to advertise face recognition, licence plates, face enhancement (default off) |
+| `DIYKEY_FACE`, `DIYKEY_LPR`, `DIYKEY_FACE_ENHANCE` | Advertise face recognition, licence plates, face enhancement (on by default; `0` hides the capability) |
 | `DIYKEY_VLM` | AI summary backend, `mlx` or `transformers`; unset, `off` or `0` = not advertised |
 | `DIYKEY_VLM_MODEL` | AI summary model: an mlx-community repo (`mlx`) or a local InternVL2-style checkpoint path (`transformers`) |
-| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and (with `DIYKEY_CLIP=1` and `DIYKEY_DESC_EMBED=1`) a CLIP text embedding. `getInfo` reports `aiMode: deep` only when this is on. Person re-ID needs a 1024-d re-ID model (CLIP is 768-d), so `:7445/generate-embeddings` tasks are answered as failed |
+| `DIYKEY_DESCRIBE_ATTRS` | `1` to answer Protect's own describe prompts (`changeDescribePrompts`) with the VLM in deep mode, on the frame's main person/vehicle/animal crop, adding attribute labels such as carry, mobility, ageRange, bodyStyle, vehicleBrand. Default off; needs `DIYKEY_VLM` |
+| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) advertises `supportDeepMode`/`supportVlm`. Protect then sends `modelMode: deep` when Deep Understanding is on for the NVR, turns RAM off on this key, and dispatches `RequestAI :7968/describe`; the key replies with a VLM description of a representative frame, `labels` from the RAM tagger if `DIYKEY_RAM_MODEL` is set, and a `descEmbedding` from `DIYKEY_E5`. `getInfo` reports `aiMode: deep` only when this is on. Person re-ID needs a 1024-d re-ID model (CLIP is 768-d), so `:7445/generate-embeddings` tasks are answered as failed |
+| `DIYKEY_E5=1` | multilingual-e5-small text encoder (`DIYKEY_E5_MODEL`, default `intfloat/multilingual-e5-small`, ~120 MB, CPU) for Deep Understanding session search: the 384-d query vector Protect asks for over `NL_PARSE` (`model: multilingual-e5-small`; Protect rejects CLIP there) and `descEmbedding` on each describe reply. Only deep mode uses it; Find Anything's normal search stays on CLIP |
 | `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
 | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.4 ONNX for face enhancement; unset = the original face is uploaded |
+| `DIYKEY_FACE_ENHANCE_ALIGN` | `0` turns off face alignment before GFPGAN (default on: YuNet from `DIYKEY_FACE_MODELS` aligns the face to GFPGAN's template; without YuNet, or when no face fits, the whole crop is enhanced) |
 | `DIYKEY_LPR_THRESH`, `DIYKEY_LPR_MIN_PX` | Plate-detector score floor (default 0.5) and minimum plate width in pixels (60) |
+| `DIYKEY_LPR_OCR_MIN` | Lowest per-character OCR confidence a plate may have before it is dropped (default 0.4); stops unreadable plates (IR flare, blur) being sent |
 | `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
 | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17 checkpoint: person re-ID vectors and tap-to-find |
 | `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
@@ -90,19 +96,22 @@ restart           touch to restart DIY-Key
 | `DIYKEY_VLM_QUEUE` | `0` to write automatic summaries on the main task worker. Default on: they have their own queue and worker, so tags aren't held up |
 | `DIYKEY_TRUST_CLAIMED_TYPE` | `1` to tag every object crop with the type Protect claims (person/vehicle/animal). Default off: with RAM++ loaded, a crop where neither COCO nor RAM++ sees that kind of object (and, for a vehicle, the camera gave no vehicle type) doesn't get the type as a tag, so alarm rules and tag search don't match a crack called "animal". Protect's own label for the object is unchanged |
 | `DIYKEY_CLIP_VETO` | When Protect says "animal" but CLIP is at least this sure the crop is something else (a crack, stain, shadow, stump, bin, person, car...), the object loses its animal and species tags (default 0.9, `0` = off; needs `DIYKEY_CLIP=1`). Protect's own label is unchanged |
+| `DIYKEY_VERIFY_OVERRIDE` | Second Stage Verification: the detector score at which another type replaces the camera's (default 0.8). Below it, or with nothing found, the detection is kept, as the firmware's verifier does (it uses 0.995 on a classifier; our scores are YOLO confidences) |
 | `DIYKEY_SPECIES_MIN_PX` | Animal crops keep RAM++'s species (cat, dog, deer...) so Find Anything can match them, but only when the event's whole frames name the same species. Without whole frames (retroactive image tasks), the crop's short side must reach this many pixels instead (default 160) |
 | `DIYKEY_WORD_LINKER` | Optional path to the firmware's `ui_slm_word_linker.json` (ui-slm-runtime-engine, outside the repo): maps query words to RAM tags (`pickup` → truck) at weight ≥ 0.8. Regular plurals (`boxes` → box) work without it |
 | `DIYKEY_RAM_TAGS` | Path to Protect's `ram_tags.csv` (query tags; otherwise a built-in list of names checked against it) |
 | `DIYKEY_NL_SEARCH` | `0` to not open the nl-search connection (default on) |
 | `DIYKEY_CLIP_TAG_BLEND` | Weight of the tag text blended into stored embeddings (default 0.1, 0 = off). The same vector feeds search and AI Key Advanced alarm scores: higher = more alarms fire on crops matching their tags, but wrong tags inflate scores too |
-| `DIYKEY_VLM_EVENT_CONTEXT` | `0` to summarise the whole frame as the firmware does. Default on: automatic summaries describe a crop 3x the triggering object's box (1.5x for a vehicle at the frame edge) and say what triggered the event |
+| `DIYKEY_VLM_EVENT_CONTEXT` | `0` to summarise the whole frame as the firmware does. Either way the frame is the firmware's key frame: the thumbnail whose objects' confidences sum highest. Default on: automatic summaries describe a crop 3x the box of a person on that frame, else its largest box (1.5x for a vehicle at the frame edge) and say what triggered the event |
 | `DIYKEY_SCENE_MEMORY` | `1` to learn per camera what is always in the picture, so a parked car stops appearing in tags and summaries and changes get reported (default off; see below) |
 | `DIYKEY_SCENE_VEHICLE_*`, `DIYKEY_SCENE_ANIMAL_*`, `DIYKEY_SCENE_PERSON_*` | Scene-memory thresholds, starting guesses: `_EVENTS` (3), `_MINUTES` (vehicle 30, others 10), `_IOU` (0.6, 0.2), `_SIM` (0.85, animal 0.75, person 0.7); animal and person also `_SCORE` (0.7, 0.6) and `_EXPIRE_MINUTES` (60, 15) |
 | `DIYKEY_SCENE_FIXTURE_DAYS`, `_FIXTURE_EVENTS`, `_FIXTURE_IOU`, `_MISSING_EVENTS`, `_TRIGGER_OVERLAP`, `_APPEARANCE_WEIGHT`, `_KEEP_DAYS` | Same-look-and-spot age for a fixture (7 days, at least 7 events, IoU 0.6); events missing before a move is reported (2); overlap with the trigger box that isn't evidence (0.3); appearance weight for animals and people (0.75); how long unconfirmed objects are kept (3 days) |
 | `DIYKEY_FW_VERSION`, `DIYKEY_DISCOVERY_FW_VERSION` | Factory firmware; a simulated update pins newer in `state/fw_version.json` |
 | `DIYKEY_FW_DIR`, `DIYKEY_FW_DOWNLOAD`, `DIYKEY_FAKE_UPDATE_S` | Where offered firmware is kept (default `~/.diy-key/firmware`), whether, and how long the fake install takes |
 | `DIYKEY_PG`, `DIYKEY_PG_BIN` | `0` to run without the instance's PostgreSQL; Homebrew `postgresql@17` bin dir |
-| `DIYKEY_DEBUG`, `DIYKEY_LOG_MAX_MB`, `DIYKEY_LOG_KEEP` | Logging |
+| `DIYKEY_PG_HBA_SYNC` | `0` to leave `pg_hba.conf` alone. The connect-time checks still run: rule present, file parses, PostgreSQL listening, and Protect opened a session within 3 minutes (log `pg-access`) |
+| `DIYKEY_DEBUG`, `DIYKEY_DEBUG_LOGGERS`, `DIYKEY_LOG_MAX_MB`, `DIYKEY_LOG_KEEP` | Logging (`DIYKEY_DEBUG_LOGGERS`: comma list of loggers, e.g. `diykey.lpr`, at debug) |
+| `DIYKEY_IDLE_UNLOAD_MIN` | Unload the VLM (~1.4 GB) and face enhance (~0.9 GB) after this many minutes unused; they reload in seconds on the next request, and an incoming event starts the VLM reload early. Off when unset. RAM++ and CLIP stay loaded (reloads of 1.5-6 min and up to 30 s) |
 
 AI Key Advanced alarms (Alarm Manager rules with a natural-language sentence and a threshold) need
 `DIYKEY_CLIP=1`, `DIYKEY_RAM_MODEL`, `DIYKEY_RAM_TAGS` and the nl-search connection; startup logs
