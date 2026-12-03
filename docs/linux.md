@@ -55,6 +55,7 @@ need it. Use the same role and database as the real key, then allow the console:
 sudo -u postgres createuser --superuser unifi-protect
 sudo -u postgres createdb -O unifi-protect unifi-protect
 sudo -u postgres psql -c "ALTER ROLE \"unifi-protect\" PASSWORD 'unifi-protect';"
+sudo -u postgres psql -d unifi-protect -c "CREATE EXTENSION IF NOT EXISTS pg_freespacemap;"
 # /etc/postgresql/<major>/main/postgresql.conf: listen_addresses = '*'
 # /etc/postgresql/<major>/main/pg_hba.conf:
 #   hostssl unifi-protect unifi-protect <console-ip>/32 scram-sha-256
