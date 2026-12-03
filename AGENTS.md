@@ -5,5 +5,5 @@ The project rules, protocol facts, layout and test command are in
 `~/.config/opencode/AGENTS.md` still apply.
 
 Read `CLAUDE.md` before changing protocol code, and run
-`venv/bin/python -m unittest discover -s diykey/tests` before declaring work
+`PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests` before declaring work
 done.
