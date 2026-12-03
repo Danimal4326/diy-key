@@ -139,7 +139,7 @@ What each AI feature does in Protect, how to turn it on and the known issues:
   in `systemMetrics`.
 - Task plumbing for RAM/reverification results, multipart `ram` upload and the
   console's `/internal/aiprocessors/*` callbacks.
-- Shared config/state layer, per-instance systemd units, and 482 unit tests.
+- Shared config/state layer, per-instance systemd units, and 1013 unit tests.
 - Wired AI work in `stage3_wss/`: SFace face recognition, fast-alpr plates, GFPGAN
   enhancement, VLM summaries, OSNet re-ID and per-camera scene memory.
 - Face detection (`RetinaFace_mobile320`) and embedding (`w600k_mbf`) running on
@@ -254,7 +254,7 @@ success result before scheduling `shutdown -r now`. Keys are never logged.
 No hardware needed:
 
 ```bash
-cd diykey && python3 -m unittest discover -s tests -v   # 656 tests
+cd diykey && python3 -m unittest discover -s tests -v   # 1013 tests
 ```
 
 Verified live on an Orange Pi 5 Plus against a real UNVR (2026-09-07): discovery,
