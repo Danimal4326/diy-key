@@ -152,14 +152,31 @@ class EntriesTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
+    URL = "http://127.0.0.1:8001/v3/audio/transcriptions"
+
     def test_enabled(self):
-        self.assertTrue(stt.enabled({"DIYKEY_STT": "openai"}))
-        self.assertTrue(stt.enabled({"DIYKEY_STT": " OpenAI "}))
+        self.assertTrue(stt.enabled({"DIYKEY_STT": "openai", "DIYKEY_STT_URL": self.URL}))
+        self.assertTrue(stt.enabled({"DIYKEY_STT": " OpenAI ",
+                                     "DIYKEY_STT_URL": " HTTPS://stt.lan/v1/audio/transcriptions"}))
         for value in (None, "", "0", "off", "false"):
             env = {} if value is None else {"DIYKEY_STT": value}
-            self.assertFalse(stt.enabled(env), value)
+            self.assertFalse(stt.enabled({**env, "DIYKEY_STT_URL": self.URL}), value)
         with self.assertLogs("diykey.stt", "WARNING"):
-            self.assertFalse(stt.enabled({"DIYKEY_STT": "whisper"}))
+            self.assertFalse(stt.enabled({"DIYKEY_STT": "whisper", "DIYKEY_STT_URL": self.URL}))
+
+    def test_openai_needs_an_http_url(self):
+        stt._warned.clear()
+        self.addCleanup(stt._warned.clear)
+        with self.assertLogs("diykey.stt", "WARNING") as logs:
+            for url in (None, "", "  ", "127.0.0.1:8001/v3/audio/transcriptions",
+                        "ftp://stt.lan/x"):
+                env = {"DIYKEY_STT": "openai"}
+                if url is not None:
+                    env["DIYKEY_STT_URL"] = url
+                self.assertFalse(stt.enabled(env), url)
+                self.assertFalse(stt.enabled(env), url)
+        # Once per setting: unset and blank are the same one.
+        self.assertEqual(len(logs.records), 3, logs.output)
 
     def test_camera_allow_list(self):
         self.assertTrue(stt.camera_allowed("abc", {}))
