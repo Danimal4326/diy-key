@@ -373,7 +373,24 @@ class TestHandleAction(_StateDirTest):
     def test_feature_flags_tts_follows_stt(self):
         self.assertEqual(self._flags()["supportTts"], {"enabled": False, "version": "v1"})
         self.assertFalse(self._flags(DIYKEY_STT="off")["supportTts"]["enabled"])
-        self.assertTrue(self._flags(DIYKEY_STT="openai")["supportTts"]["enabled"])
+        url = "http://127.0.0.1:8001/v3/audio/transcriptions"
+        self.assertTrue(self._flags(DIYKEY_STT="openai", DIYKEY_STT_URL=url)
+                        ["supportTts"]["enabled"])
+
+    def test_feature_flags_tts_needs_a_server_url(self):
+        # Accepted without a server, every speechToText task would wait out Protect's timeout.
+        ucp4_client.speech_to_text._warned.clear()
+        self.addCleanup(ucp4_client.speech_to_text._warned.clear)
+        with self.assertLogs("diykey.stt", "WARNING") as logs:
+            for url in ("", "127.0.0.1:8001/v3/audio/transcriptions"):
+                for _ in range(2):
+                    self.assertFalse(self._flags(DIYKEY_STT="openai", DIYKEY_STT_URL=url)
+                                     ["supportTts"]["enabled"], url)
+        self.assertEqual(len(logs.records), 2, logs.output)  # once per setting
+        with mock.patch.dict(os.environ, {"DIYKEY_STT": "openai", "DIYKEY_STT_URL": ""}), \
+                self.assertRaises(ucp4_client.ActionError) as cm:
+            self._call("speechToText", {"camera": "cam1"})
+        self.assertEqual(cm.exception.code, ucp4_client.UNKNOWN_ACTION_CODE)
 
     def test_reboot_requests_a_real_restart(self):
         device = {**self.DEVICE, "ws": mock.Mock()}
@@ -738,6 +755,36 @@ class TestDescribePrompts(_StateDirTest):
         config.write_describe_prompts(self.d, {"configHash": self.HASH,
                                                "describePrompts": self._prompts()})
         self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
+
+    def test_store_failure_is_an_error_reply(self):
+        disk_full = OSError(28, "No space left on device")
+        with mock.patch.object(ucp4_client.config, "write_describe_prompts",
+                               side_effect=disk_full), \
+                self.assertLogs("ucp4-client", "WARNING"), \
+                self.assertRaises(ucp4_client.ActionError) as cm:
+            self._call("changeDescribePrompts",
+                       {"describePrompts": self._prompts(), "configHash": self.HASH})
+        self.assertEqual(cm.exception.code, ucp4_client.IO_ERROR_CODE)
+        self.assertNotIn("describeConfigHash", self._call("getInfo")["featureFlags"])
+
+    def test_store_failure_keeps_the_connection(self):
+        sent = []
+        frames = [ucp4_client.pack_message(
+            {"type": "request", "action": action, "id": rid}, body)
+            for action, rid, body in (
+                ("changeDescribePrompts", "r1",
+                 {"describePrompts": self._prompts(), "configHash": self.HASH}),
+                ("diskInfo", "r2", {}))]
+        ws = mock.Mock(send=sent.append)
+        ws.__iter__ = lambda self: iter(frames)
+        with mock.patch.object(ucp4_client.config, "write_describe_prompts",
+                               side_effect=PermissionError(13, "Permission denied")), \
+                self.assertLogs("ucp4-client", "WARNING"):
+            ucp4_client._consume(ws, dict(self.DEVICE))
+        heads = [ucp4_client.unpack_all_records(m)[0][2] for m in sent]
+        self.assertEqual([(h["id"], h["errorCode"]) for h in heads],
+                         [("r1", ucp4_client.IO_ERROR_CODE), ("r2", 0)])
+        self.assertTrue(heads[0]["error"])
 
     def test_corrupt_store_reports_no_hash(self):
         with open(os.path.join(self.d, "describe_prompts.json"), "w") as f:

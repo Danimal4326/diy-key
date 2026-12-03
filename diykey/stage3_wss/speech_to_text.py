@@ -11,7 +11,8 @@ The model runs in another process behind an OpenAI-compatible transcription endp
 OpenVINO Model Server's speech2text with Whisper (docker/compose.stt.yaml):
 
   DIYKEY_STT           ``openai`` turns it on; unset/off/0 leaves it off and unadvertised
-  DIYKEY_STT_URL       full transcription URL (OVMS: http://127.0.0.1:8001/v3/audio/transcriptions)
+  DIYKEY_STT_URL       full transcription URL (OVMS: http://127.0.0.1:8001/v3/audio/transcriptions);
+                       without an http(s) URL speech to text stays off
   DIYKEY_STT_MODEL     the model name the server expects
   DIYKEY_STT_LANGUAGE  ISO-639-1 code; unset = the model detects it
   DIYKEY_STT_CAMERAS   comma-separated camera ids; when set, other cameras are refused before
@@ -43,14 +44,26 @@ _warned = set()
 
 
 def enabled(env=None):
+    """True when DIYKEY_STT=openai has a server to send audio to. Advertised without one,
+    every speechToText task would be accepted and then wait out Protect's timeout."""
     env = os.environ if env is None else env
     value = (env.get("DIYKEY_STT") or "").strip().lower()
     if value in ("", "0", "off", "false", "no"):
         return False
-    if value != "openai" and value not in _warned:
-        _warned.add(value)
-        log.warning("DIYKEY_STT=%r unknown (want openai or off); speech to text is off", value)
-    return value == "openai"
+    if value != "openai":
+        if value not in _warned:
+            _warned.add(value)
+            log.warning("DIYKEY_STT=%r unknown (want openai or off); speech to text is off",
+                        value)
+        return False
+    url = (env.get("DIYKEY_STT_URL") or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        if ("url", url) not in _warned:
+            _warned.add(("url", url))
+            log.warning("DIYKEY_STT=openai needs DIYKEY_STT_URL, the server's http(s) "
+                        "transcription URL (got %r); speech to text is off", url)
+        return False
+    return True
 
 
 def allowed_cameras(env=None):

@@ -705,6 +705,7 @@ def _factory_reset(action):
 DESCRIBE_PROMPTS_MAX_BYTES = 64000  # Protect's own limit
 # Protect does not read the reply, so the code for a refused body only has to be non-zero.
 INVALID_ARGUMENT_CODE = -22
+IO_ERROR_CODE = -5  # EIO, errno-style like the codes above
 
 
 def _decode_b64_strings(value):
@@ -738,9 +739,15 @@ def _change_describe_prompts(body):
                     size, DESCRIBE_PROMPTS_MAX_BYTES)
         raise ActionError(INVALID_ARGUMENT_CODE,
                           f"describePrompts exceeds {DESCRIBE_PROMPTS_MAX_BYTES} bytes")
-    config.write_describe_prompts(STATE_DIR, {
-        "configHash": config_hash, "describePrompts": prompts,
-        "decoded": _decode_b64_strings(prompts), "receivedAt": int(time.time() * 1000)})
+    try:
+        config.write_describe_prompts(STATE_DIR, {
+            "configHash": config_hash, "describePrompts": prompts,
+            "decoded": _decode_b64_strings(prompts), "receivedAt": int(time.time() * 1000)})
+    except OSError as e:
+        # _consume only turns ActionError into an error reply; anything else would end the
+        # connection. The stored hash stays the old one, so Protect sends the prompts again.
+        log.warning("changeDescribePrompts: could not store the prompts: %s", e)
+        raise ActionError(IO_ERROR_CODE, "changeDescribePrompts: could not store the prompts")
     log.info("changeDescribePrompts: stored %d bytes, configHash %s", size, config_hash)
     return {}
 
