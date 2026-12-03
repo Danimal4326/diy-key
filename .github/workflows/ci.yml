@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Fork-only: unit tests, and upstream's docker/Dockerfile built in both variants and smoke-tested.
+name: CI
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install dependencies (torch from PyTorch's CPU index)
+        run: |
+          # requirements-clip.txt's torch would pull the multi-GB CUDA build; the CPU one runs every test.
+          cat diykey/requirements-dev.txt diykey/requirements-lpr.txt diykey/requirements-clip.txt \
+            | grep -vE '^(-r |torch|open_clip_torch)([<>=! ]|$)' > /tmp/requirements-base.txt
+          pip install -r diykey/requirements.txt -r /tmp/requirements-base.txt
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install "open_clip_torch>=2.24"
+      - name: Unit tests
+        run: python -m unittest discover -s diykey/tests -v
+
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        accel: [cpu, openvino]   # openvino: Intel GPU build; runners have no GPU, so it runs on CPU
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image (ACCEL=${{ matrix.accel }})
+        run: docker build -f docker/Dockerfile --build-arg ACCEL=${{ matrix.accel }} -t diykey:ci .
+      - name: Smoke test
+        run: docker/fork-smoke-test.sh diykey:ci ${{ matrix.accel }}
