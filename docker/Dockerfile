@@ -62,7 +62,7 @@ RUN apt-get update \
 
 WORKDIR /opt/diy-key/diykey
 
-COPY diykey/requirements.txt diykey/requirements-lpr.txt ./
+COPY diykey/requirements.txt diykey/requirements-lpr.txt diykey/lpr-models.sha256 ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-lpr.txt
 
 # Plate models fetched at build time, so plate tasks never download them. Names only: a local
@@ -70,7 +70,15 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-lpr.txt
 ARG LPR_OCR_MODEL=cct-s-v2-global-model
 ARG LPR_DETECTOR_MODEL=yolo-v9-t-384-license-plate-end2end
 ENV DIYKEY_LPR_OCR_MODEL=${LPR_OCR_MODEL} DIYKEY_LPR_DETECTOR_MODEL=${LPR_DETECTOR_MODEL}
-RUN python -c "from fast_alpr import ALPR; ALPR(ocr_model='${LPR_OCR_MODEL}', detector_model='${LPR_DETECTOR_MODEL}', detector_providers=['CPUExecutionProvider'], ocr_providers=['CPUExecutionProvider'])"
+# The libraries' own downloaders put each file where they look for that name. A file whose name
+# and sha256 are not in lpr-models.sha256 fails the check (--strict: a missing sum too).
+RUN python -c "from fast_plate_ocr.inference.hub import download_model as ocr; from open_image_models.detection.core.hub import download_model as det; print(*ocr('${LPR_OCR_MODEL}'), det('${LPR_DETECTOR_MODEL}'))" > /tmp/lpr-files \
+    && for f in $(cat /tmp/lpr-files); do \
+         printf '%s  %s\n' "$(awk -v n="${f##*/}" '$2 == n {print $1}' lpr-models.sha256)" "$f"; \
+       done | sha256sum --strict -c - \
+    && rm /tmp/lpr-files
+# No network: loading by name must find the checked files, not fetch others.
+RUN --network=none python -c "from fast_alpr import ALPR; ALPR(ocr_model='${LPR_OCR_MODEL}', detector_model='${LPR_DETECTOR_MODEL}', detector_providers=['CPUExecutionProvider'], ocr_providers=['CPUExecutionProvider'])"
 
 # Face models: OpenCV zoo, MIT / Apache-2.0.
 ARG OPENCV_ZOO_REF=48b10fa505aeb51fbd127fc60a5c660040e823b7

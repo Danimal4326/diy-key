@@ -12,7 +12,7 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 |---|---|---|
 | Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
 | Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
-| Licence plates | yes | fast-alpr, models fetched at build time; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](models.md#licence-plates)) |
+| Licence plates | yes | fast-alpr (pinned), models fetched at build time and sha256-checked; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](models.md#licence-plates)) |
 | RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP) | yes | CLIP ViT-L/14 as OpenVINO IR, no torch; `DIYKEY_WITH_CLIP=0` in `.env` leaves it out |

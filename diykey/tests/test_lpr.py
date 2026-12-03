@@ -207,6 +207,41 @@ class OcrModelTest(unittest.TestCase):
         self.assertIn(f"ARG LPR_DETECTOR_MODEL={lpr.DETECTOR_MODEL_DEFAULT}\n", text)
 
 
+class PlateModelPinsTest(unittest.TestCase):
+    """The model libraries are pinned, and lpr-models.sha256 covers every plate model file their
+    tables name, so docker/Dockerfile can check whichever names its build args choose."""
+
+    def _pins(self):
+        with open(os.path.join(_ROOT, "requirements-lpr.txt")) as f:
+            lines = [line.strip() for line in f]
+        return dict(line.split("==") for line in lines if line and not line.startswith("#"))
+
+    def test_packages_pinned(self):
+        self.assertEqual(set(self._pins()),
+                         {"fast-alpr", "fast-plate-ocr", "open-image-models"})
+
+    def test_every_plate_model_file_has_a_sum(self):
+        import importlib.metadata
+        pins = self._pins()
+        for package in ("fast-plate-ocr", "open-image-models"):
+            try:
+                installed = importlib.metadata.version(package)
+            except importlib.metadata.PackageNotFoundError:
+                self.skipTest(f"{package} not installed")
+            if installed != pins[package]:
+                self.skipTest(f"{package} {installed} installed, {pins[package]} pinned")
+        from fast_plate_ocr.inference.hub import AVAILABLE_ONNX_MODELS
+        from open_image_models.detection.core.hub import DETECTION_MODELS
+        files = {url.rsplit("/", 1)[1] for urls in AVAILABLE_ONNX_MODELS.values() for url in urls}
+        files |= {spec.url.rsplit("/", 1)[1] for name, spec in DETECTION_MODELS.items()
+                  if "license-plate" in name}
+        with open(os.path.join(_ROOT, "lpr-models.sha256")) as f:
+            sums = {name: sha for sha, name in (line.split() for line in f if line.strip())}
+        self.assertEqual(set(sums), files)
+        for sha in sums.values():
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+
+
 class OcrConfidenceTest(unittest.TestCase):
     def test_flared_plate_with_one_unreadable_char_is_dropped(self):
         # IR flare: the detector found the plate, but one character is a guess.
