@@ -17,9 +17,8 @@ jobs:
       - name: Install dependencies (torch from PyTorch's CPU index)
         run: |
           # requirements-clip.txt's torch would pull the multi-GB CUDA build; the CPU one runs every test.
-          cat diykey/requirements-dev.txt diykey/requirements-lpr.txt diykey/requirements-clip.txt \
-            | grep -vE '^(-r |torch|open_clip_torch)([<>=! ]|$)' > /tmp/requirements-base.txt
-          pip install -r diykey/requirements.txt -r /tmp/requirements-base.txt
+          grep -vE '^(torch|open_clip_torch)([<>=! ]|$)' diykey/requirements-clip.txt > /tmp/requirements-clip-notorch.txt
+          pip install -r diykey/requirements-dev.txt -r diykey/requirements-lpr.txt -r /tmp/requirements-clip-notorch.txt
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install "open_clip_torch>=2.24"
       - name: Unit tests
