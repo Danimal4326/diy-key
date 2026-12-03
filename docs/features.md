@@ -162,6 +162,10 @@ colour, vehicle type or species.
   questions about the main object (age range, what a person carries, a vehicle's body style and
   use, ...). It works with every `DIYKEY_VLM` backend. Vehicle brand, model and year are left
   out unless `DIYKEY_VLM_VEHICLE_DETAIL=1`; a small model often gets them wrong.
+- **Slow hardware:** descriptions may take longer on a slow VLM, and in a burst, since the key
+  describes one session at a time. The key gives a description up only near Protect's own
+  3-minute limit (`DIYKEY_DESCRIBE_DEADLINE_S`); raise `DIYKEY_VLM_TIMEOUT` if each sentence
+  needs more than 14 s.
 - **Works when:** the key's log shows `describe … POST … -> 200` for each session, and with
   attributes, `describe attributes (person): […]`.
 - Setting it up: [docker.md](docker.md#deep-understanding); on Linux and macOS, the same
@@ -223,10 +227,10 @@ later.
 
 **Cause:** the key asks the AI Summary model a second time, about the session's main object.
 
-**Workaround:** none needed: Protect still accepts the descriptions. Protect waits 30 s for the
-whole description, so the key gives the second question only the time left (at most
-`DIYKEY_VLM_ATTR_TIMEOUT` on a server-based model) and skips it, sending no labels, when the
-first answer took too long.
+**Workaround:** none needed: Protect still accepts the descriptions. The second question gets
+at most `DIYKEY_VLM_ATTR_TIMEOUT` on a server-based model, and only the time left before
+`DIYKEY_DESCRIBE_DEADLINE_S`; when too little is left it is skipped and the session gets no
+attribute labels.
 
 ### Some attributes are wrong
 

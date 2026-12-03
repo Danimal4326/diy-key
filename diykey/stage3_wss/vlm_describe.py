@@ -35,8 +35,8 @@ Backends (DIYKEY_VLM, default "off" so nothing loads unless asked):
                 Same prompt and 448-bounded image as mlx, sent as a JPEG data URL.
 
 attributes() runs Protect's own describe prompt (deep mode, DIYKEY_DESCRIBE_ATTRS) on any of
-these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds (at most 25) instead
-of 14, or less when the caller's deadline is nearer.
+these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds instead of the
+summary's DIYKEY_VLM_TIMEOUT, or less when the caller's deadline is nearer.
 Its vehicleBrand/vehicleModel/vehicleYear labels are dropped unless DIYKEY_VLM_VEHICLE_DETAIL=1.
 Placeholder values (unknown, none, n/a, ...) and values off Protect's closed lists (CLOSED_VOCAB)
 are always dropped.
@@ -49,6 +49,7 @@ Any error returns None; the caller treats that as "no summary".
 import base64
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -69,7 +70,7 @@ MAX_NEW_TOKENS = 128
 REPETITION_PENALTY = 1.1
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
-# Under Protect's 15 s on-demand summary limit (and its 30 s describe limit), with room for the
+# Default for DIYKEY_VLM_TIMEOUT: under Protect's 15 s on-demand summary limit, with room for the
 # frame fetch and the POST.
 OPENAI_TIMEOUT_S = 14
 
@@ -233,7 +234,7 @@ def _openai_backend(model):
                                      headers={"Content-Type": "application/json"},
                                      method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout or OPENAI_TIMEOUT_S) as resp:
+            with urllib.request.urlopen(req, timeout=timeout or summary_timeout()) as resp:
                 if resp.status != 200:
                     raise RuntimeError(f"HTTP {resp.status}")
                 reply = json.loads(resp.read())
@@ -285,7 +286,7 @@ def describe(bgr, backend=None, context=None, crop_top=True, timeout=None):
     by DIYKEY_VLM with the model from DIYKEY_VLM_MODEL.
     context: extra instructions appended to PROMPT for this call only (what triggered the
     event, what to ignore). crop_top: see preprocess. timeout: seconds an openai request may
-    take instead of OPENAI_TIMEOUT_S (the local backends cannot be cut short).
+    take instead of summary_timeout() (the local backends cannot be cut short).
     """
     try:
         name = None
@@ -320,36 +321,36 @@ def describe(bgr, backend=None, context=None, crop_top=True, timeout=None):
 # the prompt asks for {"description": ..., "labels": ["key:value", ...]} JSON, which needs
 # more room than the 128-token summary.
 ATTR_MAX_NEW_TOKENS = 384
-# A full 384-token reply from a 2B model on an iGPU outlasts the summary's 14 s. The summary
-# and these labels share Protect's 30 s describe limit, so no setting may exceed the maximum.
+# A full 384-token reply from a 2B model on an iGPU outlasts the summary's 14 s.
 ATTR_TIMEOUT_S = 20
-ATTR_TIMEOUT_MAX_S = 25
 
 
-def attr_timeout(env=None):
-    """Seconds an openai attributes call may take (DIYKEY_VLM_ATTR_TIMEOUT, at most
-    ATTR_TIMEOUT_MAX_S)."""
+def _seconds_setting(env, name, default):
+    """env[name] as a positive number of seconds, or default (one warning per bad value)."""
     env = os.environ if env is None else env
-    raw = (env.get("DIYKEY_VLM_ATTR_TIMEOUT") or "").strip()
+    raw = (env.get(name) or "").strip()
     if not raw:
-        return ATTR_TIMEOUT_S
+        return default
     try:
         value = float(raw)
     except ValueError:
         value = 0
-    if value > ATTR_TIMEOUT_MAX_S:
-        if ("attr-timeout", raw) not in _failed:
-            _failed.add(("attr-timeout", raw))
-            log.warning("DIYKEY_VLM_ATTR_TIMEOUT=%r is over Protect's describe limit; using %s s",
-                        raw, ATTR_TIMEOUT_MAX_S)
-        return ATTR_TIMEOUT_MAX_S
-    if value > 0:
+    if value > 0 and math.isfinite(value):
         return value
-    if ("attr-timeout", raw) not in _failed:
-        _failed.add(("attr-timeout", raw))
-        log.warning("DIYKEY_VLM_ATTR_TIMEOUT=%r is not a positive number; using %s s",
-                    raw, ATTR_TIMEOUT_S)
-    return ATTR_TIMEOUT_S
+    if (name, raw) not in _failed:
+        _failed.add((name, raw))
+        log.warning("%s=%r is not a positive number; using %s s", name, raw, default)
+    return default
+
+
+def summary_timeout(env=None):
+    """Seconds an openai summary request may take (DIYKEY_VLM_TIMEOUT)."""
+    return _seconds_setting(env, "DIYKEY_VLM_TIMEOUT", OPENAI_TIMEOUT_S)
+
+
+def attr_timeout(env=None):
+    """Seconds an openai attributes call may take (DIYKEY_VLM_ATTR_TIMEOUT)."""
+    return _seconds_setting(env, "DIYKEY_VLM_ATTR_TIMEOUT", ATTR_TIMEOUT_S)
 
 
 # Values a VLM writes when it can't tell, compared without case or punctuation. Protect's

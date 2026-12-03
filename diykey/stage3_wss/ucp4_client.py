@@ -937,7 +937,7 @@ def handle_action(head, body, device_info):
                      group="enhance")
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             DESCRIBE_URI):
-        # Deep-mode describe (M/851272:218-255, timeoutMs 30 s): runs on the shared worker
+        # Deep-mode describe (Protect 7.3.74): runs on the shared worker
         # pool; in deep mode RAM is off (M/851272:119) so that queue holds only these.
         _submit_task("describe", _handle_describe,
                      (device_info["console_host"], device_info["mac_nosep"], body,
@@ -2277,11 +2277,35 @@ def _desc_embedding(text):
     return vec if vec and len(vec) == e5_embed.DIM else None
 
 
-# Protect waits 30 s for a describe (the RequestAI timeoutMs). The summary and the attribute
-# call share this much of it, counted from when the task arrived; the rest is for the POST.
-DESCRIBE_DEADLINE_S = 25.0
+# Just under the 3 minutes after which Protect fails a describe task (resolveTaskTimeoutMs,
+# Protect 7.3.74); it does not enforce the request's own timeoutMs.
+DESCRIBE_DEADLINE_S = 170.0
+DESCRIBE_DEADLINE_BOUNDS_S = (10.0, 1800.0)
 # With less time left than this, a VLM call would only time out.
 DESCRIBE_MIN_CALL_S = 3.0
+_describe_deadline_warned = set()
+
+
+def _describe_deadline_s(env=None):
+    """Seconds from a describe task's arrival by which its VLM calls must finish
+    (DIYKEY_DESCRIBE_DEADLINE_S), or DESCRIBE_DEADLINE_S with one warning when the setting is
+    not a number within DESCRIBE_DEADLINE_BOUNDS_S."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_DESCRIBE_DEADLINE_S") or "").strip()
+    if not raw:
+        return DESCRIBE_DEADLINE_S
+    lo, hi = DESCRIBE_DEADLINE_BOUNDS_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = None
+    if value is not None and lo <= value <= hi:
+        return value
+    if raw not in _describe_deadline_warned:
+        _describe_deadline_warned.add(raw)
+        log.warning("DIYKEY_DESCRIBE_DEADLINE_S=%r is not a number of seconds from %g to %g; "
+                    "using %g", raw, lo, hi, DESCRIBE_DEADLINE_S)
+    return DESCRIBE_DEADLINE_S
 
 
 def _handle_describe(console_host, mac_nosep, task_body, version=None, received=None):
@@ -2289,15 +2313,15 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None, received=
     {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
-    retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
+    retry" and completes the task instead of waiting out Protect's task timeout.
     descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384), the column session
     search ranks by (readRankedSessionIds): e5_embed's passage vector, sent
     when DIYKEY_E5_MODEL is set unless DIYKEY_DESC_EMBED=0. Without it no session is ever found.
 
     version: Protect only checks it is a string; a real key's value is unknown, so the firmware
     version stands in. received: time.monotonic() when the task arrived (default: now); the
-    VLM calls must finish DESCRIBE_DEADLINE_S after it."""
-    deadline = (time.monotonic() if received is None else received) + DESCRIBE_DEADLINE_S
+    VLM calls must finish _describe_deadline_s() after it, else it posts failed "out of time"."""
+    deadline = (time.monotonic() if received is None else received) + _describe_deadline_s()
     payload = (task_body or {}).get("payload") or {}
     res_url = (task_body or {}).get("resUrl")
     body = {"camera": payload.get("camera"), "event": payload.get("event"),
@@ -2325,7 +2349,7 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None, received=
                 log.warning("describe %s: %.1f s left of Protect's limit; not described",
                             payload.get("event"), left)
             else:
-                text = vlm_describe.describe(img, timeout=min(vlm_describe.OPENAI_TIMEOUT_S,
+                text = vlm_describe.describe(img, timeout=min(vlm_describe.summary_timeout(),
                                                               left))
                 reason = "no description"
         if not text:

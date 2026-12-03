@@ -2596,7 +2596,7 @@ class TestDeepDescribe(_StateDirTest):
         body = self._run(text=None).call_args.kwargs["json"]
         self.assertEqual(body["failed"], [{"reason": "no description"}])
 
-    # Deadline: Protect waits 30 s for the whole describe.
+    # Deadline: just under Protect's own describe task timeout, from the task's arrival.
 
     def _clocked(self, at_describe, **kw):
         """_run with a fake clock: 0 when the task arrives, ``at_describe`` from the summary
@@ -2613,28 +2613,50 @@ class TestDeepDescribe(_StateDirTest):
             post = self._run(describe=mock.Mock(side_effect=describe), received=0.0, **kw)
         return post.call_args.kwargs["json"]
 
-    def test_summary_gets_its_own_limit_or_the_time_left(self):
-        clock = [1.0]
+    def _at(self, now, **kw):
+        """_run with the clock stopped at ``now`` and the task arrived at 0."""
         fake_time = mock.Mock(wraps=time)
-        fake_time.monotonic.side_effect = lambda: clock[0]
+        fake_time.monotonic.return_value = now
         with mock.patch.object(ucp4_client, "time", fake_time):
-            self._run(received=0.0)
-            self.assertEqual(self.describe.call_args.kwargs["timeout"],
-                             ucp4_client.vlm_describe.OPENAI_TIMEOUT_S)
-            clock[0] = 20.0  # a slow frame fetch or a wait in the queue
-            self._run(received=0.0)
-            self.assertEqual(self.describe.call_args.kwargs["timeout"],
-                             ucp4_client.DESCRIBE_DEADLINE_S - 20.0)
+            return self._run(received=0.0, **kw).call_args.kwargs["json"]
+
+    def test_deadline_is_under_protects_describe_timeout(self):
+        self.assertLess(ucp4_client.DESCRIBE_DEADLINE_S, 180)
+
+    def test_summary_gets_its_own_limit_or_the_time_left(self):
+        self._at(1.0)
+        self.assertEqual(self.describe.call_args.kwargs["timeout"],
+                         ucp4_client.vlm_describe.OPENAI_TIMEOUT_S)
+        self._at(1.0, env={"DIYKEY_VLM_TIMEOUT": "60"})
+        self.assertEqual(self.describe.call_args.kwargs["timeout"], 60.0)
+        self._at(ucp4_client.DESCRIBE_DEADLINE_S - 5)  # a slow frame fetch or a long queue
+        self.assertEqual(self.describe.call_args.kwargs["timeout"], 5.0)
+
+    def test_describe_that_waited_in_the_queue_is_still_described(self):
+        body = self._at(40.0)
+        self.assertEqual(body["description"], "A person walks.")
+        self.assertNotIn("failed", body)
 
     def test_out_of_time_posts_a_failure_without_describing(self):
-        clock = [ucp4_client.DESCRIBE_DEADLINE_S - 1]
-        fake_time = mock.Mock(wraps=time)
-        fake_time.monotonic.side_effect = lambda: clock[0]
-        with mock.patch.object(ucp4_client, "time", fake_time):
-            body = self._run(received=0.0).call_args.kwargs["json"]
-        self.describe.assert_not_called()
-        self.assertEqual((body["description"], body["failed"]),
-                         ("", [{"reason": "out of time"}]))
+        for now, env in ((ucp4_client.DESCRIBE_DEADLINE_S - 1, {}),
+                         (40.0, {"DIYKEY_DESCRIBE_DEADLINE_S": "30"})):
+            body = self._at(now, env=env)
+            self.describe.assert_not_called()
+            self.assertEqual((body["description"], body["failed"]),
+                             ("", [{"reason": "out of time"}]), env)
+
+    def test_deadline_setting(self):
+        ucp4_client._describe_deadline_warned.clear()
+        self.addCleanup(ucp4_client._describe_deadline_warned.clear)
+        deadline = ucp4_client._describe_deadline_s
+        self.assertEqual(deadline({}), ucp4_client.DESCRIBE_DEADLINE_S)
+        self.assertEqual(deadline({"DIYKEY_DESCRIBE_DEADLINE_S": "600"}), 600.0)
+        for bad in ("soon", "0", "-5", "9", "1801"):
+            with self.assertLogs("ucp4-client", "WARNING"):
+                self.assertEqual(deadline({"DIYKEY_DESCRIBE_DEADLINE_S": bad}),
+                                 ucp4_client.DESCRIBE_DEADLINE_S, bad)
+        with self.assertNoLogs("ucp4-client", "WARNING"):  # once per value
+            deadline({"DIYKEY_DESCRIBE_DEADLINE_S": "soon"})
 
     def _person_attrs_task(self):
         task = self._task()
@@ -2648,10 +2670,10 @@ class TestDeepDescribe(_StateDirTest):
         task = self._person_attrs_task()
         with mock.patch.object(ucp4_client.vlm_describe, "attributes",
                                return_value=["gender:female"]) as attrs:
-            body = self._clocked(10.0, task=task, env={"DIYKEY_DESCRIBE_ATTRS": "1"},
+            body = self._clocked(60.0, task=task, env={"DIYKEY_DESCRIBE_ATTRS": "1"},
                                  shape=(100, 100, 3))
         self.assertEqual(attrs.call_args.kwargs["timeout"],
-                         ucp4_client.DESCRIBE_DEADLINE_S - 10.0)
+                         ucp4_client.DESCRIBE_DEADLINE_S - 60.0)
         self.assertEqual(body["labels"], ["gender:female"])
 
     def test_slow_summary_skips_the_attributes(self):
