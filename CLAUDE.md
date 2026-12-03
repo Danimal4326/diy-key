@@ -104,6 +104,10 @@ only: no vendor code or binaries in the repo, no console modification.
   reconnect reporting the new version. Release builds are listed at
   `https://fw-update.ui.com/api/firmware?filter=eq~~product~~AI-Key&filter=eq~~platform~~OrinNX256`.
 - **Retroactive processing** is one-shot per AI Key record (starts only from `not_started`).
+- **Task timeouts** (`resolveTaskTimeoutMs`, Protect 7.3.74): `generateDescription` and
+  `generateEmbeddings` tasks fail as TIMEOUT after `featureFlags.deepTaskTimeoutMs` when that is
+  positive, else 3 min; every other AI task after 30 min. The describe request's `timeoutMs`
+  (30 s) is not enforced (confirmed live: results after 53 s were saved).
 - **Face Enhance needs `faceEnhanceSettings.allCameras: true`** (Protect bug). The task start calls
   `pickTargetAiProcessor([FACE_ENHANCE])` without a camera id, while other features pass one
   (`pickTargetAiProcessor([SPEECH_TO_TEXT], cameraId)`). `findPreferenceAiProcessor` keeps a key

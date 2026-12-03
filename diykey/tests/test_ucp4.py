@@ -837,16 +837,58 @@ class TestDescribePrompts(_StateDirTest):
         self.assertEqual(ucp4_client._describe_prompt_configs(), decoded)
         self.assertEqual(self._call("getInfo")["featureFlags"]["describeConfigHash"], self.HASH)
 
-    def _attrs(self, detections, env="1", main=None, box=None):
+    def _attrs(self, detections, env="1", main=None, box=None, prompts=None, deadline=None):
         import numpy as np
-        self._call("changeDescribePrompts", self._attr_body())
+        if prompts is None:
+            self._call("changeDescribePrompts", self._attr_body())
+        else:
+            config.write_describe_prompts(self.d, {"configHash": self.HASH, "decoded": prompts})
         tagger = mock.Mock()
         tagger.detect.return_value = detections
         img = np.zeros((200, 400, 3), dtype=np.uint8)
         with mock.patch.dict(os.environ, {"DIYKEY_DESCRIBE_ATTRS": env}), \
                 mock.patch.object(ucp4_client.vlm_describe, "attributes",
                                   return_value=["top:hoodie", "carry:box"]) as attrs:
-            return ucp4_client._attribute_labels(tagger, img, main, box), attrs
+            return ucp4_client._attribute_labels(tagger, img, main, box, deadline=deadline), attrs
+
+    @staticmethod
+    def _decoded_prompts(*keys):
+        return {k: {"systemPrompt": f"SYS {k}", "userPrompt": f"Describe {k}"} for k in keys}
+
+    def test_face_session_falls_back_to_a_person_prompt(self):
+        person = [("person", 0.9, (200, 40, 40, 100))]
+        for keys, want in ((("face", "face+person", "person"), "SYS face"),
+                           (("face+person", "person", "vehicle"), "SYS face+person"),
+                           (("person", "vehicle"), "SYS person")):
+            labels, attrs = self._attrs(person, main="face",
+                                        prompts=self._decoded_prompts(*keys))
+            self.assertEqual(labels, ["top:hoodie", "carry:box"], keys)
+            self.assertEqual(attrs.call_args.args[1], want, keys)
+            self.assertEqual(attrs.call_args.kwargs, {"kind": "face"})
+        labels, attrs = self._attrs(person, main="face",
+                                    prompts=self._decoded_prompts("vehicle", "animal"))
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
+
+    def test_prompt_without_text_is_skipped(self):
+        prompts = self._decoded_prompts("person")
+        prompts["face"] = {"systemPrompt": "", "userPrompt": "Describe face"}
+        _labels, attrs = self._attrs([("person", 0.9, (200, 40, 40, 100))], main="face",
+                                     prompts=prompts)
+        self.assertEqual(attrs.call_args.args[1], "SYS person")
+
+    def test_attributes_get_the_time_left(self):
+        person = [("person", 0.9, (200, 40, 40, 100))]
+        _labels, attrs = self._attrs(person, main="person", deadline=time.monotonic() + 10)
+        self.assertAlmostEqual(attrs.call_args.kwargs["timeout"], 10, delta=1)
+
+    def test_attributes_skipped_near_the_deadline(self):
+        person = [("person", 0.9, (200, 40, 40, 100))]
+        with self.assertLogs("ucp4-client", "INFO") as logs:
+            labels, attrs = self._attrs(person, main="person", deadline=time.monotonic() + 1)
+        self.assertEqual(labels, [])
+        attrs.assert_not_called()
+        self.assertTrue(any("skipped" in line for line in logs.output), logs.output)
 
     def test_person_prompt_on_largest_person_crop(self):
         labels, attrs = self._attrs([("car", 0.9, (0, 0, 300, 150)),
@@ -2414,7 +2456,8 @@ class TestDeepDescribe(_StateDirTest):
                                     "objects": [{"ts": 2000}, {"ts": 4000}, {"ts": 3000}]}]}}
 
     def _run(self, task=None, text="A person walks.", env=None, tags=None, vec=None,
-             clip="/c.mp4", frame=True, version=None, vlm=True, detections=()):
+             clip="/c.mp4", frame=True, version=None, vlm=True, detections=(), describe=None,
+             received=None, shape=(4, 4, 3)):
         import numpy as np
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         tagger = mock.Mock()
@@ -2426,18 +2469,20 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "extract_frames",
                                   mock.Mock(return_value={3000: "/f.jpg"})) as ef, \
                 mock.patch.object(ucp4_client.clip_fetch, "prune"), \
-                mock.patch("cv2.imread", return_value=np.zeros((4, 4, 3), "uint8")
+                mock.patch("cv2.imread", return_value=np.zeros(shape, "uint8")
                            if frame else None), \
                 mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=vlm), \
                 mock.patch.object(ucp4_client.vlm_describe, "describe",
-                                  mock.Mock(return_value=text)), \
+                                  describe or mock.Mock(return_value=text)) as self.describe, \
                 mock.patch.object(ucp4_client, "_get_tagger",
                                   mock.Mock(return_value=tagger if tags is not None else None)), \
                 mock.patch.object(ucp4_client.e5_embed, "passage_embed",
                                   mock.Mock(return_value=vec)) as self.passage, \
                 mock.patch.object(ucp4_client.requests, "post", post):
             ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK,
-                                         **({"version": version} if version else {}))
+                                         **({"version": version} if version else {}),
+                                         **({"received": received} if received is not None
+                                            else {}))
         self.fetch_clip, self.extract = fc, ef
         return post
 
@@ -2673,6 +2718,162 @@ class TestDeepDescribe(_StateDirTest):
         body = self._run(text=None).call_args.kwargs["json"]
         self.assertEqual(body["failed"], [{"reason": "no description"}])
 
+    # Deadline: just under Protect's own describe task timeout, from the task's arrival.
+
+    def _clocked(self, at_describe, **kw):
+        """_run with a fake clock: 0 when the task arrives, ``at_describe`` from the summary
+        call on."""
+        clock = [0.0]
+
+        def describe(img, **kwargs):
+            clock[0] = at_describe
+            return "A person walks."
+
+        fake_time = mock.Mock(wraps=time)
+        fake_time.monotonic.side_effect = lambda: clock[0]
+        with mock.patch.object(ucp4_client, "time", fake_time):
+            post = self._run(describe=mock.Mock(side_effect=describe), received=0.0, **kw)
+        return post.call_args.kwargs["json"]
+
+    def _at(self, now, **kw):
+        """_run with the clock stopped at ``now`` and the task arrived at 0."""
+        fake_time = mock.Mock(wraps=time)
+        fake_time.monotonic.return_value = now
+        with mock.patch.object(ucp4_client, "time", fake_time):
+            return self._run(received=0.0, **kw).call_args.kwargs["json"]
+
+    def test_deadline_is_under_protects_describe_timeout(self):
+        self.assertLess(ucp4_client.DESCRIBE_DEADLINE_S, 180)
+
+    def test_summary_gets_its_own_limit_or_the_time_left(self):
+        self._at(1.0)
+        self.assertEqual(self.describe.call_args.kwargs["timeout"],
+                         ucp4_client.vlm_describe.OPENAI_TIMEOUT_S)
+        self._at(1.0, env={"DIYKEY_VLM_TIMEOUT": "60"})
+        self.assertEqual(self.describe.call_args.kwargs["timeout"], 60.0)
+        self._at(ucp4_client.DESCRIBE_DEADLINE_S - 5)  # a slow frame fetch or a long queue
+        self.assertEqual(self.describe.call_args.kwargs["timeout"], 5.0)
+
+    def test_describe_that_waited_in_the_queue_is_still_described(self):
+        body = self._at(40.0)
+        self.assertEqual(body["description"], "A person walks.")
+        self.assertNotIn("failed", body)
+
+    def test_out_of_time_posts_a_failure_without_describing(self):
+        for now, env in ((ucp4_client.DESCRIBE_DEADLINE_S - 1, {}),
+                         (40.0, {"DIYKEY_DESCRIBE_DEADLINE_S": "30"})):
+            body = self._at(now, env=env)
+            self.describe.assert_not_called()
+            self.assertEqual((body["description"], body["failed"]),
+                             ("", [{"reason": "out of time"}]), env)
+
+    def test_deadline_setting(self):
+        ucp4_client._describe_deadline_warned.clear()
+        self.addCleanup(ucp4_client._describe_deadline_warned.clear)
+        deadline = ucp4_client._describe_deadline_s
+        self.assertEqual(deadline({}), ucp4_client.DESCRIBE_DEADLINE_S)
+        self.assertEqual(deadline({"DIYKEY_DESCRIBE_DEADLINE_S": "600"}), 600.0)
+        for bad in ("soon", "0", "-5", "9", "1801"):
+            with self.assertLogs("ucp4-client", "WARNING"):
+                self.assertEqual(deadline({"DIYKEY_DESCRIBE_DEADLINE_S": bad}),
+                                 ucp4_client.DESCRIBE_DEADLINE_S, bad)
+        with self.assertNoLogs("ucp4-client", "WARNING"):  # once per value
+            deadline({"DIYKEY_DESCRIBE_DEADLINE_S": "soon"})
+
+    def _person_attrs_task(self):
+        task = self._task()
+        task["payload"]["videos"][0]["objects"] = [
+            {"ts": 3000, "objectType": "person", "coord": [250, 0, 500, 1000]}]
+        config.write_describe_prompts(self.d, {"configHash": "h", "decoded": {
+            "person": {"systemPrompt": "SYS person", "userPrompt": "Describe person"}}})
+        return task
+
+    def test_attributes_share_the_deadline_with_the_summary(self):
+        task = self._person_attrs_task()
+        with mock.patch.object(ucp4_client.vlm_describe, "attributes",
+                               return_value=["gender:female"]) as attrs:
+            body = self._clocked(60.0, task=task, env={"DIYKEY_DESCRIBE_ATTRS": "1"},
+                                 shape=(100, 100, 3))
+        self.assertEqual(attrs.call_args.kwargs["timeout"],
+                         ucp4_client.DESCRIBE_DEADLINE_S - 60.0)
+        self.assertEqual(body["labels"], ["gender:female"])
+
+    def test_slow_summary_skips_the_attributes(self):
+        task = self._person_attrs_task()
+        with mock.patch.object(ucp4_client.vlm_describe, "attributes",
+                               return_value=["gender:female"]) as attrs:
+            body = self._clocked(ucp4_client.DESCRIBE_DEADLINE_S - 1, task=task,
+                                 env={"DIYKEY_DESCRIBE_ATTRS": "1"}, shape=(100, 100, 3))
+        attrs.assert_not_called()
+        self.assertEqual(body["description"], "A person walks.")
+        self.assertNotIn("labels", body)
+
+    # Malformed requests still get their failure POST.
+
+    def test_null_and_malformed_entries_are_skipped(self):
+        task = self._task()
+        task["payload"]["videos"] = [None, "x", {"reqUrl": None, "objects": [{"ts": 1}]},
+                                     {"reqUrl": self.TASK["payload"]["videos"][0]["reqUrl"],
+                                      "objects": [None, {"ts": "soon"}, {"ts": True},
+                                                  {"ts": 3000}, 7]}]
+        task["payload"]["images"] = [None, 5]
+        body = self._run(task=task).call_args.kwargs["json"]
+        self.assertEqual(body["description"], "A person walks.")
+        self.assertEqual(self.extract.call_args.args[1:], (1000, [3000]))
+
+    def test_non_list_entries_are_no_frame(self):
+        for payload in ({"videos": {"reqUrl": "x"}, "images": None},
+                        {"videos": [{"reqUrl": "/v?start=abc", "objects": [{"ts": 3000}]}],
+                         "images": "nope"},
+                        {"videos": [{"reqUrl": "/v?start=1000", "objects": 3}]}):
+            task = {**self.TASK, "payload": {"camera": "cam1", "event": "ev1", **payload}}
+            body = self._run(task=task).call_args.kwargs["json"]
+            self.assertEqual((body["description"], body["failed"]),
+                             ("", [{"reason": "no frame"}]), payload)
+
+    def test_frame_error_still_posts_the_failure(self):
+        with mock.patch.object(ucp4_client, "_describe_frame",
+                               side_effect=RuntimeError("bad request")), \
+                self.assertLogs("ucp4-client", "WARNING"):
+            body = self._run(task=self.IMAGES_TASK).call_args.kwargs["json"]
+        self.assertEqual(body["description"], "")
+        self.assertEqual(body["failed"], [{"objectId": "o1", "reason": "no frame"},
+                                          {"objectId": "o2", "reason": "no frame"}])
+
+    def test_labels_error_still_posts_the_description(self):
+        with mock.patch.object(ucp4_client, "_attribute_labels",
+                               side_effect=RuntimeError("detector")), \
+                self.assertLogs("ucp4-client", "WARNING"):
+            body = self._run(tags=["person"]).call_args.kwargs["json"]
+        self.assertEqual(body["description"], "A person walks.")
+        self.assertNotIn("labels", body)
+
+    def _fetched_images(self, images):
+        task = {**self.TASK, "payload": {"camera": "cam1", "event": "ev1", "pass": "open",
+                                         "images": images}}
+        fetched = []
+
+        def fetch(url, headers, cert, path):
+            fetched.append(url.rsplit("/", 1)[-1])
+            return path
+
+        with mock.patch.object(ucp4_client.clip_fetch, "fetch_image", fetch):
+            self._run(task=task)
+        return fetched
+
+    def test_image_fallback_takes_the_main_object(self):
+        def image(i, kind):
+            return {"reqUrl": f"/internal/aiprocessors/image/{i}", "objectId": i,
+                    "objectType": kind}
+        # person outranks vehicle, so the person's image is described, not the first one.
+        self.assertEqual(self._fetched_images([image("i1", "vehicle"), image("i2", "person")]),
+                         ["i2"])
+        self.assertEqual(self._fetched_images([image("i1", "car"), image("i2", "animal")]),
+                         ["i1"])
+        self.assertEqual(self._fetched_images([{"reqUrl": "/internal/aiprocessors/image/i1"},
+                                               {"reqUrl": "/internal/aiprocessors/image/i2"}]),
+                         ["i1"])
+
     def test_version_is_a_string_on_success_and_failure(self):
         # Protect only accepts a string here.
         self.assertEqual(self._run(version="2.2.8").call_args.kwargs["json"]["version"],
@@ -2688,9 +2889,12 @@ class TestDeepDescribe(_StateDirTest):
         with mock.patch.object(ucp4_client, "_submit_task", submit), \
                 mock.patch.object(ucp4_client.config, "pinned_fw_version",
                                   return_value=None):
+            t0 = time.monotonic()
             ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
-        self.assertEqual(submit.call_args.args[2],
-                         ("192.0.2.1", "fcecdaaabbcc", self.TASK, "2.2.8"))
+        args = submit.call_args.args[2]
+        self.assertEqual(args[:4], ("192.0.2.1", "fcecdaaabbcc", self.TASK, "2.2.8"))
+        # When the task arrived: the describe deadline counts from it.
+        self.assertTrue(t0 <= args[4] <= time.monotonic(), args[4])
 
     def test_action_dispatch(self):
         submit = mock.Mock(return_value=True)

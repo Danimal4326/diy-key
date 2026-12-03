@@ -372,8 +372,18 @@ what it can't see well, such as a vehicle's use or a person's hair. Two more set
 
 | Setting | Default | |
 |---|---|---|
-| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take. The sentence and the labels share Protect's 30 s limit, so keep it under about 25 |
+| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take. It gets at most the time left before `DIYKEY_DESCRIBE_DEADLINE_S`, and is skipped (no labels) when less than 3 s remain |
 | `DIYKEY_VLM_VEHICLE_DETAIL` | off | `1` also keeps the vehicle's brand, model and year. A small VLM often gets them wrong, which puts wrong answers in search; turn it on only with a model that reads them reliably |
+
+**Slow hardware.** The key describes one session at a time, so in a burst a session can wait
+for the ones before it. A description may take as long as it needs until
+`DIYKEY_DESCRIBE_DEADLINE_S`, counted from when Protect asked for it; after that the key reports
+it failed, since Protect gives up on it at 3 minutes anyway.
+
+| Setting | Default | |
+|---|---|---|
+| `DIYKEY_VLM_TIMEOUT` | `14` | seconds one request for the sentence may take, for an AI Summary and a description alike. Raise it when your VLM is slower. A summary you open in the app still has to arrive within Protect's 15 s |
+| `DIYKEY_DESCRIBE_DEADLINE_S` | `170` | seconds a description may take, waiting included, before the key reports it failed (10 to 1800). Keep it under 180: Protect gives up after 3 minutes |
 
 To search sessions by their descriptions, add [Deep Analysis search](#deep-analysis-search).
 
