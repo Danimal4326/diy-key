@@ -102,19 +102,19 @@ class TestResolveIdentity(unittest.TestCase):
             self.assertEqual(config.resolve_mac("eth0", None, {}), "000000000000")
 
     def test_ip_precedence(self):
-        with mock.patch.object(config, "_iface_ip", return_value="10.0.0.9"):
-            self.assertEqual(config.resolve_ip("eth0", {}, "10.0.0.5"), "10.0.0.5")
-            self.assertEqual(config.resolve_ip("eth0", {"mode": "static", "ip": "10.0.0.7"}),
-                             "10.0.0.7")
-            self.assertEqual(config.resolve_ip("eth0", {}, "0.0.0.0"), "10.0.0.9")
+        with mock.patch.object(config, "_iface_ip", return_value="192.0.2.9"):
+            self.assertEqual(config.resolve_ip("eth0", {}, "192.0.2.5"), "192.0.2.5")
+            self.assertEqual(config.resolve_ip("eth0", {"mode": "static", "ip": "192.0.2.7"}),
+                             "192.0.2.7")
+            self.assertEqual(config.resolve_ip("eth0", {}, "0.0.0.0"), "192.0.2.9")
         with mock.patch.object(config, "_iface_ip", return_value=None):
             self.assertEqual(config.resolve_ip("eth0", {}, None), "0.0.0.0")
 
     def test_advertised_ip_env(self):
         with mock.patch.dict(os.environ, {"DIYKEY_ADVERTISE_IP": "192.0.2.50"}):
-            self.assertEqual(config.advertised_ip("10.0.0.9"), "192.0.2.50")
+            self.assertEqual(config.advertised_ip("192.0.2.9"), "192.0.2.50")
         with mock.patch.dict(os.environ, {"DIYKEY_ADVERTISE_IP": ""}):
-            self.assertEqual(config.advertised_ip("10.0.0.9"), "10.0.0.9")
+            self.assertEqual(config.advertised_ip("192.0.2.9"), "192.0.2.9")
 
 
 class TestStateFiles(unittest.TestCase):
@@ -124,7 +124,7 @@ class TestStateFiles(unittest.TestCase):
 
     def test_atomic_write_is_private_and_complete(self):
         path = os.path.join(self.d, "sub", "state.json")
-        config.atomic_write_json(path, {"hosts": ["10.0.0.5:7442"], "token": "t"})
+        config.atomic_write_json(path, {"hosts": ["192.0.2.5:7442"], "token": "t"})
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         with open(path) as f:
             self.assertEqual(json.load(f)["token"], "t")
@@ -134,7 +134,7 @@ class TestStateFiles(unittest.TestCase):
         self.assertFalse(config.is_adopted(self.d))
         self.assertIsNone(config.read_token(self.d))
         config.write_adopt_state(self.d, {
-            "hosts": ["10.0.0.5:7442"], "token": "tok",
+            "hosts": ["192.0.2.5:7442"], "token": "tok",
             "consoleId": "00000000-0000-4000-8000-000000000003"})
         self.assertTrue(config.is_adopted(self.d))
         self.assertEqual(config.read_token(self.d), "tok")
@@ -147,7 +147,7 @@ class TestStateFiles(unittest.TestCase):
             self.assertEqual(json.load(f), {})
 
     def test_hosts_alone_counts_as_adopted(self):
-        config.write_adopt_state(self.d, {"hosts": ["10.0.0.5:7442"]})
+        config.write_adopt_state(self.d, {"hosts": ["192.0.2.5:7442"]})
         self.assertTrue(config.is_adopted(self.d))
 
     def test_corrupt_state_is_not_adopted(self):

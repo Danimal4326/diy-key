@@ -79,7 +79,7 @@ Open items for the macOS / Protect 7.3.70 work. Newest first within each section
   connected non-bridge devices (Network app >= 7.4.40) and (b) the camera uplink lookup 100 s
   after each camera connects. A 404 is logged at error level and
   returns null; the callers skip the update and keep the old `uplinkDevice` /
-  `wifiConnectionState`. Seen for this DIY-Key (`fc:ec:da:00:00:01`), emulated cameras, an
+  `wifiConnectionState`. Seen for this DIY-Key (`FCECDA000001`), emulated cameras, an
   ONVIF camera and an AI Port, none of which Network knows by those MACs.
 - **`X-Token` re-sent after every restart**: `used_tokens` is per process, so a fresh start sends
   the old single-use token again. The console still accepts the connection; check whether it

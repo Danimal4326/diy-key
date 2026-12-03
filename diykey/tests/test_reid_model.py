@@ -299,7 +299,7 @@ class SegmentTest(unittest.TestCase):
                 mock.patch.object(ucp4_client, "_get_tagger", return_value=FakeTagger()), \
                 mock.patch.object(ucp4_client.clip_fetch, "fetch_clip", fetch), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._segment_video("10.0.0.5", "fcecdaaabbcc", body)
+            ucp4_client._segment_video("192.0.2.5", "fcecdaaabbcc", body)
         url = fetch.call_args[0][0]
         self.assertIn("start=9000&end=11000", url)
         self.assertEqual(post.call_args.kwargs["json"], {"error": "Failed to download video"})

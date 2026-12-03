@@ -97,7 +97,7 @@ Create the unit (identity is fixed at creation):
 ```bash
 cd diykey
 sudo "$HOME/diykey-venv/bin/python" core/instance_manager.py create main --parent-iface <board-nic> \
-  --mac FC:EC:DA:00:00:01 --device-id <device-id> --state-dir instances/main
+  --mac FCECDA000001 --device-id <device-id> --state-dir instances/main
 ```
 
 The unit records the interpreter that runs `create`, so use the venv's python: plain

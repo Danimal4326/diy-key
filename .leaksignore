@@ -1,0 +1,21 @@
+# Synthetic face test fixture; no identity or lab data.
+path:diykey/stage5_faceid/models/test.jpg
+# Upstream model-export sample used by the Docker and model-export targets.
+path:rknn_convert/bus.jpg
+# The VLM code builds a data URL from a runtime JPEG; this is the prefix only.
+path:diykey/stage3_wss/vlm_describe.py
+allow:data:image
+path:diykey/tests/test_vlm_describe.py
+allow:data:image
+# Synthetic MAC fixtures in unit tests; not device identities.
+path:diykey/tests/*
+allow:([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}
+# Upstream Docker container user, not a host home.
+path:docker/compose.stt.yaml
+allow:/home/ovms
+path:docker/compose.vlm.yaml
+allow:/home/ovms
+path:docker/stt/graph.pbtxt
+allow:/home/ovms
+path:docker/vlm/graph.pbtxt
+allow:/home/ovms

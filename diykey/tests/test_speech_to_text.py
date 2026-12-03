@@ -157,7 +157,7 @@ class SettingsTest(unittest.TestCase):
     def test_enabled(self):
         self.assertTrue(stt.enabled({"DIYKEY_STT": "openai", "DIYKEY_STT_URL": self.URL}))
         self.assertTrue(stt.enabled({"DIYKEY_STT": " OpenAI ",
-                                     "DIYKEY_STT_URL": " HTTPS://stt.lan/v1/audio/transcriptions"}))
+                                     "DIYKEY_STT_URL": " HTTPS://stt.example/v1/audio/transcriptions"}))
         for value in (None, "", "0", "off", "false"):
             env = {} if value is None else {"DIYKEY_STT": value}
             self.assertFalse(stt.enabled({**env, "DIYKEY_STT_URL": self.URL}), value)
@@ -169,7 +169,7 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(stt._warned.clear)
         with self.assertLogs("diykey.stt", "WARNING") as logs:
             for url in (None, "", "  ", "127.0.0.1:8001/v3/audio/transcriptions",
-                        "ftp://stt.lan/x"):
+                        "ftp://stt.example/x"):
                 env = {"DIYKEY_STT": "openai"}
                 if url is not None:
                     env["DIYKEY_STT_URL"] = url

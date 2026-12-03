@@ -95,7 +95,7 @@ class _StateDirTest(unittest.TestCase):
         ucp4_client.ADOPT_STATE_FILE = self._orig_file
 
     def _adopt(self, token="tok", extra=None):
-        config.write_adopt_state(self.d, {"hosts": ["10.0.0.5:7442"], "token": token,
+        config.write_adopt_state(self.d, {"hosts": ["192.0.2.5:7442"], "token": token,
                                           **(extra or {})})
 
 
@@ -105,7 +105,7 @@ class TestHandleAction(_StateDirTest):
         "type": "UP-AI-KEY",
         "version": "2.2.6",
         "device_id": "00000000-0000-4000-8000-000000000001",
-        "ip": "10.0.0.9",
+        "ip": "192.0.2.9",
     }
 
     def _call(self, action, body=None):
@@ -114,13 +114,13 @@ class TestHandleAction(_StateDirTest):
     def test_get_info_shape(self):
         self._adopt()
         reply = ucp4_client.handle_action(
-            {"action": "getInfo"}, {}, {**self.DEVICE, "console_host": "10.0.0.5"})
+            {"action": "getInfo"}, {}, {**self.DEVICE, "console_host": "192.0.2.5"})
         self.assertEqual(reply["mac"], "fcecdaaabbcc")
         self.assertEqual(reply["type"], "UP-AI-KEY")
         self.assertEqual(reply["version"], "2.2.6")
         self.assertTrue(reply["adopted"])
         self.assertEqual(reply["deviceId"], "00000000-0000-4000-8000-000000000001")
-        self.assertEqual(reply["connectionHost"], "10.0.0.5")
+        self.assertEqual(reply["connectionHost"], "192.0.2.5")
         self.assertEqual(reply["poeType"], "802.3bt")
 
     def test_get_info_has_no_guid(self):
@@ -144,7 +144,7 @@ class TestHandleAction(_StateDirTest):
 
     def test_network_status(self):
         self.assertEqual(self._call("networkStatus"),
-                         {"ip": "10.0.0.9", "connected": True, "linkSpeedMbps": 1000})
+                         {"ip": "192.0.2.9", "connected": True, "linkSpeedMbps": 1000})
 
     def test_disk_info(self):
         self.assertEqual(self._call("diskInfo"), {"storageSize": "256"})
@@ -556,7 +556,7 @@ class TestTaskQueue(unittest.TestCase):
 
     def test_handle_action_queues_instead_of_threading(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             self.assertEqual(ucp4_client.handle_action(
                 {"action": "recognizeKeyFrames"}, {"event": "e1"}, device), {})
@@ -575,7 +575,7 @@ class TestPostRecognizeResult(unittest.TestCase):
     def _post(self, **kw):
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         with mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._post_recognize_result("10.0.0.5", "fcecdaaabbcc",
+            ucp4_client._post_recognize_result("192.0.2.5", "fcecdaaabbcc",
                                                "/internal/aiprocessors/recognize-anything",
                                                "cam1", "ev1", **kw)
         return post
@@ -587,7 +587,7 @@ class TestPostRecognizeResult(unittest.TestCase):
         name, data, ctype = files["ram"]
         self.assertEqual((name, ctype), ("ram.json", "application/json"))
         self.assertEqual(json.loads(data)["description"], "a car")
-        self.assertTrue(post.call_args.args[0].startswith("https://10.0.0.5:7444/"))
+        self.assertTrue(post.call_args.args[0].startswith("https://192.0.2.5:7444/"))
 
     def test_no_placeholder_ram(self):
         # The old placeholder had no description and failed ramInferenceSchema (M/315148).
@@ -644,7 +644,7 @@ class TestUpdateFirmware(_StateDirTest):
         "type": "UP-AI-KEY",
         "version": "2.2.6",
         "device_id": "00000000-0000-4000-8000-000000000001",
-        "ip": "10.0.0.9",
+        "ip": "192.0.2.9",
     }
 
     def setUp(self):
@@ -943,9 +943,9 @@ class TestAdoptStateWait(_StateDirTest):
 
     def test_falls_back_when_adopted_without_hosts(self):
         config.write_adopt_state(self.d, {"token": "t"})
-        state = ucp4_client.wait_for_adopt_state("10.0.0.5:7442", poll_interval=0.01,
+        state = ucp4_client.wait_for_adopt_state("192.0.2.5:7442", poll_interval=0.01,
                                                 fallback_after=0.02)
-        self.assertEqual(state, {"hosts": ["10.0.0.5:7442"], "token": None})
+        self.assertEqual(state, {"hosts": ["192.0.2.5:7442"], "token": None})
 
     def test_no_fallback_when_state_empty(self):
         config.clear_adopt_state(self.d)
@@ -958,7 +958,7 @@ class TestAdoptStateWait(_StateDirTest):
                                          {"hosts": ["1.2.3.4:7442"], "token": "n"})
             real_sleep(0)
         with mock.patch.object(ucp4_client.time, "sleep", sleep):
-            state = ucp4_client.wait_for_adopt_state("10.0.0.5:7442", poll_interval=0.01,
+            state = ucp4_client.wait_for_adopt_state("192.0.2.5:7442", poll_interval=0.01,
                                                     fallback_after=0.02)
         self.assertEqual(state["hosts"], ["1.2.3.4:7442"])
 
@@ -1281,10 +1281,10 @@ class TestTaggerConfig(unittest.TestCase):
 
 class TestSplitHostPort(unittest.TestCase):
     def test_with_port(self):
-        self.assertEqual(ucp4_client._split_host_port("10.0.0.5:7442"), ("10.0.0.5", 7442))
+        self.assertEqual(ucp4_client._split_host_port("192.0.2.5:7442"), ("192.0.2.5", 7442))
 
     def test_default_port(self):
-        self.assertEqual(ucp4_client._split_host_port("10.0.0.5"), ("10.0.0.5", 7442))
+        self.assertEqual(ucp4_client._split_host_port("192.0.2.5"), ("192.0.2.5", 7442))
 
 
 class _RecognizeTest(_StateDirTest):
@@ -1336,7 +1336,7 @@ class _RecognizeTest(_StateDirTest):
         with mock.patch.dict(os.environ, env or {}), \
                 mock.patch.object(ucp4_client.face_recog, "build_face_result", self.face), \
                 mock.patch.object(ucp4_client.lpr, "build_lpr", self.lpr):
-            ucp4_client._handle_recognize("10.0.0.5", "fcecdaaabbcc", body)
+            ucp4_client._handle_recognize("192.0.2.5", "fcecdaaabbcc", body)
 
     def _files(self, n=0):
         return self.post.call_args_list[n].kwargs["files"]
@@ -1437,13 +1437,13 @@ class TestPrefetch(_RecognizeTest):
     def test_prefetched_clip_and_frames_are_used(self):
         body = self._body()
         fut = concurrent.futures.Future()
-        fut.set_result(ucp4_client._fetch_media("10.0.0.5", "fcecdaaabbcc", body))
+        fut.set_result(ucp4_client._fetch_media("192.0.2.5", "fcecdaaabbcc", body))
         ucp4_client.clip_fetch.fetch_clip.reset_mock()
         n_extract = len(self.extracted)
         with self.assertLogs(ucp4_client.log, "INFO") as cm, \
                 mock.patch.object(ucp4_client.face_recog, "build_face_result"), \
                 mock.patch.object(ucp4_client.lpr, "build_lpr"):
-            ucp4_client._handle_recognize("10.0.0.5", "fcecdaaabbcc", body, fut)
+            ucp4_client._handle_recognize("192.0.2.5", "fcecdaaabbcc", body, fut)
         ucp4_client.clip_fetch.fetch_clip.assert_not_called()
         self.assertEqual(len(self.extracted), n_extract)
         line = self._timing(cm)
@@ -1455,7 +1455,7 @@ class TestPrefetch(_RecognizeTest):
         with self.assertLogs(ucp4_client.log, "INFO") as cm, \
                 mock.patch.object(ucp4_client.face_recog, "build_face_result"), \
                 mock.patch.object(ucp4_client.lpr, "build_lpr"):
-            ucp4_client._handle_recognize("10.0.0.5", "fcecdaaabbcc", self._body(), fut)
+            ucp4_client._handle_recognize("192.0.2.5", "fcecdaaabbcc", self._body(), fut)
         ucp4_client.clip_fetch.fetch_clip.assert_called_once()
         self.assertTrue(any("prefetch failed" in r.getMessage() for r in cm.records))
         self.assertIn("frames=3 wait=", self._timing(cm))
@@ -1739,7 +1739,7 @@ class TestRecognizeFaceLpr(_RecognizeTest):
                                   side_effect=RuntimeError("boom")), \
                 mock.patch.object(ucp4_client.lpr, "build_lpr", return_value=plate), \
                 self.assertLogs("ucp4-client", "WARNING"):
-            ucp4_client._handle_recognize("10.0.0.5", "fcecdaaabbcc", self._body(**self._metas()))
+            ucp4_client._handle_recognize("192.0.2.5", "fcecdaaabbcc", self._body(**self._metas()))
         self.assertEqual(set(self._files()), {"lpr"})
 
     def test_image_collision_keeps_first(self):
@@ -1774,7 +1774,7 @@ class TestRecognizeFaceMeta(TestRecognizeFaceLpr):
         with mock.patch.dict(os.environ, self.ON), \
                 mock.patch.object(ucp4_client.face_recog, "build_face_result", old), \
                 mock.patch.object(ucp4_client.lpr, "build_lpr", mock.Mock(return_value=None)):
-            ucp4_client._handle_recognize("10.0.0.5", "fcecdaaabbcc",
+            ucp4_client._handle_recognize("192.0.2.5", "fcecdaaabbcc",
                                           self._body(**self._metas(), faceMeta=fm))
         self.assertEqual(len(calls), 1)
 
@@ -2029,15 +2029,15 @@ class TestEnhanceImage(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "fetch_image", fetch), \
                 mock.patch.object(ucp4_client.face_enhance, "enhance", self.enhance), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_enhance_image("10.0.0.5", "fcecdaaabbcc", body or self.BODY)
+            ucp4_client._handle_enhance_image("192.0.2.5", "fcecdaaabbcc", body or self.BODY)
         return post
 
     def test_enhanced_upload(self):
         post = self._run({"DIYKEY_FACE_ENHANCE": "1"})
-        self.assertEqual(self.fetched, "https://10.0.0.5:7444" + self.BODY["reqUrl"])
+        self.assertEqual(self.fetched, "https://192.0.2.5:7444" + self.BODY["reqUrl"])
         self.enhance.assert_called_once_with(b"orig")
         url = post.call_args.args[0]
-        self.assertEqual(url, "https://10.0.0.5:7444/internal/aiprocessors/image/enhanced")
+        self.assertEqual(url, "https://192.0.2.5:7444/internal/aiprocessors/image/enhanced")
         files = post.call_args.kwargs["files"]
         # syswrapper.sh upload_image: file, camera, type=face, smartDetectObject.
         self.assertEqual(files["file"], ("img1.jpg", b"new", "image/jpeg"))
@@ -2065,7 +2065,7 @@ class TestEnhanceImage(_StateDirTest):
 
     def test_action_queued_and_counted(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             self.assertEqual(ucp4_client.handle_action({"action": "enhanceImage"}, self.BODY,
                                                        device), {})
@@ -2232,7 +2232,7 @@ class TestEnhanceGroupCounting(unittest.TestCase):
 class TestOnDemandSummary(_StateDirTest):
     TS = 1_760_000_005_000
     TASK = {"targetUri": ":7968/on_demand_inference", "timeoutMs": 15000,
-            "resUrl": "https://10.0.0.5:7444/camera-upload/tok",
+            "resUrl": "https://192.0.2.5:7444/camera-upload/tok",
             "payload": {"cameraId": "cam1", "eventId": "u1", "timestamp": TS,
                         "videoUrl": "/internal/aiprocessors/video/export?camera=cam1"
                                     f"&start={TS - 5000}&end={TS + 5000}&format=ubv"}}
@@ -2256,7 +2256,7 @@ class TestOnDemandSummary(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "prune", mock.Mock()), \
                 mock.patch.object(ucp4_client.vlm_describe, "describe", return_value=describe), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._on_demand_summary("10.0.0.5", "fcecdaaabbcc", self.TASK)
+            ucp4_client._on_demand_summary("192.0.2.5", "fcecdaaabbcc", self.TASK)
         return post
 
     def test_description_json(self):
@@ -2281,7 +2281,7 @@ class TestOnDemandSummary(_StateDirTest):
 
     def test_runs_on_own_thread_not_queue(self):
         submit, thread = mock.Mock(), mock.Mock()
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
         with mock.patch.object(ucp4_client, "_submit_task", submit), \
                 mock.patch.object(ucp4_client.threading, "Thread", thread):
             self.assertEqual(ucp4_client.handle_action({"action": "RequestAI"}, self.TASK,
@@ -2340,16 +2340,16 @@ class TestFastReverification(_StateDirTest):
                 "thumbnailMs": [1000, 2000], "thumbnailMeta": self.META, **kw}
 
     def _run(self, body):
-        ucp4_client._handle_fast_reverification("10.0.0.5", "fcecdaaabbcc", body)
+        ucp4_client._handle_fast_reverification("192.0.2.5", "fcecdaaabbcc", body)
 
     def test_image_mode_posts_reverification_field(self):
         self._run(self._body())
-        self.assertEqual(self.fetched, ["https://10.0.0.5:7444/internal/aiprocessors/image/a",
-                                        "https://10.0.0.5:7444/internal/aiprocessors/image/b"])
+        self.assertEqual(self.fetched, ["https://192.0.2.5:7444/internal/aiprocessors/image/a",
+                                        "https://192.0.2.5:7444/internal/aiprocessors/image/b"])
         self.assertEqual(sorted(self.verify.call_args.args[1]), [1000, 2000])
         self.assertEqual(self.verify.call_args.args[2]["score_threshold"], 0.8)
         self.assertEqual(self.post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/reverification")
+                         "https://192.0.2.5:7444/internal/aiprocessors/reverification")
         kw = self.post.call_args.kwargs
         self.assertEqual(kw["headers"], {"x-ident": "FCECDAAABBCC", "x-type": "UP-AI-KEY",
                                          "x-sysid": "0xa5f0"})
@@ -2380,7 +2380,7 @@ class TestFastReverification(_StateDirTest):
                 mock.patch.object(ucp4_client.clip_fetch, "extract_frames", extract):
             self._run(self._body(reqUrl=self.URL))
         self.assertEqual(self.extract_args, ("/x.mp4", 500, [1000, 2000]))
-        self.assertTrue(fc.call_args.args[0].startswith("https://10.0.0.5:7444/internal/"))
+        self.assertTrue(fc.call_args.args[0].startswith("https://192.0.2.5:7444/internal/"))
         self.post.assert_called_once()
 
     def test_placeholder_without_detector(self):
@@ -2393,7 +2393,7 @@ class TestFastReverification(_StateDirTest):
 
     def test_action_queued_through_task_pool(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             self.assertEqual(ucp4_client.handle_action({"action": "fastReverification"},
                                                        self._body(), device), {})
@@ -2420,14 +2420,14 @@ class TestEnhanceImageGroup(_StateDirTest):
                 mock.patch.object(ucp4_client.face_enhance, "enhance",
                                   mock.Mock(return_value=b"new")), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_enhance_image_group("10.0.0.5", "fcecdaaabbcc",
+            ucp4_client._handle_enhance_image_group("192.0.2.5", "fcecdaaabbcc",
                                                     body or self.BODY)
         return post
 
     def test_upload_fields_follow_firmware(self):
         post = self._run({"DIYKEY_FACE_ENHANCE": "1"})
         self.assertEqual(post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/image/enhanced-group")
+                         "https://192.0.2.5:7444/internal/aiprocessors/image/enhanced-group")
         files = post.call_args.kwargs["files"]
         # syswrapper.sh upload_image_group: file, imageUpdatedAt, type=face, group; no camera.
         self.assertEqual(files["file"][1], b"new")
@@ -2449,7 +2449,7 @@ class TestEnhanceImageGroup(_StateDirTest):
     def test_action_queued_counted_and_not_ack_only(self):
         self.assertNotIn("enhanceImageGroup", ucp4_client.ACK_ONLY_ACTIONS)
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             ucp4_client.handle_action({"action": "enhanceImageGroup"}, self.BODY, device)
         (kind, fn, _args), kw = submit.call_args
@@ -2491,7 +2491,7 @@ class TestDeepDescribe(_StateDirTest):
                 mock.patch.object(ucp4_client.e5_embed, "passage_embed",
                                   mock.Mock(return_value=vec)) as self.passage, \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_describe("10.0.0.5", "fcecdaaabbcc", task or self.TASK,
+            ucp4_client._handle_describe("192.0.2.5", "fcecdaaabbcc", task or self.TASK,
                                          **({"version": version} if version else {}),
                                          **({"received": received} if received is not None
                                             else {}))
@@ -2646,7 +2646,7 @@ class TestDeepDescribe(_StateDirTest):
         # Bare tags are dropped by Protect's sanitizeSessionLabels; only key:value labels go.
         post = self._run(tags=["person", "man", "red shirt", "night"], version="2.2.8")
         self.assertEqual(post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1")
+                         "https://192.0.2.5:7444/internal/aiprocessors/descriptions/t1")
         self.assertEqual(self.extract.call_args.args[1:], (1000, [3000]))  # median ts
         self.assertIn("format=mp4", self.fetch_clip.call_args.args[0])
         body = post.call_args.kwargs["json"]
@@ -2695,7 +2695,7 @@ class TestDeepDescribe(_StateDirTest):
 
         with mock.patch.object(ucp4_client.clip_fetch, "fetch_image", fetch):
             post = self._run(task=task)
-        self.assertEqual(fetched, ["https://10.0.0.5:7444/internal/aiprocessors/image/i1"])
+        self.assertEqual(fetched, ["https://192.0.2.5:7444/internal/aiprocessors/image/i1"])
         self.assertEqual(post.call_args.kwargs["json"]["description"], "A person walks.")
         # No frame -> empty description + failed: Protect completes the task for a retry.
         body = self._run(frame=False, clip=None).call_args.kwargs["json"]
@@ -2910,7 +2910,7 @@ class TestDeepDescribe(_StateDirTest):
 
     def test_action_dispatch(self):
         submit = mock.Mock(return_value=True)
-        device = {"console_host": "10.0.0.5", "mac_nosep": "fcecdaaabbcc", "version": "2.2.8"}
+        device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc", "version": "2.2.8"}
         with mock.patch.object(ucp4_client, "_submit_task", submit):
             ucp4_client.handle_action({"action": "RequestAI"}, self.TASK, device)
             ucp4_client.handle_action(
@@ -2928,9 +2928,9 @@ class TestGenerateEmbeddings(unittest.TestCase):
                 "payload": {"camera": "cam1", "event": "ev1",
                             "images": [{"objectId": "o1", "thumbnailId": "i1"}]}}
         with mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_generate_embeddings("10.0.0.5", "fcecdaaabbcc", task)
+            ucp4_client._handle_generate_embeddings("192.0.2.5", "fcecdaaabbcc", task)
         self.assertEqual(post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/embeddings/t9")
+                         "https://192.0.2.5:7444/internal/aiprocessors/embeddings/t9")
         body = post.call_args.kwargs["json"]
         self.assertEqual(body["embeddings"], [])
         self.assertEqual(body["failed"], [{"objectId": "o1", "reason": "no re-ID model"}])
@@ -2952,7 +2952,7 @@ class TestReidEmbed(unittest.TestCase):
                 mock.patch("cv2.imread", return_value=object()), \
                 mock.patch.object(ucp4_client.reid_model, "embed_raw", lambda _i: next(vecs)), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._handle_generate_embeddings("10.0.0.5", "fcecdaaabbcc", self._task())
+            ucp4_client._handle_generate_embeddings("192.0.2.5", "fcecdaaabbcc", self._task())
         body = post.call_args.kwargs["json"]
         self.assertEqual(len(body["embeddings"]), 1)
         e = body["embeddings"][0]
@@ -3026,9 +3026,9 @@ class TestRequestAiUrl(unittest.TestCase):
                 "payload": {"action": "classify", "params": {}}}
         with mock.patch.object(ucp4_client.requests, "post", post), \
                 mock.patch.object(ucp4_client, "_verify_from_clip", return_value=None):
-            ucp4_client._post_request_ai_result("10.0.0.5", "fec", body)
+            ucp4_client._post_request_ai_result("192.0.2.5", "fec", body)
         self.assertEqual(post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/reverify")
+                         "https://192.0.2.5:7444/internal/aiprocessors/reverify")
 
     def test_verify_from_clip_uses_the_console_host(self):
         with mock.patch.object(ucp4_client, "STATE_DIR", "/tmp/x"), \
@@ -3038,9 +3038,9 @@ class TestRequestAiUrl(unittest.TestCase):
             self.assertIsNone(ucp4_client._verify_from_clip(
                 {"event": "e", "reqUrl": "/internal/x?start=1",
                  "thumbnailMeta": [{"ts": 1, "roi": {"objectType": "person", "trackerID": 7}}]},
-                "fec", "10.0.0.5"))
+                "fec", "192.0.2.5"))
         self.assertEqual(fetch.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/x?start=1&format=mp4")
+                         "https://192.0.2.5:7444/internal/x?start=1&format=mp4")
 
 
 class TestRequestAiModels(unittest.TestCase):
@@ -3050,7 +3050,7 @@ class TestRequestAiModels(unittest.TestCase):
                 "payload": {"action": "classify", "params": params or {}}}
         with mock.patch.object(ucp4_client.requests, "post", post), \
                 mock.patch.object(ucp4_client, "_verify_from_clip", return_value=None):
-            ucp4_client._post_request_ai_result("10.0.0.5", "fec", body)
+            ucp4_client._post_request_ai_result("192.0.2.5", "fec", body)
         return post.call_args.kwargs["json"]
 
     def test_ppe_mlabel_uses_the_verifier_schema(self):
@@ -3081,18 +3081,18 @@ class TestSegmentImage(unittest.TestCase):
                 mock.patch.object(ucp4_client, "_segment_results",
                                   return_value=[{"bbox": [0, 0, 1, 1]}]), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._segment_image("10.0.0.5", "fec", task)
+            ucp4_client._segment_image("192.0.2.5", "fec", task)
         self.assertEqual(post.call_args.kwargs["json"],
                          {"results": [{"bbox": [0, 0, 1, 1]}]})
         self.assertEqual(post.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/aiprocessors/segments")
+                         "https://192.0.2.5:7444/internal/aiprocessors/segments")
 
     def test_no_model_reports_an_error(self):
         task = {"resUrl": "/x", "payload": {"imageUrl": "/i"}}
         post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         with mock.patch.object(ucp4_client, "_get_tagger", return_value=None), \
                 mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._segment_image("10.0.0.5", "fec", task)
+            ucp4_client._segment_image("192.0.2.5", "fec", task)
         self.assertEqual(post.call_args.kwargs["json"], {"error": "no re-ID model"})
 
 
@@ -3140,7 +3140,7 @@ class TestNlSearchReply(unittest.TestCase):
 
     def test_image_search_absolutises_img_uri(self):
         resp = mock.Mock(status_code=200, content=b"")
-        device = {"mac_nosep": "fec", "console_host": "10.0.0.5"}
+        device = {"mac_nosep": "fec", "console_host": "192.0.2.5"}
         with mock.patch.object(ucp4_client.requests, "get", return_value=resp) as get, \
                 mock.patch.object(ucp4_client.nl_search, "image_search",
                                   return_value={"imgEmbed": []}), \
@@ -3149,7 +3149,7 @@ class TestNlSearchReply(unittest.TestCase):
                 {"action": "IMAGE_SEARCH"}, {"imgUri": "/internal/image/i1"}, device)
         self.assertEqual(reply, {"imgEmbed": []})
         self.assertEqual(get.call_args.args[0],
-                         "https://10.0.0.5:7444/internal/image/i1")
+                         "https://192.0.2.5:7444/internal/image/i1")
 
     def test_nl_parse_failure_keeps_required_fields(self):
         # Protect 7.3.74's schema requires keyTags and txtEmbed even when the parse fails.
@@ -3264,7 +3264,7 @@ class TestResultPostLog(unittest.TestCase):
 
     def _info(self, fn, *args):
         with self.assertLogs("ucp4-client", "INFO") as cm:
-            fn("10.0.0.5", "fcecdaaabbcc", *args)
+            fn("192.0.2.5", "fcecdaaabbcc", *args)
         return [m.split(":", 2)[2] for m in cm.output if "POST" in m]
 
     def test_recognize(self):
@@ -3272,7 +3272,7 @@ class TestResultPostLog(unittest.TestCase):
                            "/internal/aiprocessors/recognize-anything", "cam1", "ev1",
                            {"description": "a person"})
         self.assertEqual(lines, ["recognizeKeyFrames task=- event=ev1: POST "
-                                 "https://10.0.0.5:7444/internal/aiprocessors/recognize-anything"
+                                 "https://192.0.2.5:7444/internal/aiprocessors/recognize-anything"
                                  " [ram] -> 200: ok"])
 
     def test_describe_takes_the_task_from_res_url(self):
@@ -3282,7 +3282,7 @@ class TestResultPostLog(unittest.TestCase):
                 mock.patch.object(ucp4_client.vlm_describe, "enabled", return_value=False):
             lines = self._info(ucp4_client._handle_describe, task)
         self.assertEqual(lines, ["describe task=t1 event=ev1 pass=close: POST "
-                                 "https://10.0.0.5:7444/internal/aiprocessors/descriptions/t1"
+                                 "https://192.0.2.5:7444/internal/aiprocessors/descriptions/t1"
                                  " -> 200: ok"])
 
     def test_embeddings_takes_the_task_from_res_url(self):
@@ -3292,7 +3292,7 @@ class TestResultPostLog(unittest.TestCase):
         with mock.patch.object(ucp4_client.reid_model, "enabled", return_value=False):
             lines = self._info(ucp4_client._handle_generate_embeddings, task)
         self.assertEqual(lines, ["generateEmbeddings task=t9 event=ev1: 0 embedded, 1 failed: "
-                                 "POST https://10.0.0.5:7444/internal/aiprocessors/embeddings/t9"
+                                 "POST https://192.0.2.5:7444/internal/aiprocessors/embeddings/t9"
                                  " -> 200"])
 
     def test_request_ai_names_the_event_of_its_params(self):
@@ -3309,9 +3309,9 @@ class TestResultPostLog(unittest.TestCase):
     def test_failed_post_keeps_the_ids(self):
         self.post.side_effect = ucp4_client.requests.ConnectionError("down")
         with self.assertLogs("ucp4-client", "WARNING") as cm:
-            ucp4_client._post_recognize_result("10.0.0.5", "fec", "/r", "cam1", "ev1",
+            ucp4_client._post_recognize_result("192.0.2.5", "fec", "/r", "cam1", "ev1",
                                                {"description": "a person"})
-        self.assertIn("recognizeKeyFrames task=- event=ev1: POST https://10.0.0.5:7444/r failed",
+        self.assertIn("recognizeKeyFrames task=- event=ev1: POST https://192.0.2.5:7444/r failed",
                       cm.output[0])
 
     def test_task_id_ignores_a_query_string(self):

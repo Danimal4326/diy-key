@@ -47,15 +47,15 @@ class TestRenderHba(unittest.TestCase):
         self.assertIn("192.0.2.15/32", out)
 
     def test_a_user_line_after_the_marker_is_kept_when_no_rule_follows(self):
-        block = "\n" + pg_access.MARKER + "\n# keep me\nhost all all 10.0.0.0/8 trust\n"
+        block = "\n" + pg_access.MARKER + "\n# keep me\nhost all all 192.0.2.0/8 trust\n"
         out = pg_access.render_hba(STOCK + block, "192.0.2.15")
         self.assertIn("# keep me", out)
-        self.assertIn("host all all 10.0.0.0/8 trust", out)
+        self.assertIn("host all all 192.0.2.0/8 trust", out)
 
     def test_adds_a_block_to_a_file_without_one(self):
-        out = pg_access.render_hba(STOCK, "10.0.0.2")
+        out = pg_access.render_hba(STOCK, "192.0.2.2")
         self.assertTrue(out.startswith(STOCK))
-        self.assertIn("hostssl unifi-protect unifi-protect 10.0.0.2/32 scram-sha-256", out)
+        self.assertIn("hostssl unifi-protect unifi-protect 192.0.2.2/32 scram-sha-256", out)
 
     def test_keeps_a_users_own_lan_rule(self):
         lan = "hostssl unifi-protect unifi-protect 192.0.2.0/24 scram-sha-256\n"
@@ -72,8 +72,8 @@ class TestConsoleAddress(unittest.TestCase):
         self.assertEqual(pg_access.console_address("192.0.2.15"), "192.0.2.15")
 
     def test_name_is_resolved(self):
-        with mock.patch.object(pg_access.socket, "gethostbyname", return_value="10.1.2.3"):
-            self.assertEqual(pg_access.console_address("protect.lan"), "10.1.2.3")
+        with mock.patch.object(pg_access.socket, "gethostbyname", return_value="192.0.2.3"):
+            self.assertEqual(pg_access.console_address("console.example"), "192.0.2.3")
 
     def test_unresolvable(self):
         with mock.patch.object(pg_access.socket, "gethostbyname", side_effect=OSError):

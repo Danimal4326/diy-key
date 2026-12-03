@@ -91,16 +91,16 @@ class TestBuildUnit(unittest.TestCase):
 
     def test_static_unit_uses_prefix(self):
         unit = instance_manager._build_unit(entry(
-            netmode="static", ip="10.0.0.50", netmask="255.255.255.0"))
-        self.assertIn("ip addr add 10.0.0.50/24 dev dk-main", unit)
+            netmode="static", ip="192.0.2.50", netmask="255.255.255.0"))
+        self.assertIn("ip addr add 192.0.2.50/24 dev dk-main", unit)
         self.assertNotIn("dhclient", unit)
 
     def test_static_with_gateway(self):
         unit = instance_manager._build_unit(entry(
-            netmode="static", ip="10.0.0.50", netmask="255.255.0.0",
-            gateway="10.0.0.1"))
-        self.assertIn("ip addr add 10.0.0.50/16 dev dk-main", unit)
-        self.assertIn("ip route add default via 10.0.0.1 dev dk-main", unit)
+            netmode="static", ip="192.0.2.50", netmask="255.255.0.0",
+            gateway="192.0.2.1"))
+        self.assertIn("ip addr add 192.0.2.50/16 dev dk-main", unit)
+        self.assertIn("ip route add default via 192.0.2.1 dev dk-main", unit)
 
     def test_paths_with_spaces_are_quoted(self):
         unit = instance_manager._build_unit(entry(state_dir="/srv/with space/x"))
@@ -231,7 +231,7 @@ class TestCreateIdentity(unittest.TestCase):
         self._patches = [
             mock.patch.object(instance_manager, "_iface_exists", return_value=True),
             mock.patch.object(instance_manager, "_write_and_start_unit"),
-            mock.patch.object(instance_manager, "_get_ip_on_iface", return_value="10.0.0.9"),
+            mock.patch.object(instance_manager, "_get_ip_on_iface", return_value="192.0.2.9"),
             mock.patch.object(instance_manager.config, "load_config",
                               return_value=dict(instance_manager.config.DEFAULTS)),
         ]
@@ -253,7 +253,7 @@ class TestCreateIdentity(unittest.TestCase):
         self.assertEqual(e["device_id"], "dev-1")
         self.assertEqual(e["state_dir"], os.path.abspath(state))
         self.assertEqual(e["iface"], "dk-main")
-        self.assertEqual(e["ip"], "10.0.0.9")
+        self.assertEqual(e["ip"], "192.0.2.9")
 
     def test_fresh_identity_defaults(self):
         e = instance_manager.create_instance("two", parent_iface="eth0")

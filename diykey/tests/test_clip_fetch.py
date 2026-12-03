@@ -26,9 +26,9 @@ class TestClipFetch(unittest.TestCase):
         )
 
     def test_mp4_url_absolute_kept(self):
-        input_url = 'https://10.0.0.1:7444/x?format=ubv'
-        result = clip_fetch.mp4_url('10.0.0.1', 7444, input_url)
-        self.assertEqual(result, 'https://10.0.0.1:7444/x?format=mp4')
+        input_url = 'https://192.0.2.1:7444/x?format=ubv'
+        result = clip_fetch.mp4_url('192.0.2.1', 7444, input_url)
+        self.assertEqual(result, 'https://192.0.2.1:7444/x?format=mp4')
 
     def test_mp4_url_adds_format(self):
         result1 = clip_fetch.mp4_url('h', 7444, '/x?a=1')

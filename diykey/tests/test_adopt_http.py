@@ -31,7 +31,7 @@ class TestPersistAdopt(unittest.TestCase):
             return json.load(f)
 
     def test_valid_payload_persists(self):
-        payload = {"hosts": ["10.0.0.5:7442"], "token": "tok", "protocol": "wss"}
+        payload = {"hosts": ["192.0.2.5:7442"], "token": "tok", "protocol": "wss"}
         self.assertTrue(adopt_http.persist_adopt(self.d, payload))
         self.assertEqual(self._state(), payload)
         self.assertEqual(stat.S_IMODE(os.stat(config.adopt_state_path(self.d)).st_mode), 0o600)
@@ -46,7 +46,7 @@ class TestPersistAdopt(unittest.TestCase):
         self.assertFalse(config.is_adopted(self.d))
 
     def test_rejected_payload_keeps_existing_state(self):
-        adopt_http.persist_adopt(self.d, {"hosts": ["10.0.0.5:7442"], "token": "old"})
+        adopt_http.persist_adopt(self.d, {"hosts": ["192.0.2.5:7442"], "token": "old"})
         self.assertFalse(adopt_http.persist_adopt(self.d, {"username": "ubnt"}))
         self.assertEqual(config.read_token(self.d), "old")
 
