@@ -361,7 +361,9 @@ def _apply_pg_password(new_password):
         log.warning("changeUserPassword: psql failed: %r", e)
         return
     if r.returncode:
-        log.warning("changeUserPassword: psql exited %d: %s", r.returncode, r.stderr.strip())
+        # psql's stderr can echo the failing SQL, which contains the new password.
+        log.warning("changeUserPassword: psql exited %d; PostgreSQL password left as is",
+                    r.returncode)
     else:
         log.info("changeUserPassword: applied the rotated password to PostgreSQL")
 ADOPT_STATE_FILE = os.path.join(config.DEFAULT_STATE_DIR, "adopt_state.json")

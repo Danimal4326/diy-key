@@ -1022,6 +1022,18 @@ class TestPgPasswordPlan(unittest.TestCase):
         self.assertIsNone(cmd)
         self.assertIn("DIYKEY_PG_SOCKET", reason)
 
+    def test_psql_error_does_not_log_the_password(self):
+        completed = mock.MagicMock(returncode=1,
+                                   stderr="ERROR: ALTER ROLE ... PASSWORD 'not-a-real-password'")
+        with mock.patch.object(ucp4_client, "_pg_password_plan",
+                               return_value=(["psql"], "ALTER ROLE ...")), \
+                mock.patch.object(ucp4_client.subprocess, "run", return_value=completed), \
+                mock.patch.object(ucp4_client.log, "warning") as warning, \
+                mock.patch.object(ucp4_client.log, "info"):
+            ucp4_client._apply_pg_password("not-a-real-password")
+        rendered = " ".join(str(c) for c in warning.call_args_list)
+        self.assertNotIn("not-a-real-password", rendered)
+
     def test_embedded_quote_is_doubled(self):
         with mock.patch.dict(os.environ, {"DIYKEY_PG_SOCKET": "/tmp/pg"}, clear=False), \
                 mock.patch.object(pg_access.sys, "platform", "darwin"):
