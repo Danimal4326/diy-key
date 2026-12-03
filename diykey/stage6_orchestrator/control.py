@@ -63,22 +63,37 @@ class Runner:
             log.error("control: reboot failed: %s", e)
 
 
-def run_loop(commands_url, key, ca_file, runner, stop, interval=5,
+def run_loop(load_config, runner, stop, interval=5,
              timeout=client.DEFAULT_TIMEOUT, urlopen=None):
-    """Poll until stop is set. Back off on network/TLS, 401 and 429."""
+    """Poll until stop is set, reloading settings each cycle.
+
+    load_config returns (config, error). A missing control key idles the loop;
+    a malformed saved config logs its error until it is fixed in the web UI.
+    """
     urlopen = urlopen or client.request.urlopen
     backoff = interval
 
-    def post(cid, status, result=None, error_text=None):
-        client.post_result(commands_url, key, cid, status, result, error_text,
-                           ca_file=ca_file, timeout=timeout, urlopen=urlopen)
-
     while not stop.is_set():
+        cfg, err = load_config()
+        if err:
+            log.warning("control: %s", err)
+            stop.wait(interval)
+            continue
+        if not cfg or not cfg.get("control_key"):
+            stop.wait(interval)
+            continue
+
+        def post(cid, status, result=None, error_text=None):
+            client.post_result(cfg["commands_url"], cfg["control_key"], cid, status,
+                               result, error_text, ca_file=cfg.get("ca"),
+                               timeout=timeout, urlopen=urlopen)
+
         try:
-            command = client.get_command(commands_url, key, ca_file=ca_file,
-                                         timeout=timeout, urlopen=urlopen)
+            command = client.get_command(cfg["commands_url"], cfg["control_key"],
+                                         ca_file=cfg.get("ca"), timeout=timeout,
+                                         urlopen=urlopen)
         except client.Unauthorized:
-            log.warning("control: unauthorized; check DIY_ORCHESTRATOR_CONTROL_KEY")
+            log.warning("control: unauthorized; check the control key")
             stop.wait(300)
             continue
         except client.RateLimited as e:

@@ -203,21 +203,41 @@ There is no guid setting: Protect looks up the AI Key's product guid by sysid
 and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` or
 `--guid` is ignored. An AI Key that Protect already holds another guid for keeps
 it until you remove the device from Protect and adopt it again.
+## Local web UI
+
+Each instance runs a small management UI on `http://127.0.0.1:8091` by default.
+It shows CPU/GPU/NPU, memory, storage and temperature, the adopted console,
+firmware, AI mode, queue and model state, and the last orchestrator report. The
+orchestrator form saves the endpoint, report and control keys, interval and CA
+path.
+
+- `DIYKEY_WEBUI_PORT` sets the port; use a different one per instance.
+- `DIYKEY_WEBUI_BIND` sets the bind address; loopback is the default.
+- `DIYKEY_WEBUI_ALLOW_REMOTE=1` permits a non-loopback bind. There is no TLS or
+  login; use an SSH tunnel rather than exposing it.
+- `DIYKEY_WEBUI=0` disables the process.
+
+The form writes `<state-dir>/orchestrator.json` at mode `0600`. Keys are never
+returned to the browser, and leaving a key field blank keeps the current value.
+The reporter reloads the file on its next cycle, so no restart is needed.
+
 ## diy-orchestrator
 
 The instance can report to a diy-orchestrator and accept its control commands.
-The reporter is a separate `stage6_orchestrator` child, started by `run_all.py`
-only when the report key is present, so a slow HTTP call never stalls the
-emulated device stages.
+The reporter is a separate `stage6_orchestrator` child that starts
+automatically and idles until it is configured in the local web UI or with the
+environment variables below.
 
-Put these in the instance environment, normally
+The web UI's `orchestrator.json` takes precedence over the environment. Use the
+environment when the device is provisioned without a UI, normally
 `diykey/instances/<name>/diykey.env` (mode `0600`), which the generated systemd
-unit loads:
+unit loads. The environment is also the fallback after the saved file is
+cleared. `DIYKEY_ORCHESTRATOR=0` disables the reporter child.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `DIY_ORCHESTRATOR_ENDPOINT` | yes | Full report URL, `https://orch.example/api/v1/report` |
-| `DIY_ORCHESTRATOR_KEY` | yes | Report key, `diyo_<id>_<secret>` |
+| `DIY_ORCHESTRATOR_ENDPOINT` | env | Full report URL, `https://orch.example/api/v1/report` |
+| `DIY_ORCHESTRATOR_KEY` | env | Report key, `diyo_<id>_<secret>` |
 | `DIY_ORCHESTRATOR_CONTROL_KEY` | no | Control key; enables the poll loop and `host.reboot` |
 | `DIY_ORCHESTRATOR_INTERVAL` | no | Report period in seconds, default 30 |
 | `DIY_ORCHESTRATOR_CA` | no | CA bundle for a private orchestrator certificate |
@@ -234,7 +254,7 @@ success result before scheduling `shutdown -r now`. Keys are never logged.
 No hardware needed:
 
 ```bash
-cd diykey && python3 -m unittest discover -s tests -v   # 642 tests
+cd diykey && python3 -m unittest discover -s tests -v   # 656 tests
 ```
 
 Verified live on an Orange Pi 5 Plus against a real UNVR (2026-09-07): discovery,

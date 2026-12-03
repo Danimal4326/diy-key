@@ -3,9 +3,10 @@
 # Copyright (C) 2026 hutchx86
 """Report a diy-key instance to diy-orchestrator and run its control loop.
 
-Started by run_all.py only when DIY_ORCHESTRATOR_KEY is set. The reporter is a
-separate process so a slow HTTP call never stalls the emulated device stages.
-The report key and control key are read from the environment and never logged.
+Started by run_all.py as a separate process so a slow HTTP call never stalls
+the emulated device stages. Settings come from <state-dir>/orchestrator.json
+(written by the local web UI) or DIY_ORCHESTRATOR_* in the environment. The
+file is reloaded every cycle; keys are never logged.
 """
 import argparse
 import json
@@ -15,6 +16,7 @@ import signal
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -26,9 +28,14 @@ from core import config  # noqa: E402
 import client  # noqa: E402
 import control  # noqa: E402
 import payload  # noqa: E402
+import settings  # noqa: E402
 import system_stats  # noqa: E402
 
 log = logging.getLogger("orchestrator")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def read_runtime(state_dir):
@@ -52,17 +59,34 @@ def _identity(cfg, args, state_dir):
     }
 
 
-def report_loop(report_cfg, state_dir, identity, console_host, capabilities,
-                started_epoch, stop):
-    interval = report_cfg["interval"]
+def _post_cfg(cfg):
+    return {"endpoint": cfg["endpoint"], "key": cfg["report_key"], "ca": cfg.get("ca")}
+
+
+def report_loop(state_dir, identity, console_host, started_epoch, stop):
+    """Reload settings each cycle; idle until the UI or environment configures them."""
     backoff = 30
+    last_error = None
     while not stop.is_set():
+        cfg, err = settings.load(state_dir)
+        if err:
+            if err != last_error:
+                log.warning("report: %s", err)
+                last_error = err
+            stop.wait(10)
+            continue
+        if not cfg:
+            stop.wait(10)
+            continue
+        last_error = None
+
         runtime = read_runtime(state_dir)
         try:
             metrics = system_stats.collect_system_metrics()
         except Exception as e:  # noqa: BLE001 - a metrics failure must not stop reports
             log.warning("host metrics unavailable: %s", e)
             metrics = {}
+        capabilities = ["host.reboot"] if cfg.get("control_key") else []
         report = payload.build_report(
             runtime=runtime,
             metrics=metrics,
@@ -72,26 +96,34 @@ def report_loop(report_cfg, state_dir, identity, console_host, capabilities,
             capabilities=capabilities,
             started_epoch=started_epoch,
         )
+        at = _now()
+        settings.write_status(state_dir, last_attempt=at, target=cfg["endpoint"])
         try:
-            client.post_report(report_cfg, report)
+            client.post_report(_post_cfg(cfg), report)
         except client.Unauthorized:
-            log.warning("report: unauthorized; check DIY_ORCHESTRATOR_KEY")
+            log.warning("report: unauthorized; check the report key")
+            settings.write_status(state_dir, last_status=401, last_error="unauthorized")
             stop.wait(300)
             continue
         except client.RateLimited as e:
-            stop.wait(e.retry_after or interval)
+            settings.write_status(state_dir, last_status=429, last_error="rate limited")
+            stop.wait(e.retry_after or cfg["interval"])
             continue
         except client.Invalid as e:
             log.warning("report: rejected: %s", e)
-            stop.wait(interval)
+            settings.write_status(state_dir, last_status=400, last_error=str(e))
+            stop.wait(cfg["interval"])
             continue
         except Exception as e:  # noqa: BLE001 - network/TLS errors
             log.warning("report: post failed: %s", e)
+            settings.write_status(state_dir, last_status=0, last_error=str(e))
             stop.wait(max(30, min(300, backoff)))
             backoff = min(backoff * 2, 300)
             continue
+
         backoff = 30
-        stop.wait(interval)
+        settings.write_status(state_dir, last_success=_now(), last_status=202, last_error="")
+        stop.wait(cfg["interval"])
 
 
 def main():
@@ -99,35 +131,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     config.add_common_flags(ap)
     ap.add_argument("--state-dir", default=None,
-                    help="instance state directory; runtime.json lives here")
+                    help="instance state directory; runtime.json and orchestrator.json live here")
     ap.add_argument("--bind-ip", default="0.0.0.0")
     ap.add_argument("--hostname", default=cfg["hostname"])
     ap.add_argument("--device-id", default=cfg["device_id"])
     args = ap.parse_args()
 
     state_dir = config.resolve_state_dir(args.state_dir)
-    try:
-        report_cfg = client.report_config_from_env()
-    except ValueError as e:
-        log.error("reporter configuration: %s", e)
-        return 2
-    if report_cfg is None:
-        log.info("orchestrator reporter disabled (DIY_ORCHESTRATOR_KEY is not set)")
-        return 0
-
-    capabilities = []
-    control_key = None
-    commands_url = None
-    try:
-        control_key = client.control_key_from_env()
-        if control_key:
-            commands_url = client.commands_url_from_env(report_cfg["endpoint"])
-            capabilities = ["host.reboot"]
-    except ValueError as e:
-        log.error("control configuration: %s", e)
-        control_key = None
-        capabilities = []
-
     identity = _identity(cfg, args, state_dir)
     console_host = str(cfg.get("host") or "")
     started_epoch = time.time()
@@ -139,20 +149,20 @@ def main():
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
-    threads = [threading.Thread(
-        target=report_loop,
-        args=(report_cfg, state_dir, identity, console_host, capabilities,
-              started_epoch, stop),
-        name="orchestrator-report", daemon=True)]
-    runner = control.Runner()
-    if control_key and commands_url:
-        threads.append(threading.Thread(
-            target=control.run_loop,
-            args=(commands_url, control_key, report_cfg.get("ca"), runner, stop),
-            name="orchestrator-control", daemon=True))
-    else:
-        log.info("orchestrator control disabled (DIY_ORCHESTRATOR_CONTROL_KEY is not set)")
+    loaded, err = settings.load(state_dir)
+    if err:
+        log.warning("orchestrator settings: %s", err)
+    elif not loaded:
+        log.info("orchestrator settings are empty; configure them in the local web UI")
 
+    threads = [
+        threading.Thread(target=report_loop,
+                         args=(state_dir, identity, console_host, started_epoch, stop),
+                         name="orchestrator-report", daemon=True),
+        threading.Thread(target=control.run_loop,
+                         args=(lambda: settings.load(state_dir), control.Runner(), stop),
+                         name="orchestrator-control", daemon=True),
+    ]
     for thread in threads:
         thread.start()
     try:

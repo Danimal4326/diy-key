@@ -86,18 +86,23 @@ def control_key_from_env():
     return key
 
 
-def commands_url_from_env(report_endpoint):
-    """Derive the commands URL from the report URL, or use an explicit one."""
-    explicit = (os.environ.get("DIY_ORCHESTRATOR_COMMANDS_ENDPOINT") or "").strip()
-    if explicit:
-        validate_url(explicit)
-        return explicit
+def commands_url(report_endpoint, explicit=None):
+    """Return the commands URL from an explicit value or the report URL."""
+    raw = (explicit or "").strip()
+    if raw:
+        validate_url(raw)
+        return raw
     parts = parse.urlsplit(report_endpoint)
     path = parts.path.rstrip("/")
     if not path.endswith("/api/v1/report"):
         raise ValueError("DIY_ORCHESTRATOR_ENDPOINT must end in /api/v1/report")
     path = path[: -len("/report")] + "/commands"
     return parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def commands_url_from_env(report_endpoint):
+    """Derive the commands URL from the report URL, or use an explicit one."""
+    return commands_url(report_endpoint, os.environ.get("DIY_ORCHESTRATOR_COMMANDS_ENDPOINT"))
 
 
 def _retry_after(headers):

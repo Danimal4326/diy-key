@@ -20,7 +20,7 @@ class TestStageWiring(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.d, True))
 
-    def _run(self, argv, report_key=None):
+    def _run(self, argv, env=None):
         proc = mock.MagicMock()
         proc.pid = 1234
         proc.poll.return_value = 1  # triggers one supervised-exit pass
@@ -28,8 +28,13 @@ class TestStageWiring(unittest.TestCase):
         # Tests without --mac derive one from the interface. On macOS that runs networksetup
         # through subprocess.run, which would hit the patched Popen below and crash
         # unpacking its MagicMock communicate(); stub the interface MAC instead.
-        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_KEY": report_key or ""},
-                             clear=False), \
+        base_env = {
+            "DIY_ORCHESTRATOR_KEY": "",
+            "DIYKEY_ORCHESTRATOR": "1",
+            "DIYKEY_WEBUI": "1",
+        }
+        base_env.update(env or {})
+        with mock.patch.dict(os.environ, base_env, clear=False), \
                 mock.patch.object(run_all.os, "geteuid", return_value=0), \
                 mock.patch.object(run_all.config, "load_config_and_logging",
                                   return_value=dict(run_all.config.DEFAULTS)), \
@@ -56,7 +61,8 @@ class TestStageWiring(unittest.TestCase):
         self.assertEqual(rc, 1)  # the fake child "exits", so supervision stops
         names = [os.path.basename(c[1]) for c in cmds]
         self.assertEqual(names, ["beacon.py", "adopt_http.py", "ucp4_client.py",
-                                 "model_server.py", "server.py"])
+                                 "model_server.py", "server.py", "reporter.py",
+                                 "webui.py"])
         by_name = dict(zip(names, cmds))
         for stage in ("beacon.py", "adopt_http.py", "ucp4_client.py"):
             args = by_name[stage]
@@ -80,20 +86,35 @@ class TestStageWiring(unittest.TestCase):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc"])
         names = [os.path.basename(c[1]) for c in cmds]
         self.assertNotIn("server.py", names)
-        self.assertNotIn("reporter.py", names)
+        self.assertIn("reporter.py", names)
+        self.assertIn("webui.py", names)
 
-    def test_reporter_starts_with_key(self):
+    def test_reporter_and_webui_start_by_default(self):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc",
-                             "--device-id", "dev-1", "--hostname", "diy-key-test"],
-                            report_key="diyo_test")
+                             "--device-id", "dev-1", "--hostname", "diy-key-test"])
         by_name = {os.path.basename(c[1]): c for c in cmds}
-        self.assertIn("reporter.py", by_name)
-        args = by_name["reporter.py"]
-        self.assertEqual(args[args.index("--state-dir") + 1], self.d)
-        self.assertEqual(args[args.index("--device-id") + 1], "dev-1")
-        self.assertEqual(args[args.index("--hostname") + 1], "diy-key-test")
-        self.assertIn("--bind-ip", args)
-        self.assertNotIn("--mac", args)
+        for name in ("reporter.py", "webui.py"):
+            self.assertIn(name, by_name)
+            args = by_name[name]
+            self.assertEqual(args[args.index("--state-dir") + 1], self.d)
+            self.assertEqual(args[args.index("--device-id") + 1], "dev-1")
+            self.assertEqual(args[args.index("--hostname") + 1], "diy-key-test")
+            self.assertNotIn("--mac", args)
+        self.assertIn("--bind-ip", by_name["reporter.py"])
+
+    def test_reporter_can_be_disabled(self):
+        _, cmds = self._run(["--iface", "eth0", "--skip-grpc"],
+                            env={"DIYKEY_ORCHESTRATOR": "0"})
+        names = [os.path.basename(c[1]) for c in cmds]
+        self.assertNotIn("reporter.py", names)
+        self.assertIn("webui.py", names)
+
+    def test_webui_can_be_disabled(self):
+        _, cmds = self._run(["--iface", "eth0", "--skip-grpc"],
+                            env={"DIYKEY_WEBUI": "0"})
+        names = [os.path.basename(c[1]) for c in cmds]
+        self.assertIn("reporter.py", names)
+        self.assertNotIn("webui.py", names)
 
     def test_fallback_from_cli(self):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc",

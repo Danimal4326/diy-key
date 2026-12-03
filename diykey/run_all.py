@@ -145,7 +145,7 @@ def main():
             procs.append(subprocess.Popen(stage(
                 "stage2_grpc/server.py", *net_identity, "--hostname", args.hostname)))
 
-    if (os.environ.get("DIY_ORCHESTRATOR_KEY") or "").strip():
+    if os.environ.get("DIYKEY_ORCHESTRATOR", "1") != "0":
         procs.append(subprocess.Popen(stage(
             "stage6_orchestrator/reporter.py",
             "--state-dir", args.state_dir,
@@ -153,9 +153,19 @@ def main():
             "--hostname", args.hostname,
             "--device-id", args.device_id)))
     else:
-        print("Orchestrator reporter disabled (DIY_ORCHESTRATOR_KEY is not set)")
+        print("Orchestrator reporter disabled (DIYKEY_ORCHESTRATOR=0)")
 
-    print(f"Started {len(procs)} components. Ctrl-C to stop all.")
+    optional = []
+    if os.environ.get("DIYKEY_WEBUI", "1") != "0":
+        optional.append(subprocess.Popen(stage(
+            "stage7_webui/webui.py",
+            "--state-dir", args.state_dir,
+            "--hostname", args.hostname,
+            "--device-id", args.device_id)))
+    else:
+        print("Web UI disabled (DIYKEY_WEBUI=0)")
+
+    print(f"Started {len(procs) + len(optional)} components. Ctrl-C to stop all.")
 
     def _on_term(*_):
         raise KeyboardInterrupt
@@ -168,11 +178,16 @@ def main():
                 rc = p.poll()
                 if rc is not None:
                     print(f"Component {p.pid} exited rc={rc}; stopping the rest")
-                    _stop_all(procs)
+                    _stop_all(procs + optional)
                     return 1
+            for p in list(optional):
+                rc = p.poll()
+                if rc is not None:
+                    print(f"Optional component {p.pid} exited rc={rc}; continuing")
+                    optional.remove(p)
             time.sleep(1)
     except KeyboardInterrupt:
-        _stop_all(procs)
+        _stop_all(procs + optional)
         return 0
 
 
