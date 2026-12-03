@@ -223,9 +223,10 @@ later.
 
 **Cause:** the key asks the AI Summary model a second time, about the session's main object.
 
-**Workaround:** none needed: Protect still accepts the descriptions. On a server-based model,
-keep `DIYKEY_VLM_ATTR_TIMEOUT` under about 25 s, since Protect waits 30 s for the whole
-description.
+**Workaround:** none needed: Protect still accepts the descriptions. Protect waits 30 s for the
+whole description, so the key gives the second question only the time left (at most
+`DIYKEY_VLM_ATTR_TIMEOUT` on a server-based model) and skips it, sending no labels, when the
+first answer took too long.
 
 ### Some attributes are wrong
 

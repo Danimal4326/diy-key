@@ -386,6 +386,35 @@ class TestAttributes(unittest.TestCase):
         self.assertEqual(backend.call_args.kwargs,
                          {"system": "SYS", "max_tokens": 384, "timeout": vd.ATTR_TIMEOUT_S})
 
+    def test_attributes_openai_timeout_is_capped_by_the_time_left(self):
+        env = {"DIYKEY_VLM": "openai", "DIYKEY_VLM_MODEL": "m",
+               "DIYKEY_VLM_URL": "http://127.0.0.1:1/v3/chat/completions"}
+        for left, want in ((5.0, 5.0), (60.0, vd.ATTR_TIMEOUT_S)):
+            backend = mock.Mock(return_value='{"description": "d", "labels": ["carry:box"]}')
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(vd, "_get_backend", return_value=backend):
+                os.environ.pop("DIYKEY_VLM_ATTR_TIMEOUT", None)
+                vd.attributes(_frame(20, 40), "SYS", "USER", timeout=left)
+            self.assertEqual(backend.call_args.kwargs["timeout"], want, left)
+
+    def test_describe_openai_timeout(self):
+        env = {"DIYKEY_VLM": "openai", "DIYKEY_VLM_MODEL": "m",
+               "DIYKEY_VLM_URL": "http://127.0.0.1:1/v3/chat/completions"}
+        backend = mock.Mock(return_value="A car.")
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(vd, "_get_backend", return_value=backend):
+            vd.describe(_frame(64, 64), timeout=4.5)
+            self.assertEqual(backend.call_args.kwargs, {"timeout": 4.5})
+            vd.describe(_frame(64, 64))
+            self.assertEqual(backend.call_args.kwargs, {})  # the backend's 14 s
+
+    def test_describe_local_backend_ignores_timeout(self):
+        backend = mock.Mock(return_value="A car.")
+        with mock.patch.dict(os.environ, {"DIYKEY_VLM": "mlx", "DIYKEY_VLM_MODEL": "m"}), \
+                mock.patch.object(vd, "_get_backend", return_value=backend):
+            self.assertEqual(vd.describe(_frame(64, 64), timeout=4.5), "A car.")
+        self.assertEqual(backend.call_args.kwargs, {})
+
     def test_attributes_local_backends_unchanged(self):
         for name in ("mlx", "transformers"):
             backend = mock.Mock(return_value='{"description": "d", "labels": ["carry:box"]}')
@@ -431,7 +460,12 @@ class TestAttributes(unittest.TestCase):
         vd._failed.clear()
         self.addCleanup(vd._failed.clear)
         self.assertEqual(vd.attr_timeout({}), vd.ATTR_TIMEOUT_S)
-        self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": "45"}), 45.0)
+        self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": "12"}), 12.0)
+        # Over Protect's 30 s describe limit with the summary: clamped.
+        with self.assertLogs("diykey.vlm", "WARNING"):
+            self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": "45"}),
+                             vd.ATTR_TIMEOUT_MAX_S)
+        self.assertLessEqual(vd.ATTR_TIMEOUT_MAX_S, 25)
         for bad in ("soon", "0", "-3"):
             with self.assertLogs("diykey.vlm", "WARNING"):
                 self.assertEqual(vd.attr_timeout({"DIYKEY_VLM_ATTR_TIMEOUT": bad}),

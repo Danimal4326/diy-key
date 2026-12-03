@@ -372,7 +372,7 @@ what it can't see well, such as a vehicle's use or a person's hair. Two more set
 
 | Setting | Default | |
 |---|---|---|
-| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take. The sentence and the labels share Protect's 30 s limit, so keep it under about 25 |
+| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take, at most 25. The sentence and the labels share Protect's 30 s limit, so the request only gets the time left, and is skipped (no labels) when less than 3 s remain |
 | `DIYKEY_VLM_VEHICLE_DETAIL` | off | `1` also keeps the vehicle's brand, model and year. A small VLM often gets them wrong, which puts wrong answers in search; turn it on only with a model that reads them reliably |
 
 To search sessions by their descriptions, add [Deep Analysis search](#deep-analysis-search).

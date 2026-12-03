@@ -35,7 +35,8 @@ Backends (DIYKEY_VLM, default "off" so nothing loads unless asked):
                 Same prompt and 448-bounded image as mlx, sent as a JPEG data URL.
 
 attributes() runs Protect's own describe prompt (deep mode, DIYKEY_DESCRIBE_ATTRS) on any of
-these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds instead of 14.
+these backends; an openai call there waits DIYKEY_VLM_ATTR_TIMEOUT seconds (at most 25) instead
+of 14, or less when the caller's deadline is nearer.
 Its vehicleBrand/vehicleModel/vehicleYear labels are dropped unless DIYKEY_VLM_VEHICLE_DETAIL=1.
 Placeholder values (unknown, none, n/a, ...) and values off Protect's closed lists (CLOSED_VOCAB)
 are always dropped.
@@ -277,13 +278,14 @@ def enabled():
     return os.environ.get("DIYKEY_VLM", "off").strip().lower() in RUNNERS
 
 
-def describe(bgr, backend=None, context=None, crop_top=True):
+def describe(bgr, backend=None, context=None, crop_top=True, timeout=None):
     """Describe one BGR frame; None when off, unavailable or on any error.
 
     backend: an injected callable(rgb, prompt) -> str (tests), otherwise chosen
     by DIYKEY_VLM with the model from DIYKEY_VLM_MODEL.
     context: extra instructions appended to PROMPT for this call only (what triggered the
-    event, what to ignore). crop_top: see preprocess.
+    event, what to ignore). crop_top: see preprocess. timeout: seconds an openai request may
+    take instead of OPENAI_TIMEOUT_S (the local backends cannot be cut short).
     """
     try:
         name = None
@@ -304,7 +306,10 @@ def describe(bgr, backend=None, context=None, crop_top=True):
                 backend = _get_backend(name, os.environ.get("DIYKEY_VLM_MODEL", ""))
                 if backend is None:
                     return None
-            raw = backend(rgb, prompt)
+            if name == "openai" and timeout:
+                raw = backend(rgb, prompt, timeout=timeout)
+            else:
+                raw = backend(rgb, prompt)
         return postprocess(raw) or None
     except Exception as e:
         log.warning("VLM describe failed: %s", e)
@@ -315,13 +320,15 @@ def describe(bgr, backend=None, context=None, crop_top=True):
 # the prompt asks for {"description": ..., "labels": ["key:value", ...]} JSON, which needs
 # more room than the 128-token summary.
 ATTR_MAX_NEW_TOKENS = 384
-# A full 384-token reply from a 2B model on an iGPU outlasts the summary's 14 s, and the
-# summary and these labels share Protect's 30 s describe limit.
+# A full 384-token reply from a 2B model on an iGPU outlasts the summary's 14 s. The summary
+# and these labels share Protect's 30 s describe limit, so no setting may exceed the maximum.
 ATTR_TIMEOUT_S = 20
+ATTR_TIMEOUT_MAX_S = 25
 
 
 def attr_timeout(env=None):
-    """Seconds an openai attributes call may take (DIYKEY_VLM_ATTR_TIMEOUT)."""
+    """Seconds an openai attributes call may take (DIYKEY_VLM_ATTR_TIMEOUT, at most
+    ATTR_TIMEOUT_MAX_S)."""
     env = os.environ if env is None else env
     raw = (env.get("DIYKEY_VLM_ATTR_TIMEOUT") or "").strip()
     if not raw:
@@ -330,6 +337,12 @@ def attr_timeout(env=None):
         value = float(raw)
     except ValueError:
         value = 0
+    if value > ATTR_TIMEOUT_MAX_S:
+        if ("attr-timeout", raw) not in _failed:
+            _failed.add(("attr-timeout", raw))
+            log.warning("DIYKEY_VLM_ATTR_TIMEOUT=%r is over Protect's describe limit; using %s s",
+                        raw, ATTR_TIMEOUT_MAX_S)
+        return ATTR_TIMEOUT_MAX_S
     if value > 0:
         return value
     if ("attr-timeout", raw) not in _failed:
@@ -463,11 +476,13 @@ def warn_attributes_unavailable(env=None):
     return reason
 
 
-def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None, kind=None):
+def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None, kind=None,
+               timeout=None):
     """Protect key:value labels for one object crop (BGR) using Protect's describe prompt;
     [] when off, unavailable, unparseable or on any error. backend: callable(rgb, prompt,
     system=..., max_tokens=...), unlike describe's (rgb, prompt). kind (person, vehicle, ...)
-    only names the object in log lines."""
+    only names the object in log lines. timeout: the caller's time left, which shortens an
+    openai request below attr_timeout()."""
     kind = kind or "object"
     try:
         name = None
@@ -478,7 +493,7 @@ def attributes(bgr, system_prompt, user_prompt, backend=None, max_tokens=None, k
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         kwargs = {"system": system_prompt, "max_tokens": max_tokens or ATTR_MAX_NEW_TOKENS}
         if name == "openai":
-            kwargs["timeout"] = attr_timeout()
+            kwargs["timeout"] = min(attr_timeout(), timeout) if timeout else attr_timeout()
         with _lock:
             _touch()
             if backend is None:

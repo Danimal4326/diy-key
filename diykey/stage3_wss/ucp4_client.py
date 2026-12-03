@@ -941,7 +941,7 @@ def handle_action(head, body, device_info):
         # pool; in deep mode RAM is off (M/851272:119) so that queue holds only these.
         _submit_task("describe", _handle_describe,
                      (device_info["console_host"], device_info["mac_nosep"], body,
-                      _fw_version(device_info)))
+                      _fw_version(device_info), time.monotonic()))
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             EMBED_URI):
         _submit_task("generateEmbeddings", _handle_generate_embeddings,
@@ -2022,6 +2022,18 @@ PPE_MODEL = "ppe_mlabel"
 _ATTR_FAMILIES = ("person", "vehicle", "animal")
 # The detector has no face class; a face is found inside its person's box.
 _BOX_FAMILY = {"face": "person"}
+# Prompt keys to try per main object, first found wins: a face session uses its person's
+# prompt when Protect sent no face one.
+_PROMPT_KEYS = {"face": ("face", "face+person", "person")}
+
+
+def _attribute_prompt(prompts, fam):
+    """The stored prompt config for main object ``fam``, or None without a usable one."""
+    for key in _PROMPT_KEYS.get(fam, (fam,)):
+        cfg = prompts.get(key)
+        if isinstance(cfg, dict) and cfg.get("systemPrompt") and cfg.get("userPrompt"):
+            return cfg
+    return None
 
 
 def _describe_prompt_configs():
@@ -2040,13 +2052,14 @@ def _clear_describe_prompts():
         pass
 
 
-def _attribute_labels(tagger, img, main_object=None, box=None):
+def _attribute_labels(tagger, img, main_object=None, box=None, deadline=None):
     """VLM key:value labels for the session's main object with Protect's prompt for its type,
-    or [] (off, no prompt, nothing detected, VLM failure).
+    or [] (off, no prompt, nothing detected, VLM failure, too little time left).
 
     main_object: _describe_main_object of the request, or None to take the frame's first
     family. box: that object's pixel box (x, y, w, h) from the request; without it, the
-    largest detector box of the family."""
+    largest detector box of the family. deadline: time.monotonic() by which the VLM must
+    have answered."""
     if not _truthy(os.environ.get("DIYKEY_DESCRIBE_ATTRS")):
         return []
     prompts = _describe_prompt_configs()
@@ -2064,8 +2077,8 @@ def _attribute_labels(tagger, img, main_object=None, box=None):
         if fam is None:
             fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
         box = best.get(_BOX_FAMILY.get(fam, fam), (0, None))[1]
-    cfg = prompts.get(fam) if fam else None
-    if box is None or not cfg or not cfg.get("systemPrompt") or not cfg.get("userPrompt"):
+    cfg = _attribute_prompt(prompts, fam) if fam else None
+    if box is None or cfg is None:
         return []
     h, w = img.shape[:2]
     x, y, bw, bh = box
@@ -2075,8 +2088,16 @@ def _attribute_labels(tagger, img, main_object=None, box=None):
     x1, y1 = min(w, int(x + bw + mx)), min(h, int(y + bh + my))
     if x1 - x0 < 8 or y1 - y0 < 8:
         return []
+    kwargs = {"kind": fam}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left < DESCRIBE_MIN_CALL_S:
+            log.info("describe attributes (%s) skipped: %.1f s left for the description",
+                     fam, left)
+            return []
+        kwargs["timeout"] = left
     labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"],
-                                     kind=fam)
+                                     **kwargs)
     log.info("describe attributes (%s): %s", fam, labels)
     return labels
 
@@ -2094,6 +2115,21 @@ def _request_box(coord, img):
     return x * w / 1000, y * h / 1000, bw * w / 1000, bh * h / 1000
 
 
+def _dict_entries(items):
+    """The dict entries of a request list; a null or malformed entry is skipped."""
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def _as_int(value):
+    """``value`` as an int (epoch ms), or None when it is not a number."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _describe_frame(console_host, mac_nosep, payload, main_object=None):
     """(img, coord): the BGR still a describe task is about, or None, and the main object's
     box in it when the request gives one. The still is the middle main_object entry (any
@@ -2101,21 +2137,24 @@ def _describe_frame(console_host, mac_nosep, payload, main_object=None):
     `videos` [{reqUrl, objects:[{ts, coord, objectType, objectId}]}] from the close pass and
     `images` [{reqUrl, thumbnailId, objectId, objectType}] from the open pass,
     composeDescribeCalls, Protect 7.3.74; reqUrl's start/end are epoch ms like every export),
-    else the first fetched image (no coord)."""
+    else the first fetched image of the main object (any image when none is; no coord).
+    Entries that are not objects, and objects without a numeric ts, are skipped."""
     import cv2
     clips_dir = os.path.join(STATE_DIR, "clips")
     hdr, cert = _callback_headers(mac_nosep), (CERT_PATH, KEY_PATH)
     tag = re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("event") or "describe"))
     img, coord = None, None
-    for i, video in enumerate(payload.get("videos") or []):
+    for i, video in enumerate(_dict_entries(payload.get("videos"))):
         req = video.get("reqUrl")
-        objs = sorted((o for o in video.get("objects") or [] if o.get("ts") is not None),
-                      key=lambda o: o["ts"])
+        if not isinstance(req, str):
+            continue
+        objs = sorted((o for o in _dict_entries(video.get("objects"))
+                       if _as_int(o.get("ts")) is not None), key=lambda o: _as_int(o["ts"]))
         mine = [o for o in objs if main_object
                 and ram_tagger.normalise_object_type(o.get("objectType")) == main_object]
         objs = mine or objs
-        start = dict(parse_qsl(urlsplit(req or "").query)).get("start")
-        if not req or not objs or not start:
+        start = _as_int(dict(parse_qsl(urlsplit(req).query)).get("start"))
+        if not objs or start is None:
             continue
         clip = clip_fetch.fetch_clip(clip_fetch.mp4_url(console_host, CONSOLE_INTERNAL_API_PORT,
                                                         req), hdr, cert, clips_dir,
@@ -2123,17 +2162,21 @@ def _describe_frame(console_host, mac_nosep, payload, main_object=None):
         if not clip:
             continue
         obj = objs[len(objs) // 2]
-        moment = int(obj["ts"])
-        frames = clip_fetch.extract_frames(clip, int(start), [moment])
+        moment = _as_int(obj["ts"])
+        frames = clip_fetch.extract_frames(clip, start, [moment])
         img = cv2.imread(frames[moment]) if moment in frames else None
         if img is not None:
             coord = obj.get("coord") if mine else None
             break
     if img is None:
-        for i, image in enumerate(payload.get("images") or []):
+        images = list(enumerate(_dict_entries(payload.get("images"))))
+        mine = [(i, im) for i, im in images if main_object
+                and ram_tagger.normalise_object_type(im.get("objectType")) == main_object]
+        for i, image in mine or images:
             req = image.get("reqUrl")
             path = os.path.join(clips_dir, "describe", f"{tag}-{i}.jpg")
-            if req and clip_fetch.fetch_image(_abs_url(console_host, req), hdr, cert, path):
+            if (isinstance(req, str) and req
+                    and clip_fetch.fetch_image(_abs_url(console_host, req), hdr, cert, path)):
                 img = cv2.imread(path)
                 if img is not None:
                     break
@@ -2149,11 +2192,10 @@ _MAIN_OBJECT_RANK = ("person", "face", "vehicle", "animal")
 def _describe_main_object(payload):
     """The family Protect ranks first among the describe request's objects (videos[].objects[],
     images[]), or None when none carries an objectType."""
-    entries = [o for video in payload.get("videos") or [] if isinstance(video, dict)
-               for o in video.get("objects") or []]
-    entries += payload.get("images") or []
-    types = {ram_tagger.normalise_object_type(o.get("objectType"))
-             for o in entries if isinstance(o, dict)}
+    entries = [o for video in _dict_entries(payload.get("videos"))
+               for o in _dict_entries(video.get("objects"))]
+    entries += _dict_entries(payload.get("images"))
+    types = {ram_tagger.normalise_object_type(o.get("objectType")) for o in entries}
     return next((t for t in _MAIN_OBJECT_RANK if t in types), None)
 
 
@@ -2235,7 +2277,14 @@ def _desc_embedding(text):
     return vec if vec and len(vec) == e5_embed.DIM else None
 
 
-def _handle_describe(console_host, mac_nosep, task_body, version=None):
+# Protect waits 30 s for a describe (the RequestAI timeoutMs). The summary and the attribute
+# call share this much of it, counted from when the task arrived; the rest is for the POST.
+DESCRIBE_DEADLINE_S = 25.0
+# With less time left than this, a VLM call would only time out.
+DESCRIBE_MIN_CALL_S = 3.0
+
+
+def _handle_describe(console_host, mac_nosep, task_body, version=None, received=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
     {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
@@ -2246,7 +2295,9 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
     when DIYKEY_E5_MODEL is set unless DIYKEY_DESC_EMBED=0. Without it no session is ever found.
 
     version: Protect only checks it is a string; a real key's value is unknown, so the firmware
-    version stands in."""
+    version stands in. received: time.monotonic() when the task arrived (default: now); the
+    VLM calls must finish DESCRIBE_DEADLINE_S after it."""
+    deadline = (time.monotonic() if received is None else received) + DESCRIBE_DEADLINE_S
     payload = (task_body or {}).get("payload") or {}
     res_url = (task_body or {}).get("resUrl")
     body = {"camera": payload.get("camera"), "event": payload.get("event"),
@@ -2261,17 +2312,34 @@ def _handle_describe(console_host, mac_nosep, task_body, version=None):
                                           "AI summary is not enabled on this processor")
     else:
         main = _describe_main_object(payload)
-        img, coord = _describe_frame(console_host, mac_nosep, payload, main)
-        text = vlm_describe.describe(img) if img is not None else None
+        try:
+            img, coord = _describe_frame(console_host, mac_nosep, payload, main)
+        except Exception as e:  # noqa: BLE001 -- Protect must still get its failure POST
+            log.warning("describe %s: no frame: %r", payload.get("event"), e)
+            img, coord = None, None
+        text, reason = None, "no frame"
+        if img is not None:
+            left = deadline - time.monotonic()
+            if left < DESCRIBE_MIN_CALL_S:
+                reason = "out of time"
+                log.warning("describe %s: %.1f s left of Protect's limit; not described",
+                            payload.get("event"), left)
+            else:
+                text = vlm_describe.describe(img, timeout=min(vlm_describe.OPENAI_TIMEOUT_S,
+                                                              left))
+                reason = "no description"
         if not text:
-            body["failed"] = _describe_failed(payload, "no frame" if img is None
-                                              else "no description")
+            body["failed"] = _describe_failed(payload, reason)
         else:
             body["description"] = text
             box = _request_box(coord, img)
-            labels = _merge_describe_labels(_describe_labels(img, main, box),
-                                            _attribute_labels(_get_tagger(), img, main, box),
-                                            main)
+            try:
+                labels = _merge_describe_labels(
+                    _describe_labels(img, main, box),
+                    _attribute_labels(_get_tagger(), img, main, box, deadline=deadline), main)
+            except Exception as e:  # noqa: BLE001 -- the description still goes out
+                log.warning("describe %s: labels failed: %r", payload.get("event"), e)
+                labels = None
             if labels:
                 body["labels"] = labels
             vec = _desc_embedding(text)
