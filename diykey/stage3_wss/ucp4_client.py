@@ -1590,6 +1590,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                                   event_id)
                 except Exception as e:  # noqa: BLE001
                     log.warning("RAM tagging failed for event %s: %r", event_id, e)
+                    delivery.release()
                     delivery = package_detect.Delivery()
                 timer.mark("tags")
                 timer.detail = ram_tagger.prof_format(ram_tagger.prof_take())
@@ -1602,7 +1603,9 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                                       event_id, result, parts=parts or None,
                                       images=images or None)
     if accepted and result:
-        delivery.commit()  # not before: a package Protect never got is sent at the next event
+        delivery.commit()
+    else:
+        delivery.release()  # a package Protect never got is sent at a later event
     timer.mark("post")
     if body.get("postVLM") and vlm_describe.enabled():
         if _truthy(os.environ.get("DIYKEY_VLM_QUEUE", "1")):

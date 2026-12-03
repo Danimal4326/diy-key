@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+import uuid
 
 import cv2
 import numpy as np
@@ -57,11 +58,15 @@ KEEP_MS = 7 * 86400000
 MAX_ENTRIES = 10
 MAX_EVENT_IDS = 32
 LABEL_FILE = "label_seen"
+# A reservation whose event never commits or releases it (an error before the POST) lapses
+# after this, so the parcel is sent at a later event.
+PENDING_MS = 15 * 60000
 
 _state_dir = None
 _locks_guard = threading.Lock()
 _locks = {}
 _warned = set()
+_reserved = set()          # reservation ids of this process; any other found on disk is stale
 
 
 def _warn_once(key, msg, *args):
@@ -452,10 +457,7 @@ def match(entries, packages, weak, now_ms, hidden_boxes):
                 best, best_iou = i, overlap
         if best is None:
             new.append(p)
-            entries.append({"box": [round(v, 1) for v in p["box"]],
-                            "fp": {p.get("mode"): _stored(p["fp"])}
-                            if p.get("fp") is not None else {},
-                            "first_ms": int(now_ms), "last_ms": int(now_ms), "missing": 0})
+            entries.append(_entry(p, now_ms))
             seen.add(len(entries) - 1)
             continue
         e = entries[best]
@@ -465,7 +467,7 @@ def match(entries, packages, weak, now_ms, hidden_boxes):
             e["fp"][p["mode"]] = _stored(p["fp"])
     kept = []
     for i, e in enumerate(entries):
-        if i not in seen:
+        if i not in seen and not e.get("pending"):
             if any(iou(w["box"], e["box"]) >= SAME_IOU for w in weak):
                 e.update(last_ms=int(now_ms), missing=0)
             elif not any(covered(e["box"], b) >= HIDDEN for b in hidden_boxes):
@@ -477,6 +479,12 @@ def match(entries, packages, weak, now_ms, hidden_boxes):
         kept.append(e)
     kept.sort(key=lambda e: -e["last_ms"])
     return new, kept[:MAX_ENTRIES]
+
+
+def _entry(p, now_ms):
+    return {"box": [round(v, 1) for v in p["box"]],
+            "fp": {p.get("mode"): _stored(p["fp"])} if p.get("fp") is not None else {},
+            "first_ms": int(now_ms), "last_ms": int(now_ms), "missing": 0}
 
 
 def _stored(vec):
@@ -497,6 +505,7 @@ def _load(path):
             data = json.load(f)
         if data.get("version") == VERSION and isinstance(data.get("entries"), list):
             data.setdefault("events", [])
+            data["entries"] = [e for e in data["entries"] if not _stale(e)]
             return data
         log.warning("package memory %s has an unknown format; starting again", path)
     except FileNotFoundError:
@@ -506,29 +515,82 @@ def _load(path):
     return {"version": VERSION, "entries": [], "events": []}
 
 
+def _stale(entry, now=None):
+    """A reservation no event in this process will settle: left by an earlier run, or lapsed."""
+    pending = entry.get("pending")
+    if not pending:
+        return False
+    now = time.time() * 1000 if now is None else now
+    return pending.get("id") not in _reserved or now - int(pending.get("ms", 0)) > PENDING_MS
+
+
 def _camera_lock(camera_id):
     with _locks_guard:
         return _locks.setdefault(str(camera_id), threading.Lock())
 
 
 class Delivery:
-    """What one event found: packages to send, and the memory to write once Protect has them."""
+    """What one event found: packages to send, and what it saw, merged into the camera's memory
+    once Protect has them (commit) or dropped when it never got them (release).
 
-    def __init__(self, packages=(), path=None, store=None, camera_id=None):
+    The new parcels are already in the memory as reservations, so an event running alongside
+    does not send them too. Exactly one of commit or release settles them."""
+
+    def __init__(self, packages=(), path=None, camera_id=None, event_id=None, seen=None,
+                 token=None):
         self.packages = list(packages)
-        self._path, self._store, self._camera = path, store, camera_id
+        self._path, self._camera, self._event = path, camera_id, event_id
+        self._seen, self._token = seen, token
+        self._settled = False
 
     def commit(self):
-        """Save the memory, and note that Protect now has a package label (nl_search)."""
-        if self._path is None:
+        """Merge this event into the current memory, and note that Protect now has a package
+        label (nl_search). The memory may have changed since observe: other events committed."""
+        if self._path is None or self._settled:
             return
+        self._settled = True
         try:
             with _camera_lock(self._camera):
-                config.atomic_write_json(self._path, self._store)
+                store = _load(self._path)
+                entries = [_settle(e, self._token) for e in store["entries"]]
+                events = store["events"]
+                if self._event not in events:
+                    _, entries = match(entries, *self._seen)
+                    events = (events + [self._event])[-MAX_EVENT_IDS:]
+                config.atomic_write_json(self._path, {"version": VERSION, "entries": entries,
+                                                      "events": events})
             if self.packages:
                 mark_label_seen()
         except Exception as e:  # noqa: BLE001 -- the next event sends it again, no worse
             log.warning("package memory not saved: %r", e)
+        finally:
+            _reserved.discard(self._token)
+
+    def release(self):
+        """Drop this event's reservations: Protect did not take the result."""
+        if self._path is None or self._settled:
+            return
+        self._settled = True
+        try:
+            if self._token is None:
+                return
+            with _camera_lock(self._camera):
+                store = _load(self._path)
+                entries = [e for e in store["entries"]
+                           if (e.get("pending") or {}).get("id") != self._token]
+                if len(entries) != len(store["entries"]):
+                    config.atomic_write_json(self._path, dict(store, entries=entries))
+        except Exception as e:  # noqa: BLE001 -- the reservation lapses after PENDING_MS
+            log.warning("package reservation not released: %r", e)
+        finally:
+            _reserved.discard(self._token)
+
+
+def _settle(entry, token):
+    """The entry with this event's reservation turned into a parcel Protect has."""
+    if token is None or (entry.get("pending") or {}).get("id") != token:
+        return entry
+    return {k: v for k, v in entry.items() if k != "pending"}
 
 
 def observe(state_dir, camera_id, event_id, frames, blockers, tagger=None):
@@ -571,18 +633,27 @@ def _observe(state_dir, camera_id, event_id, frames, blockers, tagger):
         p["mode"] = _mode(p["img"])
     now = images[-1][0]
     path = _path(state_dir, camera_id)
+    token = None
+    # Held from load to reservation: two events must not both find the same parcel new.
     with _camera_lock(camera_id):
         store = _load(path)
-    if event_id in store["events"]:
-        log.info("event %s: package memory already saw this event", event_id)
-        return Delivery()
-    new, entries = match(store["entries"], found, weak, now, hidden)
+        if event_id in store["events"]:
+            log.info("event %s: package memory already saw this event", event_id)
+            return Delivery()
+        new, _ = match(store["entries"], found, weak, now, hidden)
+        if new:
+            token = uuid.uuid4().hex
+            _reserved.add(token)
+            pending = {"id": token, "ms": int(time.time() * 1000)}
+            store["entries"] += [dict(_entry(p, now), pending=pending) for p in new]
+            try:
+                config.atomic_write_json(path, store)
+            except Exception as e:  # noqa: BLE001 -- sent anyway; commit still records it
+                log.warning("package reservation not saved: %r", e)
     for p in found:
         if not any(p is n for n in new):
             log.info("event %s: package at %s still there (score %.2f); not sent again",
                      event_id, [round(v) for v in p["box"]], p["score"])
-    store = {"version": VERSION, "entries": entries,
-             "events": (store["events"] + [event_id])[-MAX_EVENT_IDS:]}
     packages = []
     for i, p in enumerate(new):
         conf = confidence(p["score"], p["threshold"])
@@ -595,7 +666,10 @@ def _observe(state_dir, camera_id, event_id, frames, blockers, tagger):
                  p["threshold"], conf,
                  ", RAM++ " + ", ".join(f"{k} {v:.2f}" for k, v in p["ram"].items())
                  if p["ram"] else "")
-    return Delivery(packages, path, store, camera_id)
+    # Only what match reads: the frames themselves need not live until the POST.
+    seen = ([{k: p[k] for k in ("box", "fp", "mode")} for p in found],
+            [{"box": w["box"]} for w in weak], now, hidden)
+    return Delivery(packages, path, camera_id, event_id, seen, token)
 
 
 def _tags(p, conf):

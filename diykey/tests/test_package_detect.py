@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -30,6 +31,7 @@ T0 = 1_790_000_000_000
 CAM = "65a1b2c3d4e5f60718293a4b"
 ON = {"DIYKEY_PACKAGE_MODEL": "/models/owlv2-package.onnx", "DIYKEY_PACKAGE_CAMERAS": CAM}
 SPOT = [450, 780, 40, 50]          # a small parcel on the doorstep, 0..1000
+OTHER_SPOT = [100, 780, 40, 50]    # a second parcel, clear of the first
 PERSON = [300, 200, 250, 700]
 
 
@@ -364,6 +366,13 @@ class TestSendOnce(unittest.TestCase):
             _, mem = pd.match(mem, [], [{"box": SPOT}], T0 + i, [])
         self.assertEqual(len(mem), 1)
 
+    def test_reserved_spot_is_not_counted_empty(self):
+        _, mem = pd.match([], [pkg()], [], T0, [])
+        mem[0]["pending"] = {"id": "x", "ms": 0}
+        for i in range(1, pd.MISSING_EVENTS + 2):
+            _, mem = pd.match(mem, [], [], T0 + i, [])
+        self.assertEqual(mem[0]["missing"], 0)
+
     def test_old_entries_expire(self):
         _, mem = pd.match([], [pkg()], [], T0, [])
         new, mem = pd.match(mem, [pkg()], [], T0 + pd.KEEP_MS + 1, [])
@@ -388,7 +397,8 @@ class TestObserve(unittest.TestCase):
                 (pd, "detector", mock.Mock(return_value=self.det)),
                 (clip_embed, "image_embed", mock.Mock(return_value=list(unit(*range(1, 769))))),
                 (clip_embed, "enabled", mock.Mock(return_value=True)),
-                (pd, "_state_dir", self.d)):
+                (pd, "_state_dir", self.d),
+                (pd, "_reserved", set())):
             p = mock.patch.object(target, attr, value)
             p.start()
             self.addCleanup(p.stop)
@@ -396,8 +406,20 @@ class TestObserve(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def _observe(self, event="ev1", camera=CAM):
-        return pd.observe(self.d, camera, event, self.frames, [], FakeTagger())
+    def _observe(self, event="ev1", camera=CAM, frames=None):
+        return pd.observe(self.d, camera, event, frames or self.frames, [], FakeTagger())
+
+    def _other_parcel_frames(self):
+        """Frames in which the detector sees a parcel at OTHER_SPOT only."""
+        path = os.path.join(self.d, "other.jpg")
+        cv2.imwrite(path, frame(160))
+        self.det.by_value[int(cv2.imread(path)[0, 0, 0])] = [
+            {"box": OTHER_SPOT, "score": 0.5, "other": 0.1}]
+        return {T0 + 5000: path}
+
+    def _memory(self):
+        with open(pd._path(self.d, CAM), encoding="utf-8") as f:
+            return json.load(f)
 
     def test_camera_not_listed(self):
         self.assertEqual(self._observe(camera="elsewhere").packages, [])
@@ -423,9 +445,77 @@ class TestObserve(unittest.TestCase):
             self.assertEqual(self._observe("ev2").packages, [])
         self.assertIn("still there", "\n".join(cm.output))
 
-    def test_not_committed_is_sent_again(self):
-        self.assertEqual(len(self._observe("ev1").packages), 1)
+    def test_released_is_sent_again(self):
+        first = self._observe("ev1")
+        self.assertEqual(len(first.packages), 1)
+        first.release()
+        self.assertEqual(self._memory()["entries"], [])
         self.assertEqual(len(self._observe("ev2").packages), 1)
+
+    def test_reserved_while_in_flight(self):
+        first = self._observe("ev1")
+        self.assertEqual(len(first.packages), 1)
+        self.assertEqual(self._observe("ev2").packages, [])
+
+    def test_reservation_from_an_earlier_run_is_dropped(self):
+        self.assertEqual(len(self._observe("ev1").packages), 1)
+        pd._reserved.clear()  # the process restarted before the POST
+        self.assertEqual(len(self._observe("ev2").packages), 1)
+
+    def test_unsettled_reservation_lapses(self):
+        self.assertEqual(len(self._observe("ev1").packages), 1)
+        later = pd.time.time() + pd.PENDING_MS / 1000 + 1
+        with mock.patch.object(pd.time, "time", return_value=later):
+            self.assertEqual(len(self._observe("ev2").packages), 1)
+
+    def test_concurrent_events_send_a_parcel_once(self):
+        # Both events finish detection together, then race for the memory.
+        gate = threading.Barrier(2)
+
+        def embed(img):
+            gate.wait(5)
+            return list(unit(*range(1, 769)))
+
+        out = {}
+
+        def run(event):
+            out[event] = self._observe(event)
+
+        with mock.patch.object(clip_embed, "image_embed", embed):
+            threads = [threading.Thread(target=run, args=(e,)) for e in ("ev1", "ev2")]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(sum(len(d.packages) for d in out.values()), 1)
+        for d in out.values():
+            d.commit()
+        mem = self._memory()
+        self.assertEqual(len(mem["entries"]), 1)
+        self.assertNotIn("pending", mem["entries"][0])
+        self.assertEqual(sorted(mem["events"]), ["ev1", "ev2"])
+        self.assertEqual(self._observe("ev3").packages, [])
+
+    def test_two_parcels_in_overlapping_events_both_kept(self):
+        first = self._observe("ev1")
+        second = self._observe("ev2", frames=self._other_parcel_frames())
+        self.assertEqual(len(first.packages), 1)
+        self.assertEqual(len(second.packages), 1)
+        second.commit()
+        first.commit()
+        mem = self._memory()
+        self.assertEqual(sorted(e["box"][0] for e in mem["entries"]), [100, 450])
+        self.assertFalse(any("pending" in e for e in mem["entries"]))
+        self.assertEqual(self._observe("ev3").packages, [])
+        self.assertEqual(self._observe("ev4", frames=self._other_parcel_frames()).packages, [])
+
+    def test_release_keeps_another_events_parcel(self):
+        first = self._observe("ev1")
+        second = self._observe("ev2", frames=self._other_parcel_frames())
+        second.commit()
+        first.release()
+        self.assertEqual([e["box"][0] for e in self._memory()["entries"]], [100])
+        self.assertEqual(len(self._observe("ev3").packages), 1)
 
     def test_same_event_twice(self):
         self._observe("ev1").commit()
@@ -612,6 +702,7 @@ class TestRecognizePost(unittest.TestCase):
         self.post = mock.Mock(return_value=mock.Mock(status_code=200, text="{}"))
         self.delivery = pd.Delivery([a_package()])
         self.delivery.commit = mock.Mock()
+        self.delivery.release = mock.Mock()
         self.observe = mock.Mock(return_value=self.delivery)
         for target, attr, value in (
                 (ucp4_client, "STATE_DIR", self.d),
@@ -650,6 +741,7 @@ class TestRecognizePost(unittest.TestCase):
         check_ram_schema(self, ram)
         self.assertEqual(ram["keyMomentsTags"][-1]["searchSnapshots"][0]["trackerID"], 300000)
         self.delivery.commit.assert_called_once()
+        self.delivery.release.assert_not_called()
         blockers = self.observe.call_args.args[4]
         self.assertEqual(blockers, [{"ts": T0 + 1000, "coord": PERSON}])
 
@@ -657,6 +749,7 @@ class TestRecognizePost(unittest.TestCase):
         self.post.return_value = mock.Mock(status_code=400, text="bad")
         self._run()
         self.delivery.commit.assert_not_called()
+        self.delivery.release.assert_called_once()
 
     def test_blockers_from_every_meta(self):
         body = {"start": T0, "roiMeta": [{"ts": T0, "roi": [
