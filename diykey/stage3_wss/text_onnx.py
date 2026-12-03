@@ -34,6 +34,23 @@ def find_files(path):
     return onnx[0], tok
 
 
+def files_stamp(path):
+    """The model and tokenizer files find_files looks at, each with its mtime and size, so a
+    failed load can be retried once they appear or change. Never raises."""
+    path = os.path.expanduser(path or "")
+    names = (glob.glob(os.path.join(path, "*.onnx"))
+             + glob.glob(os.path.join(path, "onnx", "*.onnx"))
+             + [os.path.join(path, TOKENIZER)])
+    stamp = []
+    for name in sorted(names):
+        try:
+            st = os.stat(name)
+        except OSError:
+            continue
+        stamp.append((name, st.st_mtime_ns, st.st_size))
+    return tuple(stamp)
+
+
 def mean_pool(hidden, mask):
     """Average of the token vectors the attention mask keeps, one row per input: the pooling
     the e5 models were trained with."""

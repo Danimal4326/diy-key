@@ -56,18 +56,22 @@ def enabled(env=None):
 def _load():
     global _model, _model_key
     path = model_path()
-    key = (path, (os.environ.get("DIYKEY_RERANK_DEVICE") or "").strip().upper())
+    device = (os.environ.get("DIYKEY_RERANK_DEVICE") or "").strip().upper()
     with _lock:
-        if _model is False and key != _model_key:
-            _model = None
-        if _model is None:
-            _model_key = key
-            try:
-                _model = text_onnx.TextModel(path, key[1], pairs=True)
-                log.info("rerank model loaded from %s on %s", _model.path, _model.description)
-            except Exception as e:  # noqa: BLE001 -- rerank() then returns NULL scores
-                log.warning("rerank model unavailable (%s): %r", path, e)
-                _model = False
+        if _model:
+            return _model
+        # The files are in the key so that fetching the model after a failed load (an empty
+        # folder) is picked up without a restart.
+        key = (path, device, text_onnx.files_stamp(path))
+        if _model is False and key == _model_key:
+            return None
+        _model_key = key
+        try:
+            _model = text_onnx.TextModel(path, device, pairs=True)
+            log.info("rerank model loaded from %s on %s", _model.path, _model.description)
+        except Exception as e:  # noqa: BLE001 -- rerank() then returns NULL scores
+            log.warning("rerank model unavailable (%s): %r", path, e)
+            _model = False
         return _model or None
 
 

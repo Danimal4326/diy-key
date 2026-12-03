@@ -4,7 +4,9 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -162,6 +164,56 @@ class TestCalibration(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             offered = set(re.findall(r"^    ([\w.-]+)\) repo=", f.read(), re.M))
         self.assertTrue(set(rerank_server.CALIBRATION) <= offered, offered)
+
+
+class TestReload(unittest.TestCase):
+    """A failed load is retried once the model files appear or change, not on every call."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.loads = []
+
+        def stub_model(path, device="", **kwargs):
+            self.loads.append(path)
+            onnx, _ = rerank_server.text_onnx.find_files(path)  # raises for an incomplete folder
+            with open(onnx) as f:
+                if f.read() != "model":
+                    raise RuntimeError("truncated model")
+            return mock.Mock(path=onnx, description="stub")
+
+        for patch in (mock.patch.dict(os.environ, {"DIYKEY_RERANK_MODEL": self.dir}),
+                      mock.patch.object(rerank_server, "_model", None),
+                      mock.patch.object(rerank_server, "_model_key", None),
+                      mock.patch.object(rerank_server.text_onnx, "TextModel", stub_model)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _write(self, name, data):
+        with open(os.path.join(self.dir, name), "w") as f:
+            f.write(data)
+
+    def test_model_fetched_into_an_empty_folder(self):
+        with self.assertLogs("diykey.rerank", "WARNING"):
+            self.assertIsNone(rerank_server._load())
+        self.assertIsNone(rerank_server._load())
+        self.assertEqual(len(self.loads), 1)
+        self._write("model.onnx", "model")
+        self._write("tokenizer.json", "{}")
+        model = rerank_server._load()
+        self.assertIsNotNone(model)
+        self.assertIs(rerank_server._load(), model)
+        self.assertEqual(len(self.loads), 2)
+
+    def test_partial_model_retried_when_it_changes(self):
+        self._write("model.onnx", "mod")
+        self._write("tokenizer.json", "{}")
+        with self.assertLogs("diykey.rerank", "WARNING"):
+            self.assertIsNone(rerank_server._load())
+        self.assertIsNone(rerank_server._load())
+        self._write("model.onnx", "model")
+        self.assertIsNotNone(rerank_server._load())
+        self.assertEqual(len(self.loads), 2)
 
 
 class TestSwitch(unittest.TestCase):
