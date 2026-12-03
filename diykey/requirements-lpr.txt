@@ -1,3 +1,7 @@
 # Licence plates (stage3_wss/lpr.py), only with DIYKEY_LPR=1.
 # Install on top of requirements.txt: pip install -r diykey/requirements-lpr.txt
-fast-alpr
+# Pinned with the two model libraries: their tables name the plate model files, whose sha256
+# docker/Dockerfile checks against lpr-models.sha256.
+fast-alpr==0.4.0
+fast-plate-ocr==1.1.0
+open-image-models==0.6.0

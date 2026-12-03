@@ -39,7 +39,7 @@ Plates go through fast-alpr: a plate detector, then an OCR model that reads the 
 - **a fast-plate-ocr model name**, for example `cct-s-v2-global-model` (recommended),
   `cct-xs-v2-global-model` (faster, less accurate) or
   `european-plates-mobile-vit-v2-model`. A name is downloaded on first use; the Docker image
-  downloads it while building;
+  downloads it while building and checks it against `diykey/lpr-models.sha256`;
 - **a local model**: a folder holding one `.onnx` and its `*config.yaml`, or the path of the
   `.onnx` with the `.yaml` beside it. Nothing is downloaded.
 
