@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -1016,15 +1017,19 @@ class TestPsqlUsage(unittest.TestCase):
     """systemMetrics PsqlUsage: Protect trims the key's ramDetections at >= 0.8."""
 
     def setUp(self):
-        ucp4_client._psql_usage_cache.update(at=None, value=None)
-        self.addCleanup(ucp4_client._psql_usage_cache.update, at=None, value=None)
+        self._reset()
+        self.addCleanup(self._reset)
 
-    def _usage(self, stdout="32000000000\n", rc=0, budget="64", cmd=(["psql"], None), now=0.0):
+    @staticmethod
+    def _reset():
+        ucp4_client._psql_usage_state.update(value=None, extension=False, thread=None)
+
+    def _usage(self, stdout="32000000000\n", rc=0, budget="64", cmd=(["psql"], None)):
         run = mock.Mock(return_value=mock.Mock(returncode=rc, stdout=stdout, stderr="x"))
         with mock.patch.dict(os.environ, {"DIYKEY_PSQL_BUDGET_GB": budget}), \
                 mock.patch.object(ucp4_client.pg_access, "psql_cmd", return_value=cmd), \
                 mock.patch.object(ucp4_client.subprocess, "run", run):
-            return ucp4_client._psql_usage(now=now), run
+            return ucp4_client._sample_psql_usage(), run
 
     def test_used_bytes_over_budget(self):
         value, run = self._usage()
@@ -1033,13 +1038,22 @@ class TestPsqlUsage(unittest.TestCase):
         sql = run.call_args.kwargs["input"]
         self.assertIn("pg_freespace", sql)
         self.assertIn("pg_database_size(current_database())", sql)
+        self.assertEqual(run.call_args.kwargs["timeout"], ucp4_client.PSQL_USAGE_TIMEOUT)
+
+    def test_extension_created_until_a_sample_succeeds(self):
+        _, run = self._usage(rc=2)
+        self.assertIn("CREATE EXTENSION", run.call_args.kwargs["input"])
+        _, run = self._usage()
+        self.assertIn("CREATE EXTENSION", run.call_args.kwargs["input"])
+        _, run = self._usage()
+        self.assertNotIn("CREATE EXTENSION", run.call_args.kwargs["input"])
 
     def test_runs_in_protects_database(self):
         cmd = mock.Mock(return_value=(["psql"], None))
         with mock.patch.object(ucp4_client.pg_access, "psql_cmd", cmd), \
                 mock.patch.object(ucp4_client.subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout="1\n", stderr="")):
-            ucp4_client._psql_usage(now=0.0)
+            ucp4_client._sample_psql_usage()
         cmd.assert_called_once_with("unifi-protect")
 
     def test_last_line_is_the_value(self):
@@ -1051,10 +1065,77 @@ class TestPsqlUsage(unittest.TestCase):
 
     def test_none_without_postgres_or_budget(self):
         self.assertIsNone(self._usage(cmd=(None, "no DIYKEY_PG_SOCKET"))[0])
-        ucp4_client._psql_usage_cache.update(at=None)
         self.assertIsNone(self._usage(budget="0")[0])
-        ucp4_client._psql_usage_cache.update(at=None)
         self.assertIsNone(self._usage(rc=2)[0])
+        self.assertIsNone(self._usage(stdout="")[0])
+
+    def test_timeout_is_none(self):
+        run = mock.Mock(side_effect=subprocess.TimeoutExpired("psql", 30))
+        with mock.patch.object(ucp4_client.pg_access, "psql_cmd", return_value=(["psql"], None)), \
+                mock.patch.object(ucp4_client.subprocess, "run", run):
+            self.assertIsNone(ucp4_client._sample_psql_usage())
+
+    def _run_sampler(self, sample, interval=0.01):
+        """Start the sampler with ``sample`` patched in for its whole life."""
+        patcher = mock.patch.object(ucp4_client, "_sample_psql_usage", sample)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        stop = threading.Event()
+        thread = ucp4_client.start_psql_usage_sampler(stop=stop, interval=interval)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(stop.set)
+        return stop, thread
+
+    def test_sampler_updates_the_cache(self):
+        values = iter([0.3, None, 0.4])
+        seen = []
+        done = threading.Event()
+
+        def sample():
+            try:
+                return next(values)
+            except StopIteration:
+                done.set()
+                return 0.4
+            finally:
+                seen.append(ucp4_client._psql_usage())
+
+        stop, thread = self._run_sampler(sample)
+        self.assertTrue(done.wait(5))
+        stop.set()
+        thread.join(5)
+        # Each sample replaces the last, a failed one included.
+        self.assertEqual(seen[:3], [None, 0.3, None])
+        self.assertEqual(ucp4_client._psql_usage(), 0.4)
+
+    def test_sampler_starts_once(self):
+        stop, first = self._run_sampler(mock.Mock(return_value=None), interval=60)
+        self.assertIs(ucp4_client.start_psql_usage_sampler(stop=stop, interval=60), first)
+
+    def test_system_metrics_never_runs_psql(self):
+        run = mock.Mock(side_effect=AssertionError("psql on the reader thread"))
+        with mock.patch.object(ucp4_client.subprocess, "run", run), \
+                mock.patch.object(ucp4_client.pg_access, "psql_cmd", return_value=(["psql"], None)):
+            reply = ucp4_client.handle_action({"action": "systemMetrics"}, {}, {})
+        run.assert_not_called()
+        self.assertNotIn("PsqlUsage", [m["name"] for m in reply["systemMetrics"]])
+
+    def test_hanging_psql_does_not_block_the_reply(self):
+        release = threading.Event()
+        started = threading.Event()
+
+        def hang():
+            started.set()
+            release.wait(10)
+            return 0.5
+
+        self._run_sampler(hang, interval=60)
+        self.addCleanup(release.set)
+        self.assertTrue(started.wait(5))
+        t0 = time.monotonic()
+        reply = ucp4_client.handle_action({"action": "systemMetrics"}, {}, {})
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertNotIn("PsqlUsage", [m["name"] for m in reply["systemMetrics"]])
 
     def _budget(self, env, disk_bytes=None):
         st = mock.Mock(f_frsize=4096, f_blocks=(disk_bytes or 0) // 4096)
@@ -1079,12 +1160,6 @@ class TestPsqlUsage(unittest.TestCase):
         with self.assertLogs("ucp4-client", "WARNING"):
             self.assertEqual(self._budget({"DIYKEY_PSQL_BUDGET_GB": "lots"},
                                           disk_bytes=32 * 2**30), 8 * 2**30)
-
-    def test_cached_between_polls(self):
-        self._usage(now=100.0)
-        value, run = self._usage(stdout="0\n", now=100.0 + ucp4_client.PSQL_USAGE_TTL - 1)
-        self.assertEqual(value, 0.5)
-        run.assert_not_called()
 
     def test_system_metrics_reports_it(self):
         with mock.patch.object(ucp4_client, "_psql_usage", return_value=0.81):

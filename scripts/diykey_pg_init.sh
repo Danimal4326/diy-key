@@ -45,5 +45,7 @@ trap '"$PG_BIN/pg_ctl" -D "$PG_DIR" -m fast -w stop >/dev/null' EXIT
 "$PG_BIN/psql" -h "$PG_DIR" -d postgres -v ON_ERROR_STOP=1 -q \
     -c "CREATE ROLE \"unifi-protect\" WITH LOGIN SUPERUSER PASSWORD 'unifi-protect';" \
     -c "CREATE DATABASE \"unifi-protect\" OWNER \"unifi-protect\";"
-"$PG_BIN/psql" -h "$PG_DIR" -d unifi-protect -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION vector;"
+# pg_freespacemap: diy-key's systemMetrics PsqlUsage, which Protect uses to trim old results.
+"$PG_BIN/psql" -h "$PG_DIR" -d unifi-protect -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION vector;" \
+    -c "CREATE EXTENSION pg_freespacemap;"
 echo "created $PG_DIR (listens on $BIND_IP:5432, admits $CONSOLE); diykey_service.sh starts it"

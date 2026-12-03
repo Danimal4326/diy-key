@@ -7,3 +7,7 @@
 -- a superuser.
 CREATE ROLE "unifi-protect" WITH LOGIN SUPERUSER PASSWORD 'unifi-protect';
 CREATE DATABASE "unifi-protect" OWNER "unifi-protect";
+-- pg_freespace() lets diy-key report the database's used space (systemMetrics PsqlUsage),
+-- which Protect uses to trim old results.
+\connect "unifi-protect"
+CREATE EXTENSION IF NOT EXISTS pg_freespacemap;
