@@ -146,6 +146,12 @@ class TestClientConfig(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(client.report_config_from_env())
 
+    def test_url_rejects_credentials_and_queries(self):
+        with self.assertRaises(ValueError):
+            client.validate_url("https://" + "u:p" + "@orch.example/api/v1/report")
+        with self.assertRaises(ValueError):
+            client.validate_url("https://orch.example/api/v1/report?x=1")
+
     def test_control_key_must_look_like_a_key(self):
         with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_CONTROL_KEY": "nope"}):
             with self.assertRaises(ValueError):

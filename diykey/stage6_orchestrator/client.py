@@ -42,6 +42,10 @@ def ssl_context(ca_file=None):
 def validate_url(raw):
     """HTTPS everywhere; plain HTTP only for a loopback test instance."""
     parts = parse.urlsplit(raw or "")
+    if parts.username or parts.password:
+        raise ValueError("orchestrator URL must not contain credentials")
+    if parts.query or parts.fragment:
+        raise ValueError("orchestrator URL must not contain a query or fragment")
     if parts.scheme == "https" and parts.hostname:
         return
     if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
