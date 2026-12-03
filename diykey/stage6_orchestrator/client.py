@@ -5,6 +5,7 @@
 The retrievals never log the key, the Authorization header or the body. Each
 call takes an injectable urlopen so the tests do not need a network.
 """
+import ipaddress
 import json
 import os
 import ssl
@@ -12,6 +13,7 @@ from urllib import error, parse, request
 
 DEFAULT_TIMEOUT = 10
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home", ".localdomain")
 
 
 class OrchestratorError(Exception):
@@ -39,8 +41,27 @@ def ssl_context(ca_file=None):
     return ssl.create_default_context()
 
 
+def _http_allowed(hostname):
+    """Plain HTTP is acceptable on loopback, a private/link-local address, or a
+    local name. Public hosts need HTTPS unless DIY_ORCHESTRATOR_ALLOW_HTTP=1."""
+    if not hostname:
+        return False
+    if hostname in LOOPBACK_HOSTS:
+        return True
+    if os.environ.get("DIY_ORCHESTRATOR_ALLOW_HTTP") == "1":
+        return True
+    try:
+        addr = ipaddress.ip_address(hostname)
+    except ValueError:
+        # A single-label name or a private-use suffix stays on the local network.
+        return "." not in hostname or hostname.endswith(LOCAL_SUFFIXES)
+    return addr.is_loopback or addr.is_private or addr.is_link_local
+
+
 def validate_url(raw):
-    """HTTPS everywhere; plain HTTP only for a loopback test instance."""
+    """HTTPS for public hosts; plain HTTP on loopback, private/link-local
+    addresses and local names. DIY_ORCHESTRATOR_ALLOW_HTTP=1 lifts the scheme
+    check for a remote test instance."""
     parts = parse.urlsplit(raw or "")
     if parts.username or parts.password:
         raise ValueError("orchestrator URL must not contain credentials")
@@ -48,9 +69,11 @@ def validate_url(raw):
         raise ValueError("orchestrator URL must not contain a query or fragment")
     if parts.scheme == "https" and parts.hostname:
         return
-    if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
+    if parts.scheme == "http" and _http_allowed(parts.hostname):
         return
-    raise ValueError("orchestrator URL must use https (plain http only on loopback)")
+    raise ValueError(
+        "orchestrator URL must use https (plain http only on loopback or a "
+        "private/link-local address; set DIY_ORCHESTRATOR_ALLOW_HTTP=1 to override)")
 
 
 def report_config_from_env():
