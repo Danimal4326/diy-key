@@ -45,7 +45,7 @@ load_settings() {
     done < "$ENV_FILE"
     export DIYKEY_STATE_DIR=${DIYKEY_STATE_DIR:-$DEFAULT_STATE_DIR}
     local missing=""
-    for k in DIYKEY_IFACE DIYKEY_MAC DIYKEY_DEVICE_ID DIYKEY_GUID; do
+    for k in DIYKEY_IFACE DIYKEY_MAC DIYKEY_DEVICE_ID; do
         [ -n "${!k:-}" ] || missing="$missing $k"
     done
     if [ -n "$missing" ]; then

@@ -2,7 +2,9 @@
 """Unit tests for stage3_wss/lpr.py with a mocked plate reader (no fast-alpr needed)."""
 import importlib.util
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -76,18 +78,14 @@ class BuildLprTest(unittest.TestCase):
         self.assertEqual(d["confidenceLevel"], 90)
         a = j["lprAttrs"]["7"]
         self.assertEqual(a["matchedName"], "ABC123")
-        # Only the vehicle carries the plate: no separate plate object, so no entry for it.
         self.assertEqual(list(j["lprAttrs"]), ["7"])
         self.assertEqual(a["namesTopK"], ["ABC123"])
         self.assertEqual(a["objectType"], "vehicle")
         self.assertEqual(a["topKCandidate"], [{"name": "ABC123", "confidence": 90.0}])
         self.assertEqual(a["color"]["val"], "red")  # BGR (0,0,200) is red
         self.assertNotIn("vehicleType", a)          # objectType alone gives no type
-        # No plate snapshot: Protect would save it as a licensePlate object that is never
-        # linked to the plate's named group, an unnamed second card (Camera A 2026-11-21).
         self.assertEqual(j["lprSnapshots"], [])
         self.assertEqual(jpegs, {})
-        # attributes.confidence is the card's confidence; no roi confidence -> the plate read's.
         self.assertEqual(a["confidence"], 90)
 
     def test_best_read_per_tracker(self):
@@ -139,9 +137,9 @@ class BuildLprTest(unittest.TestCase):
         m = _meta(1, 3)
         m["roi"]["confidence"] = 91
         j, _ = lpr.build_lpr("c", "e", {1: _frame()}, [m],
-                             reader=_reader([[("ABC123", 0.874, BOX)]]))
+                             reader=_reader([[("ABCD123", 0.874, BOX)]]))
         self.assertEqual(j["lprAttrs"]["3"]["confidence"], 91)
-        self.assertEqual(j["lprAttrs"]["3"]["matchedName"], "ABC123")
+        self.assertEqual(j["lprAttrs"]["3"]["matchedName"], "ABCD123")
 
     def test_vehicle_type_from_label(self):
         m = _meta(1, 3)
@@ -167,6 +165,83 @@ class BuildLprTest(unittest.TestCase):
         self.assertEqual(len(cm.output), 1)
 
 
+class OcrModelTest(unittest.TestCase):
+    def test_reader_passes_both_models(self):
+        alpr_cls = mock.Mock(return_value=mock.Mock(predict=mock.Mock(return_value=[])))
+        with mock.patch.dict(sys.modules, {"fast_alpr": mock.Mock(ALPR=alpr_cls)}), \
+                mock.patch.object(lpr, "_alpr", None):
+            self.assertEqual(lpr._alpr_reader(np.zeros((32, 64, 3), np.uint8)), [])
+        kw = alpr_cls.call_args.kwargs
+        self.assertEqual(kw["detector_model"], lpr.DETECTOR_MODEL)
+        self.assertEqual(kw["ocr_model"], lpr.OCR_MODEL)
+
+    def test_a_name_goes_to_the_hub(self):
+        self.assertEqual(lpr.ocr_model_kwargs("cct-xs-v2-global-model"),
+                         {"ocr_model": "cct-xs-v2-global-model"})
+
+    def _local_model(self, files):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for f in files:
+            open(os.path.join(d, f), "w").close()
+        return d
+
+    def test_a_folder_or_onnx_path_loads_the_local_model(self):
+        d = self._local_model(["m.onnx", "m_plate_config.yaml"])
+        want = {"ocr_model": None, "ocr_model_path": os.path.join(d, "m.onnx"),
+                "ocr_config_path": os.path.join(d, "m_plate_config.yaml")}
+        self.assertEqual(lpr.ocr_model_kwargs(d), want)
+        self.assertEqual(lpr.ocr_model_kwargs(os.path.join(d, "m.onnx")), want)
+
+    def test_a_folder_without_its_config_is_refused(self):
+        with self.assertRaises(ValueError):
+            lpr.ocr_model_kwargs(self._local_model(["m.onnx"]))
+
+    def test_docker_build_defaults_match(self):
+        dockerfile = os.path.join(os.path.dirname(_ROOT), "docker", "Dockerfile")
+        if not os.path.exists(dockerfile):
+            self.skipTest("no docker/Dockerfile beside diykey/")
+        with open(dockerfile) as f:
+            text = f.read()
+        self.assertIn(f"ARG LPR_OCR_MODEL={lpr.OCR_MODEL_DEFAULT}\n", text)
+        self.assertIn(f"ARG LPR_DETECTOR_MODEL={lpr.DETECTOR_MODEL_DEFAULT}\n", text)
+
+
+class PlateModelPinsTest(unittest.TestCase):
+    """The model libraries are pinned, and lpr-models.sha256 covers every plate model file their
+    tables name, so docker/Dockerfile can check whichever names its build args choose."""
+
+    def _pins(self):
+        with open(os.path.join(_ROOT, "requirements-lpr.txt")) as f:
+            lines = [line.strip() for line in f]
+        return dict(line.split("==") for line in lines if line and not line.startswith("#"))
+
+    def test_packages_pinned(self):
+        self.assertEqual(set(self._pins()),
+                         {"fast-alpr", "fast-plate-ocr", "open-image-models"})
+
+    def test_every_plate_model_file_has_a_sum(self):
+        import importlib.metadata
+        pins = self._pins()
+        for package in ("fast-plate-ocr", "open-image-models"):
+            try:
+                installed = importlib.metadata.version(package)
+            except importlib.metadata.PackageNotFoundError:
+                self.skipTest(f"{package} not installed")
+            if installed != pins[package]:
+                self.skipTest(f"{package} {installed} installed, {pins[package]} pinned")
+        from fast_plate_ocr.inference.hub import AVAILABLE_ONNX_MODELS
+        from open_image_models.detection.core.hub import DETECTION_MODELS
+        files = {url.rsplit("/", 1)[1] for urls in AVAILABLE_ONNX_MODELS.values() for url in urls}
+        files |= {spec.url.rsplit("/", 1)[1] for name, spec in DETECTION_MODELS.items()
+                  if "license-plate" in name}
+        with open(os.path.join(_ROOT, "lpr-models.sha256")) as f:
+            sums = {name: sha for sha, name in (line.split() for line in f if line.strip())}
+        self.assertEqual(set(sums), files)
+        for sha in sums.values():
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+
+
 class OcrConfidenceTest(unittest.TestCase):
     def test_flared_plate_with_one_unreadable_char_is_dropped(self):
         # IR flare: the detector found the plate, but one character is a guess.
@@ -188,8 +263,9 @@ class OcrConfidenceTest(unittest.TestCase):
 
 
 class _FakeClip:
-    def __init__(self, probs, enabled=True):
+    def __init__(self, probs, enabled=True, types=None):
         self.probs, self._enabled, self.embedded = probs, enabled, 0
+        self.types = types or {}
 
     def enabled(self):
         return self._enabled
@@ -199,6 +275,8 @@ class _FakeClip:
         return [1.0, 0.0]
 
     def label_probs(self, vec, labels, templates=None):
+        if templates == lpr.CLIP_TYPE_TEMPLATES:
+            return {k: self.types.get(k, 0.0) for k in labels}
         assert templates == lpr.CLIP_COLOR_TEMPLATES
         return {k: self.probs.get(k, 0.0) for k in labels}
 
@@ -229,7 +307,6 @@ class ClipColourTest(unittest.TestCase):
     def test_greyscale_ir_crop_keeps_pixel_heuristic(self):
         fake = _FakeClip({"blue": 1.0})
         self.assertEqual(self._colour(fake, bgr=(128, 128, 128))["color"]["val"], "gray")
-        self.assertEqual(fake.embedded, 0)
 
     def test_clip_off_keeps_pixel_heuristic(self):
         fake = _FakeClip({"red": 1.0}, enabled=False)
@@ -242,6 +319,51 @@ class ClipColourTest(unittest.TestCase):
             a = lpr.vehicle_attributes(None, _frame()[..., ::-1], self.COORD,
                                        {"color": {"val": "white", "confidence": 80}})
         self.assertEqual(a["color"], {"val": "white", "confidence": 80})
+
+
+class ClipVehicleTypeTest(unittest.TestCase):
+    COORD = [250, 250, 500, 500]
+
+    def _attrs(self, fake, label=None, roi_attrs=None, bgr=(200, 120, 60)):
+        with mock.patch.dict(sys.modules, {"clip_embed": fake}):
+            return lpr.vehicle_attributes(label, _frame(bgr)[..., ::-1], self.COORD, roi_attrs)
+
+    def test_clip_type_when_the_roi_has_no_class(self):
+        fake = _FakeClip({"green": 1.0}, types={"SUV": 0.7, "car": 0.3})
+        a = self._attrs(fake)
+        self.assertEqual(a["vehicleType"], {"val": "suv", "confidence": 70})
+        self.assertEqual(a["color"]["val"], "green")
+        self.assertEqual(fake.embedded, 2)
+
+    def test_prompts_for_one_type_are_summed(self):
+        fake = _FakeClip({}, types={"pickup truck": 0.3, "truck": 0.3, "car": 0.4})
+        self.assertEqual(self._attrs(fake)["vehicleType"], {"val": "truck", "confidence": 60})
+
+    def test_weak_type_is_left_out(self):
+        fake = _FakeClip({}, types={"car": 0.45, "van": 0.35, "SUV": 0.2})
+        self.assertNotIn("vehicleType", self._attrs(fake))
+
+    def test_greyscale_crop_still_gets_a_type(self):
+        fake = _FakeClip({"blue": 1.0}, types={"van": 0.9})
+        a = self._attrs(fake, bgr=(128, 128, 128))
+        self.assertEqual(a["vehicleType"]["val"], "van")
+        self.assertEqual(a["color"]["val"], "gray")  # pixel heuristic, not CLIP's blue
+
+    def test_roi_type_and_label_win_over_clip(self):
+        fake = _FakeClip({}, types={"van": 1.0})
+        a = self._attrs(fake, roi_attrs={"vehicleType": {"val": "Truck", "confidence": 88}})
+        self.assertEqual(a["vehicleType"], {"val": "truck", "confidence": 88})
+        self.assertEqual(self._attrs(fake, label="bus")["vehicleType"]["val"], "bus")
+
+    def test_clip_off_sends_no_type(self):
+        fake = _FakeClip({}, enabled=False, types={"car": 1.0})
+        self.assertNotIn("vehicleType", self._attrs(fake))
+        self.assertEqual(fake.embedded, 0)
+
+    def test_no_clip_calls_when_roi_has_type_and_colour(self):
+        fake = _FakeClip({"red": 1.0}, types={"van": 1.0})
+        self._attrs(fake, roi_attrs={"vehicleType": {"val": "car"},
+                                     "color": {"val": "white"}})
         self.assertEqual(fake.embedded, 0)
 
 

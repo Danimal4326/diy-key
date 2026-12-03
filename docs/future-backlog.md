@@ -65,7 +65,10 @@ These are built and unit tested, but have not been seen working end to end.
 
 ## Speech to text: build plan
 
-Out of scope for now; this is the plan if it is picked up. Priority P3.
+Built: `stage3_wss/speech_to_text.py` sends the event's audio to an OpenAI-compatible Whisper
+server (`DIYKEY_STT`; in Docker `compose.stt.yaml`, docs/docker.md). Steps 5 (the firmware's
+signal-to-noise and language-confidence gates; only digital silence and text-free lines are
+dropped today) and 6 (a live speech event) are still open. The plan as written:
 
 Dependency (2026-11-12): cameras paired to diy-port send no audio events, so Protect never
 asks the AI Key to transcribe them. diy-port's backlog has `alrmSpeak` via EventSmartAudio
@@ -101,6 +104,5 @@ whether a camera produces speech smart detections: a speech event on Camera C (`
 
 ## Decided against, for now
 
-- **Speech to text:** out of scope for now; see the build plan above.
 - **Deep Understanding:** needs a hidden Protect setting; left off on purpose.
 - **Running the firmware's models:** they are compiled for NVIDIA hardware and cannot run on a Mac.

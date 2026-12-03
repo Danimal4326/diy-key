@@ -2,12 +2,10 @@
 """Keep the instance's PostgreSQL open to the console that adopted it, and check it works.
 
 Protect opens the AI Key's PostgreSQL as user ``unifi-protect`` once the ucp4 socket is up,
-and makes the key its search host only after that succeeds. Until then it keeps the key's
-results out of search and hides the dashboard's Edge AI Latency graph. ``diykey_pg_init.sh``
-writes a single ``hostssl`` rule for ``DIYKEY_CONSOLE_HOST`` when the cluster is created. A
-console that moves or re-adopts the key from another address then gets
-``no pg_hba.conf entry for host "<new console>"`` (Protect aiprocessors.db.log, 2026-11-25,
-after Protect moved from 192.0.2.1 to 192.0.2.15), and the ucp4 side looks healthy.
+and makes the key its search host only after that succeeds; until then it keeps the key's
+results out of search. ``diykey_pg_init.sh`` admits only ``DIYKEY_CONSOLE_HOST``, so a
+console that moves or re-adopts the key from another address would be refused while the ucp4
+side looks healthy.
 
 Before each ucp4 connection, ``ensure_console`` rewrites DIY-Key's own rule (the marker line
 and the ``hostssl unifi-protect unifi-protect <addr> scram-sha-256`` line right after it) for
@@ -39,7 +37,7 @@ log = logging.getLogger("pg-access")
 MARKER = "# DIY-Key: only the Protect console, only over SSL."
 _RULE_RE = re.compile(r"^\s*hostssl\s+unifi-protect\s+unifi-protect\s+\S+\s+scram-sha-256\s*$")
 # Protect connects right after the ucp4 socket opens, then retries with backoff (10 s, 20 s,
-# 40 s, 80 s: aiprocessors.db.log). Three minutes covers that first round.
+# 40 s, 80 s). Three minutes covers that first round.
 SESSION_CHECK_DELAY = 180.0
 
 _generation = 0
@@ -167,8 +165,12 @@ def _write_preserving(path, text):
 
 
 def sync_hba(address):
-    """Point DIY-Key's rule at ``address``. True if the file changed."""
+    """Point DIY-Key's rule at ``address``. True if the file changed, None when the file is not
+    on this host or not writable here."""
     path = _query("SHOW hba_file;")[0][0]
+    # Docker: the path is inside the postgres container, whose entrypoint writes the rule.
+    if not os.path.isfile(path) or not os.access(path, os.W_OK):
+        return None
     with open(path) as f:
         text = f.read()
     new = render_hba(text, address)
@@ -224,9 +226,8 @@ def admits(address):
 def listens_on(bind_ip):
     """True when the server's ``listen_addresses`` covers ``bind_ip``.
 
-    Asked of the server, not by connecting: on Mac A (2026-11-25) a TCP connect from the Mac to
-    its own alias 192.0.2.18:5432 timed out while PostgreSQL listened there and Protect, from
-    another host, connected fine."""
+    Asked of the server, not by connecting: a TCP connect from the host to its own alias
+    address can time out while PostgreSQL listens there and Protect gets in fine."""
     raw = _query("SHOW listen_addresses;")[0][0]
     addrs = {a.strip() for a in raw.split(",") if a.strip()}
     if "*" in addrs or bind_ip in addrs:
@@ -276,6 +277,8 @@ def ensure_console(host, bind_ip=None, session_check_delay=SESSION_CHECK_DELAY):
         changed = False
         if os.environ.get("DIYKEY_PG_HBA_SYNC", "1") != "0":
             changed = sync_hba(address)
+            if changed is None:
+                log.info("pg_hba.conf is not writable from here; checking its rules only")
         errors = hba_errors()
         if errors:
             log.warning("pg_hba.conf has errors, so PostgreSQL keeps its old rules: %s",

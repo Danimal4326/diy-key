@@ -45,7 +45,7 @@ once real inference exists) not yet exercised.
 ## Components
 
 - **`core/config.py`** — one source of truth for identity/config (`diykey.cfg` + `DIYKEY_*`
-  env overrides): platform/sysid/firmware/device-id/guid, iface/MAC/IP resolution,
+  env overrides): platform/sysid/firmware/device-id, iface/MAC/IP resolution,
   `--bind-ip`/`--mac`, log redaction, and the atomic state writer.
 - **`core/instance_manager.py`** — one systemd unit per emulated AI Key (macvlan +
   dhclient or static IP), each with a fixed MAC/device-id and its own state dir. Survives

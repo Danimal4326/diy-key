@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Person re-identification vectors (OSNet-AIN x1.0, MSMT17) on Apple's GPU.
+"""Person re-identification vectors (OSNet-AIN x1.0, MSMT17).
 
 The AI Key computes reidEmbed with SmartReID_encoder.engine, a TensorRT build Protect's own
 settings text calls OSNet ("Per-camera OSNet reid cutoff", M/507273:106); it only runs on
 NVIDIA hardware. This is the published OSNet-AIN network (Zhou et al., MIT), same family,
-trained on 256x128 person crops. Weights: DIYKEY_REID_MODEL, the checkpoint from Hugging Face
-kaiyangzhou/osnet, read weights-only.
+trained on 256x128 person crops. DIYKEY_REID_MODEL is either the checkpoint from Hugging Face
+kaiyangzhou/osnet (.pth, read weights-only, torch on Apple's GPU or the CPU) or its ONNX export
+from scripts/model_export/export_osnet.py (.onnx, no torch): onnxruntime on the CPU, or OpenVINO
+with DIYKEY_REID_DEVICE=GPU (Intel GPU) or CPU-OV, falling back to onnxruntime.
 
 Protect compares these two ways, so the vectors must be raw, not unit length:
   * tap-to-find (M/909595 reidentifySearch) keeps '"reidEmbedding" <-> :embedding' L2 distance
@@ -32,7 +34,8 @@ _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 _lock = threading.Lock()
-_loaded = None  # (model, device, torch) once loaded; False after a failed load
+_loaded = None  # run(x) once loaded; False after a failed load
+_CPU_THREADS = 8  # the default of one thread per core collapses when the CPU is shared
 
 
 def enabled():
@@ -163,6 +166,62 @@ _loaded_key = None
 _load_lock = threading.Lock()
 
 
+def _torch_runner(path):
+    import torch
+    from core import config
+    torch.set_num_threads(config.torch_threads())
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    state = {k.removeprefix("module."): v
+             for k, v in ckpt.get("state_dict", ckpt).items()
+             if not k.removeprefix("module.").startswith("classifier")}
+    model = _build()
+    model.load_state_dict(state, strict=True)
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    model = model.eval().to(device)
+
+    def run(x):
+        with torch.no_grad():
+            return model(torch.from_numpy(x).to(device)).float().cpu().numpy()
+    return run, device
+
+
+def _ort_runner(path, threads):
+    import onnxruntime as ort
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = threads
+    session = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+    name = session.get_inputs()[0].name
+    return (lambda x: session.run(None, {name: x})[0]), "onnxruntime CPU"
+
+
+def _openvino_runner(path, device, threads):
+    import openvino as ov
+    core = ov.Core()
+    model = core.read_model(path)
+    model.reshape([1, 3, _SIZE[1], _SIZE[0]])
+    # The GPU defaults to f16, which moves vectors by up to 0.5 (L2) against 1e-4 in f32.
+    config = {"INFERENCE_PRECISION_HINT": "f32"}
+    if device == "CPU":
+        config["INFERENCE_NUM_THREADS"] = threads
+    elif device.startswith("GPU"):
+        # LOW lets a shared iGPU run the NVR detector first: its detections create the events.
+        config.update(GPU_QUEUE_PRIORITY="LOW", GPU_QUEUE_THROTTLE="LOW")
+    request = core.compile_model(model, device, config).create_infer_request()
+    return (lambda x: request.infer({0: x})[0].copy()), f"OpenVINO {device} f32"
+
+
+def _onnx_runner(path):
+    threads = min(_CPU_THREADS, os.cpu_count() or 1)
+    device = os.environ.get("DIYKEY_REID_DEVICE", "").strip().upper()
+    if device in ("", "CPU"):
+        return _ort_runner(path, threads)
+    try:
+        return _openvino_runner(path, "CPU" if device == "CPU-OV" else device, threads)
+    except Exception as e:  # noqa: BLE001 - onnxruntime runs the same file
+        log.warning("re-ID: OpenVINO %s unavailable (%r); using onnxruntime", device, e)
+        return _ort_runner(path, threads)
+
+
 def _load():
     global _loaded, _loaded_key
     path = os.path.expanduser(os.environ.get("DIYKEY_REID_MODEL", "").strip())
@@ -174,37 +233,35 @@ def _load():
             return _loaded
         _loaded_key = key
         try:
-            import torch
-            ckpt = torch.load(path, map_location="cpu", weights_only=True)
-            state = {k.removeprefix("module."): v
-                     for k, v in ckpt.get("state_dict", ckpt).items()
-                     if not k.removeprefix("module.").startswith("classifier")}
-            model = _build()
-            model.load_state_dict(state, strict=True)
-            device = "mps" if torch.backends.mps.is_available() else "cpu"
-            _loaded = (model.eval().to(device), device, torch)
-            log.info("re-ID: %s on %s", os.path.basename(path)[:32], device)
+            runner = _onnx_runner if path.lower().endswith(".onnx") else _torch_runner
+            run, where = runner(path)
+            _loaded = run
+            log.info("re-ID: %s on %s", os.path.basename(path)[:32], where)
         except Exception as e:  # noqa: BLE001 - detection carries on without re-ID vectors
             log.warning("re-ID model %s failed to load: %r", path, e)
             _loaded = False
         return _loaded
 
 
+def _prep(img_bgr):
+    """embed_raw's input: one RGB crop at 256x128, ImageNet-normalised, NCHW float32."""
+    rgb = cv2.cvtColor(cv2.resize(img_bgr, _SIZE, interpolation=cv2.INTER_LINEAR),
+                       cv2.COLOR_BGR2RGB)
+    x = (rgb.astype(np.float32) / 255.0 - _MEAN) / _STD
+    return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
+
+
 def embed_raw(img_bgr):
     """The model's own vector (OSNet is 512) for a person crop (BGR), or None."""
     if not enabled() or img_bgr is None or img_bgr.size == 0:
         return None
-    loaded = _load()
-    if not loaded:
+    run = _load()
+    if not run:
         return None
-    model, device, torch = loaded
     try:
-        rgb = cv2.cvtColor(cv2.resize(img_bgr, _SIZE, interpolation=cv2.INTER_LINEAR),
-                           cv2.COLOR_BGR2RGB)
-        x = (rgb.astype(np.float32) / 255.0 - _MEAN) / _STD
-        tensor = torch.from_numpy(x.transpose(2, 0, 1)).unsqueeze(0).to(device)
-        with _lock, torch.no_grad():
-            v = model(tensor).float().cpu().numpy().reshape(-1)
+        x = _prep(img_bgr)
+        with _lock:  # the OpenVINO runner shares one InferRequest across task threads
+            v = np.asarray(run(x), dtype=np.float32).reshape(-1)
     except Exception as e:  # noqa: BLE001 - one bad crop must not lose the event's other tags
         log.warning("re-ID failed on a %s crop: %r", img_bgr.shape[:2], e)
         return None

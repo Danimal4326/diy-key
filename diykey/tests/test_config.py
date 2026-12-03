@@ -67,6 +67,13 @@ class TestMisc(unittest.TestCase):
         # untouched keys keep their defaults
         self.assertEqual(cfg["platform"], "UP-AI-KEY")
 
+    def test_old_guid_setting_is_ignored(self):
+        # Older installs still set DIYKEY_GUID; it must load without becoming an identity value.
+        with mock.patch.dict(os.environ, {"DIYKEY_GUID": "00000000-0000-4000-8000-000000000002"}):
+            cfg = config.load_config("/nonexistent")
+        self.assertNotIn("guid", cfg)
+        self.assertNotIn("DIYKEY_GUID", config.ENV_OVERRIDES)
+
 
 class TestResolveIdentity(unittest.TestCase):
     def test_iface_precedence(self):
@@ -183,6 +190,22 @@ class TestFirmwarePin(unittest.TestCase):
                          "aikey.rk3588.v2.2.8.0.emu.260901.0000")
 
 
+class TorchThreadsTest(unittest.TestCase):
+    def test_default_is_capped_at_eight(self):
+        with mock.patch.object(config.os, "cpu_count", return_value=24):
+            self.assertEqual(config.torch_threads({}), 8)
+
+    def test_small_hosts_use_their_cores(self):
+        with mock.patch.object(config.os, "cpu_count", return_value=4):
+            self.assertEqual(config.torch_threads({}), 4)
+
+    def test_setting_wins(self):
+        self.assertEqual(config.torch_threads({"DIYKEY_TORCH_THREADS": "12"}), 12)
+
+    def test_bad_setting_means_default(self):
+        with mock.patch.object(config.os, "cpu_count", return_value=24):
+            self.assertEqual(config.torch_threads({"DIYKEY_TORCH_THREADS": "lots"}), 8)
+            self.assertEqual(config.torch_threads({"DIYKEY_TORCH_THREADS": "0"}), 8)
 
 
 class TestDebugLoggers(unittest.TestCase):

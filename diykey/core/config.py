@@ -35,13 +35,13 @@ DEFAULTS = {
     "platform": "UP-AI-KEY",
     "discovery_platform": "UP-AI-KEY",
     "sysid": "0xa5f0",
-    # ucp4 X-Version / getInfo "version".
-    "fw_version": "2.2.6",
+    # ucp4 X-Version / getInfo "version". A new instance pins the latest release instead
+    # (core/fw_release.py); this applies when that lookup is off or fails.
+    "fw_version": "2.2.8",
     # Discovery advertises a longer firmware string than ucp4's "version".
-    "discovery_fw_version": "aikey.rk3588.v2.2.6.0.emu.260901.0000",
+    "discovery_fw_version": "aikey.rk3588.v2.2.8.0.emu.260901.0000",
     # Override per instance; keep stable once adopted (changing it forces re-adopt).
     "device_id": "00000000-0000-4000-8000-000000000001",
-    "guid": "00000000-0000-4000-8000-000000000002",
     # [network]
     "iface": "",                # blank = auto-detect (see resolve_iface)
     "parent_iface": "",         # macvlan parent; blank = [network] iface / auto-detect
@@ -62,7 +62,6 @@ ENV_OVERRIDES = {
     "DIYKEY_MAC": "mac",
     "DIYKEY_HOSTNAME": "hostname",
     "DIYKEY_DEVICE_ID": "device_id",
-    "DIYKEY_GUID": "guid",
     "DIYKEY_SYSID": "sysid",
     "DIYKEY_PLATFORM": "platform",
     "DIYKEY_DISCOVERY_PLATFORM": "discovery_platform",
@@ -95,6 +94,16 @@ def load_config(path=None):
         if value:
             cfg[key] = value
     return cfg
+
+
+def torch_threads(env=None):
+    """DIYKEY_TORCH_THREADS, else at most 8: the default of one thread per core (torch,
+    onnxruntime, OpenVINO's CPU plugin) collapses when other models or containers share the CPU."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_TORCH_THREADS") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(8, os.cpu_count() or 1))
 
 
 def get_bool(cfg, key):
@@ -440,6 +449,25 @@ def pinned_fw_version(state_dir=None):
 
 def pin_fw_version(state_dir, version):
     atomic_write_json(fw_version_path(state_dir), {"version": version})
+
+
+def describe_prompts_path(state_dir=None):
+    return os.path.join(state_dir_path(state_dir), "describe_prompts.json")
+
+
+def read_describe_prompts(state_dir=None):
+    try:
+        with open(describe_prompts_path(state_dir)) as f:
+            record = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(record, dict) or not isinstance(record.get("configHash"), str):
+        return {}
+    return record
+
+
+def write_describe_prompts(state_dir, record):
+    atomic_write_json(describe_prompts_path(state_dir), record)
 
 
 def effective_fw_version(cfg, state_dir=None):

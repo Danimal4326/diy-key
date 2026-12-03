@@ -1,66 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Face restoration for Protect's Faces page "Enhance" (ucp4 enhanceImage).
 
-Protect dispatches ``enhanceImage`` with ``reqUrl=/internal/aiprocessors/image/
-<imageId>?type=..&camera=..&smartDetectObject=..`` and ``resUrl=/internal/
-aiprocessors/image/enhanced`` (M/851272_RamDispatchType_AiFeatureSettings_
-AiProcessorDispatcher.js:188-206); the AI Key fetches the face JPEG, enhances it
-and POSTs a JPEG back to resUrl, which internalApi stores against the object
-(M/761379_internalApi.js:150-170). M = ~/Code/up/service-expanded/modules.
+Protect sends ``enhanceImage`` with ``reqUrl`` (the face crop) and ``resUrl=/internal/
+aiprocessors/image/enhanced``; the AI Key POSTs a JPEG back, which Protect stores as-is with
+no size limit (dispatchEnhanceImageTaskForObject, saveEnhancedImageForObject, Protect 7.3.74).
+The AI Key firmware never fails the task: it uploads the original when enhancement produces
+nothing, so ``enhance()`` always returns JPEG bytes, the input unchanged on failure.
 
-The firmware never fails the task: if ``enhance_image`` produces an empty file it
-copies the original and uploads that instead (aikey-fw 2.2.8 ui-websocketd
-syswrapper.sh:1623-1628, "Face Enhance download image" / "upload image"). This
-module keeps the same contract: ``enhance()`` always returns JPEG bytes, the
-enhanced face when it can, otherwise the input unchanged.
+Model: GFPGAN v1.3 (TencentARC, Apache-2.0), exported by scripts/model_export/export_gfpgan.py:
+1x3x512x512 float32 RGB in [-1, 1] in and out. DIYKEY_FACE_ENHANCE_MODEL points at the .onnx;
+unset or missing means pass-through. Do NOT swap in CodeFormer (S-Lab License) or GPEN
+(non-commercial weights): neither can ship alongside this AGPL project.
 
-Model: GFPGAN v1.4 (TencentARC, Apache-2.0, github.com/TencentARC/GFPGAN). Use an
-ONNX export of GFPGANv1.4.pth, e.g. the community export in
-github.com/facefusion/facefusion-assets releases ("gfpgan_1.4.onnx") or produce
-one yourself with the GFPGAN repo's torch.onnx.export at 1x3x512x512. Contract
-assumed here: input 1x3x512x512 float32 RGB in [-1, 1], output the same shape and
-range. Point DIYKEY_FACE_ENHANCE_MODEL at the .onnx file; unset or missing means
-enhancement is a pass-through. Keep the Apache-2.0 notice with the weights.
+GFPGAN only restores faces aligned the way FFHQ is, so this follows facexlib's
+FaceRestoreHelper: YuNet's 5 landmarks (DIYKEY_FACE_MODELS, as face_recog uses) -> similarity
+warp onto the 512 FFHQ template -> GFPGAN -> inverse warp, pasted with a feathered mask onto
+the input upscaled by DIYKEY_FACE_ENHANCE_SCALE. A grey (IR) image stays grey. Without
+landmarks the input goes back unchanged.
 
-Do NOT swap in CodeFormer or GPEN: CodeFormer is under the S-Lab License 1.0 and
-GPEN's weights are research/non-commercial only; neither is compatible with
-shipping alongside this AGPL project.
-
-Pipeline (aligned, the normal case): decode -> YuNet's 5 landmarks -> similarity
-warp onto GFPGAN's FFHQ 512 template -> run -> warp the restored face back -> blend
-it into the original crop through a feathered face mask -> encode JPEG q=95. The
-output keeps the input's size. GFPGAN is trained on FFHQ-aligned faces (eyes and
-mouth at fixed points); fed an unaligned crop with hair and background it invents
-detail. The firmware's enhancer aligns too: ubnt_ai_infer_agent 0.0.24.4 (AI Key
-2.2.8) runs a face detector, UIFaceLandmark and GetRefAnchor before its encoder/GAN
-pair (outputs style_feat, enc_feat_32..256, the GFPGAN layout), then a FaceRefiner
-pass we have no open equivalent for.
-
-Fallback, when YuNet (DIYKEY_FACE_MODELS, as face_recog) is missing, finds no face
-or the landmarks don't fit the template: pad to square (edge replicate, so the face
-isn't framed by a black border the GAN would "restore") -> resize to 512 -> run ->
-resize back -> crop the pad. DIYKEY_FACE_ENHANCE_ALIGN=0 forces the fallback.
-
-YuNet's row order is right eye, left eye, nose, right mouth corner, left mouth
-corner, the subject's right being the image's left (checked on 12 live Camera A
-crops 2026-11-23: "right eye" x is always the smaller). That is the template's
-image-left-first order, so the landmarks map straight on with no reorder; OpenCV's
-FaceRecognizerSF.alignCrop does the same against ArcFace's template.
-
-onnxruntime tries CoreMLExecutionProvider (Apple Silicon) then CPU, as
-DIYKEY_FACE_ENHANCE_PROVIDER picks: "coreml" (default, CoreML's default
-NeuralNetwork format), "mlprogram" (CoreML MLProgram, cached compile next to the
-model) or "cpu". Measured on Mac B (M1 Pro, 16 GB) 2026-11-10, five Camera A/Camera C
-face crops: the default format splits GFPGAN into 29 CoreML partitions (492 of 557
-nodes), loads in 6.7 s, ends +3,568 MB and runs 1.25 s per face; MLProgram takes all
-557 nodes in one partition, loads in 1.0 s from its cache (2.6 s cold), ends
-+779-1,239 MB and runs 0.48 s; CPU ends +1,300 MB at 1.33 s. MLProgram output
-matched CPU to within 1 grey level (PSNR > 90 dB), the default format to 0.06 mean
-(FP16), none visible. On Mac A the default format added +5,284 MB at
-warm-up, MLProgram +757 MB in a standalone test. docs/memory-speed-2026-11.md.
-The session loads lazily on first use and is shared by threads under a lock (ucp4 tasks run
-concurrently; an InferenceSession run is not something we want to interleave
-with a half-finished load).
+DIYKEY_FACE_ENHANCE_PROVIDER: "coreml" (default, then CPU), "mlprogram" (CoreML MLProgram,
+compiled once into a cache next to the model; far less memory on Apple Silicon) or "cpu".
+Sessions load lazily and run under one lock (ucp4 tasks run concurrently); idle_unload
+drops them after DIYKEY_IDLE_UNLOAD_MIN unused.
 """
 import logging
 import os
@@ -70,42 +31,54 @@ import time
 import cv2
 import numpy as np
 
+import face_recog
+
 log = logging.getLogger("diykey.face_enhance")
 
 SIZE = 512
 JPEG_QUALITY = 95
 ENV_MODEL = "DIYKEY_FACE_ENHANCE_MODEL"
 ENV_PROVIDER = "DIYKEY_FACE_ENHANCE_PROVIDER"
-ENV_ALIGN = "DIYKEY_FACE_ENHANCE_ALIGN"
+ENV_SCALE = "DIYKEY_FACE_ENHANCE_SCALE"
 PROVIDER_CHOICES = ("coreml", "mlprogram", "cpu")
 
-# GFPGAN's 5-point FFHQ template for a 512x512 face (facexlib FaceRestoreHelper, the
-# helper GFPGAN's own inference uses): image-left eye, image-right eye, nose,
-# image-left mouth corner, image-right mouth corner.
+# facexlib FaceRestoreHelper's 512 FFHQ template, the alignment GFPGAN was trained on. Order:
+# image-left eye, image-right eye, nose, image-left mouth corner, image-right mouth corner,
+# which is also YuNet's landmark order. Do not reorder: a mirrored order cannot be fitted by a
+# similarity and warps the face out of shape.
 FFHQ_512 = np.array([
     [192.98138, 239.94708],
-    [318.90277, 240.19366],
+    [318.90277, 240.19360],
     [256.63416, 314.01935],
     [201.26117, 371.41043],
     [313.08905, 371.15118],
 ], dtype=np.float32)
-YUNET_FILE = "face_detection_yunet_2023mar.onnx"
-# Protect only sends face objects here, so a lower floor than recognition's 0.8.
-YUNET_SCORE = 0.6
-# YuNet misses small faces; upscale crops whose short side is under this before detecting.
-DETECT_MIN_SIDE = 320
-# Landmarks that fit the template worse than this (RMS px at 512) are a profile or a bad
-# detection; aligning those does more harm than the padded fallback.
-MAX_ALIGN_RMS = 40.0
+# facexlib fills outside the source with this grey (BGR), not black, before GFPGAN.
+BORDER_GREY = (135, 133, 132)
+
+DEFAULT_SCALE = 2.0
+MAX_SCALE = 4.0
+# Upscaling stops at this output side: past it a 512 face is only being enlarged.
+MAX_OUT_SIDE = 1024
+
+# Protect already says the crop is a face, so a low YuNet floor; the best face wins.
+DETECT_SCORE = 0.5
+# YuNet misses faces that fill the image and places landmarks coarsely on faces of tens of
+# pixels, so it looks at the crop with a margin added, enlarged to this side.
+DETECT_SIDE = 640
+DETECT_PAD = 0.25
+UPRIGHT_DEG = 5.0
+# Mean |B-G| + |G-R| under which an image counts as greyscale.
+GREY_SPREAD = 3.0
 
 _lock = threading.Lock()
 _session = None
 _load_failed = False
 _key = None  # (path, mtime_ns) the current session or failure came from
+_detector = None
+_detector_key = None  # (path, mtime) the detector or its failure came from
 _logged = set()
-_last_used = 0.0  # monotonic time of the last enhance(), for idle_unload
-_yunet = None
-_yunet_key = None  # (path, mtime_ns) the detector or its failure came from
+_last_used = 0.0  # time.monotonic() of the last enhance()
 
 
 def _warn_once(kind, msg, *args):
@@ -166,7 +139,10 @@ def _load_session():
         return None
     try:
         import onnxruntime as ort
-        _session = ort.InferenceSession(path, providers=_providers(
+        from core import config
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = config.torch_threads()
+        _session = ort.InferenceSession(path, sess_options=opts, providers=_providers(
             path, ort.get_available_providers()))
         log.info("face enhance: loaded %s (%s)", path, _session.get_providers())
     except Exception as e:  # noqa: BLE001 - any load failure means pass-through
@@ -176,75 +152,149 @@ def _load_session():
     return _session
 
 
-def _align_enabled():
-    return (os.environ.get(ENV_ALIGN) or "1").strip().lower() not in ("0", "false", "no", "off")
-
-
-def _yunet_path():
-    d = os.environ.get("DIYKEY_FACE_MODELS") or os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
-    return os.path.join(d, YUNET_FILE)
-
-
-def _detector():
-    """Lazy YuNet; caller holds _lock (cv2 detectors aren't re-entrant). None when the model
-    is missing or fails to load; retried when its path or mtime changes."""
-    global _yunet, _yunet_key
-    path = _yunet_path()
+def _load_detector():
+    """YuNet from face_recog's model folder; caller holds _lock. None when unavailable,
+    retried when the file appears or changes."""
+    global _detector, _detector_key
+    path = os.path.join(face_recog.model_dir(), face_recog.YUNET_FILE)
     try:
-        key = (path, os.stat(path).st_mtime_ns)
+        key = (path, os.path.getmtime(path))
     except OSError:
         key = (path, None)
-    if key == _yunet_key:
-        return _yunet
-    _yunet_key, _yunet = key, None
+    if key == _detector_key:
+        return _detector
+    _detector_key, _detector = key, None
     if key[1] is None:
-        _warn_once("no_yunet", "face enhance: no YuNet at %s; enhancing unaligned", path)
+        _warn_once("no_detector", "face enhance: no face detector at %s; returning originals",
+                   path)
         return None
     try:
-        _yunet = cv2.FaceDetectorYN.create(path, "", (320, 320), YUNET_SCORE)
+        _detector = cv2.FaceDetectorYN.create(path, "", (DETECT_SIDE, DETECT_SIDE),
+                                              DETECT_SCORE)
     except Exception as e:  # noqa: BLE001
-        _warn_once("yunet", "face enhance: YuNet load %s failed: %s; enhancing unaligned",
-                   path, e)
-    return _yunet
+        _warn_once("detector", "face enhance: load %s failed: %s", path, e)
+    return _detector
 
 
-def _detect_landmarks(img_bgr):
-    """5x2 float32 landmarks (YuNet order) of the most prominent face, or None."""
-    det = _detector()
-    if det is None:
+def output_scale(h, w, env=None):
+    """Upscale factor for an h x w input: DIYKEY_FACE_ENHANCE_SCALE (default 2, 1-4), lowered
+    so the longer output side stays within MAX_OUT_SIDE, but never below 1."""
+    env = os.environ if env is None else env
+    raw = (env.get(ENV_SCALE) or "").strip()
+    try:
+        scale = float(raw) if raw else DEFAULT_SCALE
+        if not np.isfinite(scale):
+            raise ValueError(raw)
+    except ValueError:
+        _warn_once("scale", "face enhance: %s=%r is not a number; using %g", ENV_SCALE, raw,
+                   DEFAULT_SCALE)
+        scale = DEFAULT_SCALE
+    scale = min(max(scale, 1.0), MAX_SCALE)
+    return max(1.0, min(scale, MAX_OUT_SIDE / float(max(h, w))))
+
+
+def _detect_once(detector, img):
+    """Landmarks of the best face in img (input pixels), or None."""
+    h, w = img.shape[:2]
+    pad = int(round(max(h, w) * DETECT_PAD))
+    padded = cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    f = max(1.0, DETECT_SIDE / float(max(padded.shape[:2])))
+    if f > 1.0:
+        padded = cv2.resize(padded, (int(round(padded.shape[1] * f)),
+                                     int(round(padded.shape[0] * f))),
+                            interpolation=cv2.INTER_CUBIC)
+    detector.setInputSize((padded.shape[1], padded.shape[0]))
+    _, faces = detector.detect(padded)
+    if faces is None or len(faces) == 0:
         return None
-    h, w = img_bgr.shape[:2]
-    scale = max(1.0, DETECT_MIN_SIDE / float(min(h, w)))
-    img = img_bgr if scale == 1.0 else cv2.resize(
-        img_bgr, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_CUBIC)
-    det.setInputSize((img.shape[1], img.shape[0]))
-    _, found = det.detect(img)
-    if found is None or len(found) == 0:
+    best = max(faces, key=lambda r: float(r[14]) * float(r[2]) * float(r[3]))
+    lmk = np.asarray(best[4:14], dtype=np.float32).reshape(5, 2)
+    # padded is the input shifted by pad then resized by f, both about pixel centres.
+    return (lmk + 0.5) / np.float32(f) - 0.5 - pad
+
+
+def _detect_flip_avg(detector, img):
+    """Landmarks averaged with those of the mirrored image, which steadies YuNet on small
+    faces. The mirror swaps left and right, hence the reorder."""
+    a = _detect_once(detector, img)
+    b = _detect_once(detector, np.ascontiguousarray(img[:, ::-1]))
+    if b is not None:
+        b = b[[1, 0, 2, 4, 3]]
+        b[:, 0] = img.shape[1] - 1 - b[:, 0]
+    if a is None or b is None:
+        return a if b is None else b
+    eye = float(np.linalg.norm(a[1] - a[0]))
+    # Two different faces: keep the unmirrored one.
+    return a if float(np.linalg.norm(a[2] - b[2])) > 0.5 * eye else (a + b) / 2
+
+
+def detect_landmarks(detector, img):
+    """5x2 landmarks (YuNet order, input pixels) of the best face in img, or None. YuNet's
+    landmarks drift on a tilted face, so one tilted past UPRIGHT_DEG is turned upright and
+    detected again."""
+    lmk = _detect_flip_avg(detector, img)
+    if lmk is None:
         return None
-    best = max(found, key=lambda f: float(f[2] * f[3] * f[14]))
-    return (np.asarray(best[4:14], dtype=np.float32).reshape(5, 2) / scale).astype(np.float32)
+    dx, dy = lmk[1] - lmk[0]
+    roll = float(np.degrees(np.arctan2(dy, dx)))
+    if abs(roll) < UPRIGHT_DEG:
+        return lmk
+    centre = tuple(float(v) for v in (lmk[0] + lmk[1]) / 2)
+    rot = cv2.getRotationMatrix2D(centre, roll, 1.0)
+    upright = cv2.warpAffine(img, rot, (img.shape[1], img.shape[0]), flags=cv2.INTER_CUBIC,
+                             borderMode=cv2.BORDER_REPLICATE)
+    again = _detect_flip_avg(detector, upright)
+    if again is None:
+        return lmk
+    back = cv2.invertAffineTransform(rot)
+    return cv2.transform(again.reshape(1, 5, 2), back).reshape(5, 2).astype(np.float32)
 
 
-def _align_transform(landmarks):
-    """Similarity transform crop -> FFHQ 512 template, or None when the fit is poor."""
+def align_matrix(landmarks):
+    """2x3 similarity transform taking the landmarks onto FFHQ_512, or None. LMEDS as in
+    facexlib, so one bad landmark does not drag the whole face."""
     pts = np.asarray(landmarks, dtype=np.float32).reshape(-1, 2)
     if pts.shape != (5, 2) or not np.all(np.isfinite(pts)):
         return None
     m, _ = cv2.estimateAffinePartial2D(pts, FFHQ_512, method=cv2.LMEDS)
-    if m is None:
-        return None
-    err = np.linalg.norm(cv2.transform(pts[None], m)[0] - FFHQ_512, axis=1)
-    rms = float(np.sqrt(np.mean(err ** 2)))
-    if rms > MAX_ALIGN_RMS:
-        log.debug("face enhance: landmarks fit the template at %.1f px RMS; unaligned", rms)
-        return None
-    return m
+    return None if m is None or not np.all(np.isfinite(m)) else m
 
 
-def _gfpgan(session, face512_bgr):
-    """One 512x512 BGR face through the model; returns 512x512 BGR uint8."""
-    x = cv2.cvtColor(face512_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 127.5 - 1.0
+def paste_matrix(m, sx, sy):
+    """512-face -> upscaled-output transform: invert m, then scale input pixels by (sx, sy)
+    about pixel centres, matching cv2.resize of the background (facexlib's +0.5*s is half
+    a pixel off)."""
+    inv = cv2.invertAffineTransform(m)
+    inv[0] *= sx
+    inv[1] *= sy
+    inv[0, 2] += 0.5 * (sx - 1.0)
+    inv[1, 2] += 0.5 * (sy - 1.0)
+    return inv
+
+
+def soft_mask(inv, out_w, out_h, scale):
+    """facexlib's feathered paste mask (no face parser): the 512 square warped into the
+    output, eroded, then eroded and blurred by a twentieth of its size. HxW float32 0..1."""
+    mask = cv2.warpAffine(np.ones((SIZE, SIZE), np.float32), inv, (out_w, out_h))
+    k = max(1, int(2 * scale))
+    mask = cv2.erode(mask, np.ones((k, k), np.uint8))
+    edge = int(float(mask.sum()) ** 0.5) // 20
+    if edge > 0:
+        mask = cv2.erode(mask, np.ones((2 * edge, 2 * edge), np.uint8))
+        mask = cv2.GaussianBlur(mask, (2 * edge + 1, 2 * edge + 1), 0)
+    return mask
+
+
+def is_grey(img_bgr):
+    """True for a night (IR) image: GFPGAN invents skin colour for those, which would
+    look wrong pasted onto a grey frame. JPEG chroma leaves a little spread on grey input."""
+    b, g, r = (img_bgr[:, :, i].astype(np.int16) for i in range(3))
+    return float(np.abs(b - g).mean() + np.abs(g - r).mean()) < GREY_SPREAD
+
+
+def _gfpgan(session, face_bgr):
+    """One 512x512 BGR face through GFPGAN; returns 512x512 BGR uint8."""
+    x = cv2.cvtColor(face_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 127.5 - 1.0
     x = np.ascontiguousarray(x.transpose(2, 0, 1)[None])
     name = session.get_inputs()[0].name if hasattr(session, "get_inputs") else "input"
     out = session.run(None, {name: x})[0]
@@ -253,54 +303,32 @@ def _gfpgan(session, face512_bgr):
     return cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
 
 
-def _run_aligned(session, img_bgr, m):
-    """Warp to the template, restore, warp back and blend through a feathered mask (the
-    facexlib paste_faces_to_input_image recipe, at the input's own size)."""
+def restore(session, img_bgr, landmarks, scale):
+    """Aligned GFPGAN on one face, pasted onto img_bgr upscaled by scale; None if the
+    landmarks give no transform."""
+    m = align_matrix(landmarks)
+    if m is None:
+        return None
     h, w = img_bgr.shape[:2]
-    face = cv2.warpAffine(img_bgr, m, (SIZE, SIZE), flags=cv2.INTER_CUBIC,
-                          borderMode=cv2.BORDER_REPLICATE)
+    out_w, out_h = int(round(w * scale)), int(round(h * scale))
+    face = cv2.warpAffine(img_bgr, m, (SIZE, SIZE), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=BORDER_GREY)
     restored = _gfpgan(session, face)
-    inv = cv2.invertAffineTransform(m)
-    back = cv2.warpAffine(restored, inv, (w, h), flags=cv2.INTER_CUBIC,
-                          borderMode=cv2.BORDER_REPLICATE)
-    mask = cv2.warpAffine(np.ones((SIZE, SIZE), np.float32), inv, (w, h),
-                          flags=cv2.INTER_LINEAR, borderValue=0.0)
-    edge = max(1, int(np.sqrt(float(mask.sum()))) // 20)
-    mask = cv2.erode(mask, np.ones((2 * edge + 1, 2 * edge + 1), np.uint8))
-    mask = cv2.GaussianBlur(mask, (4 * edge + 1, 4 * edge + 1), 0)[..., None]
-    out = mask * back.astype(np.float32) + (1.0 - mask) * img_bgr.astype(np.float32)
-    return np.clip(out, 0, 255).round().astype(np.uint8)
+    if is_grey(img_bgr):
+        restored = cv2.cvtColor(cv2.cvtColor(restored, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    inv = paste_matrix(m, out_w / float(w), out_h / float(h))
+    back = cv2.warpAffine(restored, inv, (out_w, out_h), flags=cv2.INTER_LINEAR)
+    mask = soft_mask(inv, out_w, out_h, scale)[:, :, None]
+    base = img_bgr if (out_w, out_h) == (w, h) else cv2.resize(
+        img_bgr, (out_w, out_h), interpolation=cv2.INTER_CUBIC)
+    out = mask * back.astype(np.float32) + (1.0 - mask) * base.astype(np.float32)
+    return np.clip(out.round(), 0, 255).astype(np.uint8)
 
 
-def _run(session, img_bgr):
-    """Enhance one decoded BGR image; returns a BGR image of the same size. Aligned when
-    YuNet finds a face that fits the template, else the padded whole-crop path."""
-    if _align_enabled():
-        lm = _detect_landmarks(img_bgr)
-        m = _align_transform(lm) if lm is not None else None
-        if m is not None:
-            return _run_aligned(session, img_bgr, m)
-    return _run_padded(session, img_bgr)
-
-
-def _run_padded(session, img_bgr):
-    """Fallback: the whole crop padded to square and resized to 512."""
-    h, w = img_bgr.shape[:2]
-    side = max(h, w)
-    top, left = (side - h) // 2, (side - w) // 2
-    sq = cv2.copyMakeBorder(img_bgr, top, side - h - top, left, side - w - left,
-                            cv2.BORDER_REPLICATE)
-    x = cv2.resize(sq, (SIZE, SIZE), interpolation=cv2.INTER_CUBIC if side < SIZE
-                   else cv2.INTER_AREA)
-    out = _gfpgan(session, x)
-    out = cv2.resize(out, (side, side), interpolation=cv2.INTER_AREA if side < SIZE
-                     else cv2.INTER_CUBIC)
-    return out[top:top + h, left:left + w]
-
-
-def enhance(jpeg_bytes, session=None):
-    """Return enhanced JPEG bytes, or ``jpeg_bytes`` unchanged on any failure
-    (firmware's upload-the-original fallback, syswrapper.sh:1623-1628)."""
+def enhance(jpeg_bytes, session=None, detector=None):
+    """Return enhanced JPEG bytes, or ``jpeg_bytes`` unchanged on any failure or when no face
+    landmarks are found (the firmware's upload-the-original fallback)."""
+    global _last_used
     try:
         arr = np.frombuffer(jpeg_bytes or b"", dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR) if arr.size else None
@@ -310,17 +338,25 @@ def enhance(jpeg_bytes, session=None):
         _warn_once("decode", "face enhance: could not decode image (%d bytes)",
                    len(jpeg_bytes or b""))
         return jpeg_bytes
-    global _last_used
     with _lock:
         _last_used = time.monotonic()
         sess = session if session is not None else _load_session()
         if sess is None:
             return jpeg_bytes
+        det = detector if detector is not None else _load_detector()
+        if det is None:
+            return jpeg_bytes
         try:
-            out = _run(sess, img)
+            landmarks = detect_landmarks(det, img)
+            out = None if landmarks is None else restore(
+                sess, img, landmarks, output_scale(*img.shape[:2]))
         except Exception as e:  # noqa: BLE001
             _warn_once("run", "face enhance: inference failed: %s", e)
             return jpeg_bytes
+    if out is None:
+        log.info("face enhance: no face landmarks in %dx%d image; returning the original",
+                 img.shape[1], img.shape[0])
+        return jpeg_bytes
     ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
     if not ok:
         _warn_once("encode", "face enhance: JPEG encode failed")
@@ -329,17 +365,21 @@ def enhance(jpeg_bytes, session=None):
 
 
 def unload_if_idle(idle_s, now=None):
-    """Drop the ONNX session when unused for idle_s (idle_unload); True when dropped. Skips
-    while an enhance holds the lock; the next enhance() loads it again (_key is kept, so a
-    failed load is not retried until the file changes)."""
-    global _session
+    """Drop the GFPGAN session and the YuNet detector when unused for idle_s (idle_unload);
+    True when dropped. Skips while an enhance holds the lock; the next enhance() loads both
+    again."""
+    global _session, _detector, _detector_key
     now = time.monotonic() if now is None else now
-    if _session is None or now - _last_used < idle_s or not _lock.acquire(blocking=False):
+    if _session is None and _detector is None:
+        return False
+    if now - _last_used < idle_s or not _lock.acquire(blocking=False):
         return False
     try:
-        if _session is None or now - _last_used < idle_s:
+        if (_session is None and _detector is None) or now - _last_used < idle_s:
             return False
-        _session = None
+        # _key stays, so a failed model load is still not retried until the file changes;
+        # _detector_key is cleared because _load_detector returns its cache for a known key.
+        _session, _detector, _detector_key = None, None, None
         return True
     finally:
         _lock.release()

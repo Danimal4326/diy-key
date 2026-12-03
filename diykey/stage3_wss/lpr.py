@@ -12,10 +12,10 @@ up/service-expanded/modules):
    namesTopK, objectType, topKCandidate: [{name, confidence}], color?, vehicleType?}},
    lprSnapshots: [snapshotSchema], inferMs, preProcessMs, status, timeElapsedMs}
 lprAttrs is keyed by the *vehicle* trackerId because Protect saves the plate onto the
-smart-detect object whose attributes.trackerId matches (M/785414:36-58). lprSnapshots is
-always []: each snapshot would become a separate licensePlate object (:66-128), which Protect
-never links to the plate's named group (only vehicles are grouped, M/331285), so it showed as
-an unnamed second card on the License Plates page.
+smart-detect object whose attributes.trackerId matches. lprSnapshots is always []: Protect
+saves each snapshot as its own licensePlate object, never linked to the plate's named group
+(only vehicles are grouped), so it would show as an unnamed second card on the License
+Plates page.
 """
 import importlib.util
 import logging
@@ -40,11 +40,34 @@ PLATE_MIN_PX = int(os.environ.get("DIYKEY_LPR_MIN_PX") or 60)
 # OCR floor: a plate whose least certain character scores under this is not reported. The
 # detector finds plate *shapes* even when IR flare or blur leaves the characters unreadable,
 # and the OCR always emits some text; one unreadable character makes the whole read wrong,
-# so the weakest character decides (2026-11-19: an IR-flared Camera A plate was sent).
+# so the weakest character decides.
 PLATE_OCR_MIN = float(os.environ.get("DIYKEY_LPR_OCR_MIN") or 0.4)
 # enrich.py CROP_MARGIN 1.3 grows the box 15% each side (the frame can lag the box).
 CROP_MARGIN = 0.15
 TOP_K = 5
+# fast-plate-ocr's default (cct-xs-v2) reads Q as O on real plates; cct-s-v2 doesn't, at about
+# 1.6x the time per crop. The defaults must match docker/Dockerfile's LPR_* build args.
+OCR_MODEL_DEFAULT = "cct-s-v2-global-model"
+DETECTOR_MODEL_DEFAULT = "yolo-v9-t-384-license-plate-end2end"
+OCR_MODEL = os.environ.get("DIYKEY_LPR_OCR_MODEL", "").strip() or OCR_MODEL_DEFAULT
+DETECTOR_MODEL = os.environ.get("DIYKEY_LPR_DETECTOR_MODEL", "").strip() or DETECTOR_MODEL_DEFAULT
+
+
+def ocr_model_kwargs(value=None):
+    """ALPR keywords for DIYKEY_LPR_OCR_MODEL: a fast-plate-ocr model name, or a local model (a
+    folder with one .onnx and one *config.yaml, or the .onnx with that .yaml beside it)."""
+    value = os.path.expanduser(value or OCR_MODEL)
+    if not (os.path.isdir(value) or value.lower().endswith(".onnx")):
+        return {"ocr_model": value}
+    folder = value if os.path.isdir(value) else os.path.dirname(value) or "."
+    onnx = [value] if not os.path.isdir(value) else sorted(
+        os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".onnx"))
+    yaml = sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                  if f.lower().endswith("config.yaml"))
+    if len(onnx) != 1 or len(yaml) != 1:
+        raise ValueError(f"DIYKEY_LPR_OCR_MODEL={value}: needs one .onnx and one *config.yaml, "
+                         f"found {len(onnx)} and {len(yaml)}")
+    return {"ocr_model": None, "ocr_model_path": onnx[0], "ocr_config_path": yaml[0]}
 
 # vehicleMeta says "vehicle"; legacy roiMeta names the body type (car/truck/...). Both are
 # vehicles for plate reading; person/animal are not.
@@ -120,22 +143,24 @@ def dominant_color(frame_rgb, coord):
     return str(values[i]), int(round(100 * counts[i] / counts.sum()))
 
 
-# CLIP colour. Pixel hue can't tell paint from reflections: on 2026-11-21 a silver Lexus on
-# Camera A read "blue" (57-74 %) because its hood mirrored a clear sky (hood pixels 99-100 % blue,
-# median saturation ~0.5), and neither white balance nor a saturation cutoff fixes that without
-# losing real blue cars. CLIP judges the whole car, but alone it is brittle on small crops: a
-# white van on the road flipped gray <-> brown on a JPEG re-save, and CLIP's 224 px centre crop
-# only sees the middle of a wide box. So: average CLIP over the centre crop and the box padded to
-# a square, then (choose_color) where CLIP and the pixels disagree on whether the car is neutral
-# (white/gray/black) at all, take the neutral answer -- a wrong neutral colour reads less wrong
-# than a wrong vivid one, and coloured light/reflections push both methods toward vivid.
-# Protect has no silver; it folds into gray like COLOR_ALIASES. Day frames only: an IR/greyscale
-# crop has no colour for CLIP to see, so the pixel heuristic (white/gray/black) stays there.
+# CLIP colour: pixel hue can't tell paint from reflections (a silver hood mirroring a blue sky
+# reads blue). CLIP alone is brittle on small crops and its 224 px centre crop sees only the
+# middle of a wide box, so it is averaged over the centre crop and the box padded square.
+# choose_color takes the neutral answer (white/gray/black) when only one method gives one:
+# coloured light and reflections push both toward vivid. Protect has no silver (folds into gray,
+# like COLOR_ALIASES). IR/greyscale crops have no colour for CLIP, so the pixel heuristic stays.
 CLIP_COLOR_LABELS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown",
                      "black", "white", "gray", "silver")
 CLIP_COLOR_TEMPLATES = ("a photo of a {} car.", "a photo of a {} vehicle.")
 NEUTRAL_COLORS = frozenset({"white", "gray", "black"})
 GRAYSCALE_MAX_SAT = 0.08  # median HSV saturation of an IR night crop is ~0
+# Protect's vehicle-meta rois carry no class, so the type comes from CLIP (prompt -> Protect
+# vehicleType). Shape survives IR, so unlike colour it also runs on greyscale crops; a weak
+# winner is left out rather than shown as a wrong type.
+CLIP_TYPE_LABELS = {"car": "car", "SUV": "suv", "pickup truck": "truck", "truck": "truck",
+                    "van": "van", "bus": "bus", "motorcycle": "motorcycle", "bicycle": "bike"}
+CLIP_TYPE_TEMPLATES = ("a photo of a {}.", "a photo of a {} on the road.")
+CLIP_TYPE_MIN = 0.5
 
 
 def _box_crop(frame_rgb, coord):
@@ -155,10 +180,9 @@ def _pad_square(img, value=128):
     return out
 
 
-def clip_color_probs(frame_rgb, coord):
-    """{Protect colour: probability} from CLIP zero-shot over the vehicle box (mean of the centre
-    crop and the box padded square), or None when CLIP is off or unavailable, the crop is empty,
-    or the crop is greyscale (IR)."""
+def _clip_box_vectors(frame_rgb, coord):
+    """(clip_embed, [vectors of the centre crop and the box padded square]) for the vehicle
+    box, or None when CLIP is off or unavailable or the crop is empty or tiny."""
     try:
         import clip_embed
     except ImportError:
@@ -168,21 +192,55 @@ def clip_color_probs(frame_rgb, coord):
     crop = _box_crop(frame_rgb, coord)
     if crop.size == 0 or crop.shape[0] < 16 or crop.shape[1] < 16:
         return None
-    sample = crop[::4, ::4].reshape(-1, 3)
-    if float(np.median(_rgb_to_hsv(sample)[:, 1])) < GRAYSCALE_MAX_SAT:
-        return None
     bgr = np.ascontiguousarray(crop[..., ::-1])  # image_embed wants BGR
+    return clip_embed, [clip_embed.image_embed(view) for view in (bgr, _pad_square(bgr))]
+
+
+def _mean_label_probs(clip, vectors, labels, templates, aliases):
+    """{alias(label): probability averaged over the views}, or None if any view fails."""
     merged = {}
-    views = (bgr, _pad_square(bgr))
-    for view in views:
-        probs = clip_embed.label_probs(clip_embed.image_embed(view), list(CLIP_COLOR_LABELS),
-                                       CLIP_COLOR_TEMPLATES)
+    for vec in vectors:
+        probs = clip.label_probs(vec, list(labels), templates)
         if not probs:
             return None
         for name, p in probs.items():
-            name = COLOR_ALIASES.get(name, name)
-            merged[name] = merged.get(name, 0.0) + p / len(views)
+            name = aliases.get(name, name)
+            merged[name] = merged.get(name, 0.0) + p / len(vectors)
     return merged
+
+
+def _is_greyscale(frame_rgb, coord):
+    crop = _box_crop(frame_rgb, coord)
+    if crop.size == 0:
+        return True
+    sample = crop[::4, ::4].reshape(-1, 3)
+    return float(np.median(_rgb_to_hsv(sample)[:, 1])) < GRAYSCALE_MAX_SAT
+
+
+def clip_color_probs(frame_rgb, coord, box=None):
+    """{Protect colour: probability} from CLIP zero-shot over the vehicle box (mean of the centre
+    crop and the box padded square), or None when CLIP is off or unavailable, the crop is empty,
+    or the crop is greyscale (IR). box: _clip_box_vectors' result, to reuse its vectors."""
+    if _is_greyscale(frame_rgb, coord):
+        return None
+    box = box or _clip_box_vectors(frame_rgb, coord)
+    if not box:
+        return None
+    return _mean_label_probs(box[0], box[1], CLIP_COLOR_LABELS, CLIP_COLOR_TEMPLATES,
+                             COLOR_ALIASES)
+
+
+def clip_vehicle_type(box):
+    """(Protect vehicleType, confidence 0-100) from CLIP over _clip_box_vectors' result, or None
+    when CLIP is unavailable or no type reaches CLIP_TYPE_MIN."""
+    if not box:
+        return None
+    probs = _mean_label_probs(box[0], box[1], CLIP_TYPE_LABELS, CLIP_TYPE_TEMPLATES,
+                              CLIP_TYPE_LABELS)
+    if not probs:
+        return None
+    name = max(probs, key=probs.get)
+    return (name, int(round(100 * probs[name]))) if probs[name] >= CLIP_TYPE_MIN else None
 
 
 def choose_color(clip_probs, pixel):
@@ -203,16 +261,32 @@ def choose_color(clip_probs, pixel):
 def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
     """{vehicleType?, color?} as {val, confidence}, or None. Confidence is 0-100 as in
     pi-port's descriptor attributes (scale there came from the Protect decompile). A camera
-    vehicleType/color in the ROI wins over the detector label; otherwise colour comes from
-    choose_color (CLIP, with the pixel heuristic as fallback and neutral tiebreak)."""
+    vehicleType/color in the ROI wins over the detector label; otherwise the type comes from
+    CLIP (clip_vehicle_type) and colour from choose_color (CLIP, with the pixel heuristic as
+    fallback and neutral tiebreak). Both share one pair of CLIP box vectors."""
     roi_attrs = roi_attrs or {}
     attrs = {}
     vt = roi_attrs.get("vehicleType") or {}
     vtype = vt.get("val") or VEHICLE_TYPES.get((label or "").strip())
+    color_attr = roi_attrs.get("color") or {}
+    box = None
+    if frame_rgb is not None and (not vtype or (not color_attr.get("val")
+                                                and not _is_greyscale(frame_rgb, coord))):
+        try:
+            box = _clip_box_vectors(frame_rgb, coord)
+        except Exception as e:  # noqa: BLE001 -- keep the rest of the LPR result without CLIP
+            log.warning("CLIP vehicle embedding failed; continuing without it: %r", e)
     if vtype:
         attrs["vehicleType"] = {"val": str(vtype).lower(),
                                 "confidence": vt.get("confidence", 70)}
-    color_attr = roi_attrs.get("color") or {}
+    else:
+        try:
+            clip_type = clip_vehicle_type(box)
+        except Exception as e:  # noqa: BLE001
+            log.warning("CLIP vehicle type failed; continuing without it: %r", e)
+            clip_type = None
+        if clip_type:
+            attrs["vehicleType"] = {"val": clip_type[0], "confidence": clip_type[1]}
     if color_attr.get("val"):
         name = COLOR_ALIASES.get(str(color_attr["val"]).lower(), str(color_attr["val"]).lower())
         if name in PROTECT_COLORS:
@@ -220,7 +294,7 @@ def vehicle_attributes(label, frame_rgb, coord, roi_attrs=None):
                               "confidence": color_attr.get("confidence", 70)}
     elif frame_rgb is not None:
         try:
-            probs = clip_color_probs(frame_rgb, coord)
+            probs = clip_color_probs(frame_rgb, coord, box)
         except Exception as e:  # noqa: BLE001 -- keep the rest of the LPR result without colour
             log.warning("CLIP colour inference failed; continuing without it: %r", e)
             probs = None
@@ -262,7 +336,8 @@ def _alpr_reader(crop):
             from fast_alpr import ALPR
             # Both on CPU: the CCT OCR graph and the YOLOv9 dynamic NMS output don't work
             # under Core ML (enrich.py:244-247).
-            _alpr = ALPR(detector_providers=["CPUExecutionProvider"],
+            _alpr = ALPR(detector_model=DETECTOR_MODEL, **ocr_model_kwargs(),
+                         detector_providers=["CPUExecutionProvider"],
                          ocr_providers=["CPUExecutionProvider"])
         results = _alpr.predict(crop)
     for r in results:
@@ -424,19 +499,13 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
         if va:
             entry.update(va)
         plate_conf = int(round(100 * b["conf"]))
-        # Protect REPLACES the vehicle object's attributes with lprAttrs[vehicle id]
-        # (M/785414:47-55), dropping the camera's confidence, and the detected-thumbnail card
-        # takes its confidence from attributes.confidence (M/482984:249). attributeSchema is
-        # passthrough, so a 0-100 confidence survives: the camera's own when the roi carries
-        # one, else the plate read's. Protect sends it at roi level (task_meta._roi_derived_metas
-        # and second_verifier both read roi["confidence"]), not inside attributes.
+        # Protect replaces the vehicle object's attributes with lprAttrs[vehicle id], dropping
+        # the camera's confidence, and its thumbnail card shows attributes.confidence: send the
+        # camera's own (0-100, sent at roi level) when the roi carries one, else the plate read's.
         roi_conf = b.get("roi_conf")
         attrs[str(tid)] = {**entry, "confidence": roi_conf if isinstance(roi_conf, (int, float))
                            else plate_conf}
-        # No plate snapshot (lprSnapshots stays []): Protect saves each one as its own
-        # licensePlate object, and only vehicle objects are linked to the plate's named group,
-        # so the License Plates page showed a second, unnamed plate-crop card next to the car
-        # (Camera A, 2026-11-21). The plate number rides on the vehicle object alone.
+        # No plate snapshot (see the module docstring): the plate rides on the vehicle object.
         snap_id = tid + PLATE_TRACKER_OFFSET
         fh, fw = b["frame"].shape[:2]
         tracks.append({"timestamp": int(b["ts"]), "descriptors": [plate_descriptor(

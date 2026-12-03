@@ -32,6 +32,7 @@ only: no vendor code or binaries in the repo, no console modification.
 | Path | Role |
 |---|---|
 | `core/config.py` | Config/identity (`diykey.cfg` + `DIYKEY_*` env), state files, log redaction, firmware version pin |
+| `core/fw_release.py` | A new instance's firmware version: latest AI Key release from the firmware feed, pinned once at first start (`run_all.py`) |
 | `stage1_discovery/beacon.py` | UBNT discovery UDP/10001 |
 | `stage1_http/adopt_http.py` | HTTPS :8080 (`/api/info` GET+POST, `/api/adopt`) |
 | `stage3_wss/ucp4_client.py` | ucp4 to the console :7442, setup RPCs, AI task dispatch, task queue, prefetch, model warm-up, nl-search loop (~2,300 lines; further split planned) |
@@ -42,6 +43,7 @@ only: no vendor code or binaries in the repo, no console modification.
 | `stage3_wss/face_recog.py` | Face detection + embedding for `recognizeFaces` |
 | `stage3_wss/face_enhance.py` | GFPGAN for Faces-page Enhance (`enhanceImage`); `DIYKEY_FACE_ENHANCE_PROVIDER` |
 | `stage3_wss/idle_unload.py` | `DIYKEY_IDLE_UNLOAD_MIN`: drop the VLM and face enhance when unused, reload on demand |
+| `stage3_wss/pg_access.py` | psql for the instance's PostgreSQL (`psql_cmd`); on each ucp4 connect admit the console in `pg_hba.conf` (checks only where the file is not local, e.g. Docker) and check Protect gets in |
 | `stage3_wss/lpr.py` | Licence-plate reads for the LPR result |
 | `stage3_wss/reid_model.py` | Person re-ID vectors (OSNet-AIN) |
 | `stage3_wss/system_stats.py` | Hardware stats for the `systemMetrics` RPC |
@@ -50,6 +52,10 @@ only: no vendor code or binaries in the repo, no console modification.
 | `stage3_wss/second_verifier.py` | Second Stage Verification (`RequestAI` → `second_verifier_mlabel`) |
 | `stage3_wss/clip_embed.py` | CLIP ViT-L/14 (OpenAI, quickgelu) image/text embeddings, tag blend |
 | `stage3_wss/nl_search.py` | Find Anything `NL_PARSE` / `IMAGE_SEARCH` replies |
+| `stage3_wss/e5_embed.py` | multilingual-e5-small (384-d) for Deep Analysis session search: `NL_PARSE` for that model, describe `descEmbedding` |
+| `stage3_wss/rerank_server.py` | Cross-encoder on `127.0.0.1:8123/rerank` for Protect's `rerank()` (plpython3u in the key's PostgreSQL) |
+| `stage3_wss/text_onnx.py` | ONNX + `tokenizer.json` loader shared by those two |
+| `stage3_wss/speech_to_text.py` | `speechToText`: audio export → 16 kHz WAV → OpenAI-compatible Whisper server (`DIYKEY_STT`), camera allow-list |
 | `stage3_wss/firmware.py` | Keep the firmware Protect offers |
 | `scripts/macos_launchd.sh` | Root launchd daemon for an instance: boot start, IP alias, independent of any terminal |
 | `scripts/diykey_service.sh`, `diykey_paths.sh`, `diykey_pg_init.sh`, `diykey.env.example` | macOS per-instance service (`~/.diy-key/<instance>/`) |
@@ -76,6 +82,17 @@ only: no vendor code or binaries in the repo, no console modification.
   image/multipleImages for retroactive processing), `RequestAI` (`second_verifier_mlabel`;
   `:7445/generate-embeddings` and `:7968/describe` in deep mode), `enhanceImage`, `speechToText`.
   Inputs are console URLs fetched with the device cert + `x-ident`/`x-type`/`x-sysid` headers.
+- **`speechToText`**: `reqUrl` is an audio-only MP4 export of the event window; the result POST
+  `{camera, event, stt: [{startMs, endMs, text}]}` carries **epoch ms** (captions show while
+  start ≤ wall clock ≤ end). `getInfo.featureFlags.supportTts` is the speech-to-text flag.
+- **Deep Analysis session search** (7.3.74) is a separate space: `NL_PARSE {model:
+  "multilingual-e5-small"}` must answer that `model` with a 384-d `txtEmbed`, and sessions need
+  a 384-d `descEmbedding`. With `featureFlags.deepUnderstandingHybridRerank` (default true) it
+  returns 0 results unless the key's PostgreSQL has `vchord_bm25` + `pg_tokenizer` (preloaded,
+  `search_path` with `tokenizer_catalog, bm25_catalog`), `plpython3u`, the e5 tokenizer at
+  `/usr/local/lib/e5-small/tokenizer.json`, and `POST 127.0.0.1:8123/rerank {query, documents}`
+  answers `{scores}` (logits, −1.05 = 50 %). Source: `ensureHybridSearchObjects@200725`,
+  `readRankedSessionIds@596039`, `encodeSessionSearchQuery@409403`.
 - **Boxes** in `thumbnailMeta`/`roiMeta`: `coord = [x, y, w, h]`, top-left, 0–1000 of the frame.
 - **Feature gating**: `getInfo.featureFlags` (`supportPersonReId`, …) feed the console's
   in-memory `nvr.featureFlags.aiFeatureFlag`; the UI greys Person in Second Stage Verification
@@ -87,6 +104,22 @@ only: no vendor code or binaries in the repo, no console modification.
   reconnect reporting the new version. Release builds are listed at
   `https://fw-update.ui.com/api/firmware?filter=eq~~product~~AI-Key&filter=eq~~platform~~OrinNX256`.
 - **Retroactive processing** is one-shot per AI Key record (starts only from `not_started`).
+- **Task timeouts** (`resolveTaskTimeoutMs`, Protect 7.3.74): `generateDescription` and
+  `generateEmbeddings` tasks fail as TIMEOUT after `featureFlags.deepTaskTimeoutMs` when that is
+  positive, else 3 min; every other AI task after 30 min. The describe request's `timeoutMs`
+  (30 s) is not enforced (confirmed live: results after 53 s were saved).
+- **Face Enhance needs `faceEnhanceSettings.allCameras: true`** (Protect bug). The task start calls
+  `pickTargetAiProcessor([FACE_ENHANCE])` without a camera id, while other features pass one
+  (`pickTargetAiProcessor([SPEECH_TO_TEXT], cameraId)`). `findPreferenceAiProcessor` keeps a key
+  only if `allCameras || (camera && cameras.includes(camera))`, so with a camera list every
+  Enhance is dropped. The route still answers 200, and the drop is logged at debug level only.
+  Confirmed live: with `allCameras: true`, `enhanceImage` reaches the key. The UI has no picker
+  for it; set it with `PATCH /api/nvr` `aiFeatureSettings`. User-facing note: `docs/features.md`.
+- **Second Stage Verification is per camera**: Protect sends `RequestAI second_verifier_mlabel`
+  only for a camera on the AI Key's reverification list (all cameras, or the camera listed) and
+  silently skips any other. Confirmed live (7.3.74): UniFi cameras trigger it, people were
+  confirmed with a small confidence bump. Protect overwrites the detection's type/confidence
+  with the verdict (`saveReverification`) and never deletes it.
 
 ## Traps
 
@@ -102,7 +135,7 @@ only: no vendor code or binaries in the repo, no console modification.
 ## Lab (example setup — adjust for yours)
 
 - Console "Console A" (UCG-Max, `192.0.2.1`, Protect 7.3.70); each Mac runs one instance on an
-  interface alias (`192.0.2.18`) with its own MAC, device ID, GUID and PostgreSQL.
+  interface alias (`192.0.2.18`) with its own MAC, device ID and PostgreSQL.
 - Outside the repo: the detector ONNX (pi-port's `yolov9-s-320.onnx`), Protect's `ram_tags.csv`
   and firmware archives in `~/.diy-key/firmware/`.
 - Protect extract (7.3.70) with de-minified modules: `<protect-extract>/`

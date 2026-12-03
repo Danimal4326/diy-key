@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# OVMS_GRAPH_QUEUE_MAX_SIZE: AUTO
+
+input_stream: "HTTP_REQUEST_PAYLOAD:input"
+output_stream: "HTTP_RESPONSE_PAYLOAD:output"
+node {
+  name: "S2tExecutor"
+  calculator: "S2tCalculator"
+  input_side_packet: "STT_NODE_RESOURCES:s2t_servable"
+  input_stream: "LOOPBACK:loopback"
+  input_stream: "HTTP_REQUEST_PAYLOAD:input"
+  output_stream: "LOOPBACK:loopback"
+  output_stream: "HTTP_RESPONSE_PAYLOAD:output"
+  input_stream_info: {
+    tag_index: 'LOOPBACK:0',
+    back_edge: true
+  }
+  node_options: {
+    [type.googleapis.com / mediapipe.S2tCalculatorOptions]: {
+      models_path: "/model"
+      target_device: "GPU"
+      # LOW: transcripts yield to a detector sharing the iGPU, as the VLM does.
+      plugin_config: '{"NUM_STREAMS": "1", "GPU_QUEUE_PRIORITY": "LOW", "GPU_QUEUE_THROTTLE": "LOW", "CACHE_DIR": "/home/ovms/cache"}'
+    }
+  }
+  input_stream_handler {
+    input_stream_handler: "SyncSetInputStreamHandler",
+    options {
+      [mediapipe.SyncSetInputStreamHandlerOptions.ext] {
+        sync_set {
+          tag_index: "LOOPBACK:0"
+        }
+      }
+    }
+  }
+}

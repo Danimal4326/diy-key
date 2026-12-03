@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 import clip_embed
+import ov_session
 import reid_model
 
 log = logging.getLogger("diykey.ram")
@@ -83,11 +84,9 @@ ATTR_TO_RAM = {"grey": "gray", "bike": "bicycle"}
 # an object of that type, so a "suv" or "deer" rule can still match a crop the detector called
 # "car" or nothing at all.
 UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal"}
-# ...but only when one of our own models backs the type up (claimed_type_supported). Live
-# 2026-11-09 18:35:45 Camera A (event 00000000, tracker 2818): diy-port called a crack junction in
-# the pavement "animal" (82, box static for all 21 s of the clip); RAM++ tagged the frame crack 0.88
-# and found no animal on the crop, yet the row went out tagged animal 0.82, so animal alarm rules and
-# tag search matched a crack. 14 Camera A "animal" detections that week, most with crack tags.
+# ...but only when one of our own models backs the type up (claimed_type_supported): the
+# detector calls static things such as a pavement crack "animal", which animal alarm rules and
+# tag search would then match.
 # Words that back each type when RAM++ finds them on the crop: the ones that are both RAM++ tags
 # and enabled rows of Protect's ram_tags.csv (7.3.70; RamPlus.tags drops the rest).
 KIND_WORDS = {
@@ -104,23 +103,15 @@ KIND_WORDS = {
 }
 
 
-# Species on an animal crop. plus_filter keeps only words Protect turns into a filter label, which
-# has no species, so a RAM++ "cat" never reached the object row that search queries. Live
-# 2026-11-09 18:27:07 Camera C (event 00000000, tracker 74537): the summary said "A cat
-# walking through a gate" and the whole frame was tagged cat 0.90, but the object went out as
-# animal/night/bear 0.62 (COCO's guess), so Find Anything and Spotlight found no cat.
-# A crop's species is kept only when the event's whole-frame tags name it too: on tiny crops
-# RAM++ invents animals (2026-11-09 18:35 Camera A crack crop: bird 0.83, skier, diver; the whole
-# frame said crack and pavement). A size floor would not separate the two (crack crop ~205x105 px).
-# Without whole frames (image tasks), the crop's short side must reach DIYKEY_SPECIES_MIN_PX.
+# Species on an animal crop, which plus_filter would drop (Protect's filter labels have no
+# species). Kept only when the event's whole-frame tags name it too, as on tiny crops RAM++
+# invents animals (a pavement crack as bird); without whole frames (image tasks) the crop's
+# short side must reach DIYKEY_SPECIES_MIN_PX.
 SPECIES = KIND_WORDS["animal"] - {"animal", "pet", "wildlife"}
 
 
-# CLIP as a second opinion on a claimed animal. Real crops 2026-11-09 (3 frames each, labels =
-# SPECIES + "animal" + NOT_ANIMAL): the 18:35 Camera A crack read "crack in the pavement" 0.99 in
-# every frame, where COCO said airplane and RAM++ bird/skier/person; two Camera B raccoons (02:24,
-# 02:30) never had a non-animal label above 0.30. Species from CLIP alone were right in only 3 of
-# 6 raccoon frames (bear/cat otherwise), so CLIP vetoes here and does not name species.
+# CLIP as a second opinion on a claimed animal: it tells a non-animal (a pavement crack) from an
+# animal reliably but often names the wrong species, so it vetoes here and does not name species.
 NOT_ANIMAL = ("crack in the pavement", "stain on the pavement", "empty yard", "empty driveway",
               "shadow", "pile of leaves", "tree stump", "garbage bin", "blanket", "person", "car",
               "bicycle")
@@ -170,9 +161,8 @@ def _trust_claimed_type():
 PLUS_PERSON_ONLY = {"man", "woman", "boy", "girl"}
 PLUS_VEHICLE_ONLY = {"sedan", "suv", "truck", "van", "bus", "motorcycle", "bicycle", "pickup truck",
                      "minivan", "taxi", "limo"}
-# Also kept on a vehicle crop though Protect makes no filter label of them. Live 2026-11-09 Camera A
-# clips: only a crop reached the threshold (police car 0.95 against 0.62 on the whole frame, school
-# bus 1.00 against 0.66), and none of 35 ordinary vehicle crops did.
+# Also kept on a vehicle crop though Protect makes no filter label of them: RAM++ names these
+# confidently only on a crop, not the whole frame, and not on ordinary vehicles.
 PLUS_VEHICLE_KINDS = {"police car", "ambulance", "fire truck", "school bus", "tow truck"}
 # Used when DIYKEY_RAM_TAGS is unset: the RAM++ tags Protect's convertRamTagsToLabels turns into a
 # Find Anything filter (gender, clothing type, accessory, vehicle type), all enabled rows of
@@ -205,8 +195,8 @@ class RamPlus:
     Next to the model: ram_plus_tags.txt (RAM++'s ram_tag_list.txt) and ram_plus_thresholds.txt
     (its ram_tag_list_threshold.txt, one per-class threshold per line; a tag is output when its
     probability exceeds its own threshold, not a global one). Lazy: the session loads on first use
-    (CoreML on Apple Silicon, else CPU), under one lock. Names are lowercased and only tags that
-    are enabled rows of Protect's ram_tags.csv are kept."""
+    (CoreML on Apple Silicon, OpenVINO with DIYKEY_ACCEL=openvino, else CPU), under one lock.
+    Names are lowercased and only tags that are enabled rows of Protect's ram_tags.csv are kept."""
     SIZE = 384
     MEAN = np.array([0.485, 0.456, 0.406], np.float32)
     STD = np.array([0.229, 0.224, 0.225], np.float32)
@@ -239,7 +229,7 @@ class RamPlus:
             provs.insert(0, ("CoreMLExecutionProvider", {
                 "ModelFormat": "MLProgram", "MLComputeUnits": "ALL",
                 "ModelCacheDirectory": os.path.join(d, ".coreml_cache")}))
-        self._session = ort.InferenceSession(self.model_path, providers=provs)
+        self._session = ov_session.session(self.model_path, provs)
         log.info("RAM++: %s (%s, %d of %d tags in Protect's vocabulary)", self.model_path,
                  self._session.get_providers()[0], int(self.keep.sum()), len(names))
 
@@ -265,27 +255,48 @@ class RamPlus:
         except OSError:
             return (self.model_path, None)
 
-    def _tags(self, img_bgr):
+    def _probs(self, img_bgr):
+        """The sigmoid output for one image, or None when the model cannot load."""
         with self._lock:
             if self._failed:
                 if self._failed_key == self._key():
-                    return {}
+                    return None
                 # The model appeared or was replaced since the failure: retry once.
                 self._failed = False
                 self._session = None
             try:
                 if self._session is None:
                     self._load()
-                probs = self._session.run(None, {self._session.get_inputs()[0].name:
-                                                 self._prep(img_bgr)})[0][0]
+                return self._session.run(None, {self._session.get_inputs()[0].name:
+                                                self._prep(img_bgr)})[0][0]
             except Exception as e:  # noqa: BLE001 -- RAM++ is an extra; COCO tags still go out
                 log.warning("RAM++ failed (%r); disabled until the model changes", e)
                 self._failed = True
                 self._failed_key = self._key()
-                return {}
+                return None
+
+    def _tags(self, img_bgr):
+        probs = self._probs(img_bgr)
+        if probs is None:
+            return {}
         hit = np.nonzero(self.keep & (probs > self.thresholds))[0]
         hit = hit[np.argsort(-probs[hit])][:self.max_tags]
         return {self.names[i]: float(probs[i]) for i in hit}
+
+    def scores(self, img_bgr, names):
+        """{name: (probability, RAM++'s own threshold)} for the named tags, whether or not Protect's
+        vocabulary keeps them (package_detect checks a crop with words it sends itself); {} when
+        the model cannot load."""
+        t0 = time.monotonic()
+        try:
+            probs = self._probs(img_bgr)
+        finally:
+            _prof_add("ramplus", t0)
+        if probs is None:
+            return {}
+        index = {n: i for i, n in enumerate(self.names)}
+        return {n: (float(probs[index[n]]), float(self.thresholds[index[n]]))
+                for n in names if n in index}
 
 
 # Words Protect's convertRamTagsToLabels turns into a filter label (594367_*.js lists), optionally
@@ -304,30 +315,43 @@ def label_tag(tag):
     return noun in _LABEL_NOUNS or tag in UMBRELLA.values()
 
 
-# Deep-mode describe labels. Protect's sanitizeSessionLabels (M/594367:333, 7.3.70) drops any
-# label without "key:value" whose key is not in LABEL_NAMESPACES, so the bare RAM++ tags
-# _handle_describe used to send ("man", "red shirt") were all dropped (Mac B, 2026-11-16).
-# describe_labels emits Protect's own convertRamTagsToLabels key:value labels from thumbnail
-# tags (M/587258), with grey folded to gray and bicycle to bike, plus animal `species` from the
-# describe vocab (M/743534:210).
-# Vehicle and species labels need a detector box of that family in the frame, as Protect only
-# derives vehicleType/color for a vehicle object.
+# Deep-mode describe labels. Protect's sanitizeSessionLabels (Protect 7.3.70) drops a label
+# unless it is "key:value" with a key in LABEL_NAMESPACES, so these are the labels Protect's
+# own convertRamTagsToLabels derives from thumbnail tags, plus animal `species`. Vehicle and
+# species labels need a detector box of that family in the frame, as Protect only derives
+# vehicleType/color for a vehicle object.
 _UPPER = {"shirt", "hoodie", "coat", "suit"}
 _LOWER = {"skirt", "pant", "short"}
 _ACCESSORIES = {"glasses", "hat", "backpack", "handbag", "helmet", "mask"}
 _VEHICLE_TYPES = {"bike": "bike", "bicycle": "bike", "motorcycle": "motorcycle", "sedan": "car",
                   "suv": "suv", "truck": "truck", "van": "van", "bus": "bus"}
-# Package attribute: Protect's describe `carry` map has no "package" (M/594367:246), but a
-# `carrying:` label passes the sanitizer unchanged, so a person frame with a parcel tag files
-# under Find Anything's Carrying filter as `carrying:package` (backlog "Package attribute").
+# Protect's describe `carry` map has no "package", but a `carrying:` label passes the
+# sanitizer unchanged, so a person frame with a parcel tag files under Find Anything's
+# Carrying filter as `carrying:package`.
 _PACKAGE_TAGS = {"package", "parcel", "box", "cardboard box", "cardboard", "carton"}
 DESCRIBE_SPECIES = {"dog", "cat", "bird", "deer", "horse", "cow", "rabbit", "squirrel",
                     "raccoon", "fox", "skunk", "bear", "coyote", "rodent", "reptile"}
 
 
-def describe_labels(tags, families=()):
+# Protect's sanitizeSessionLabels keeps color:<c> only for its LABEL_COLORS (gray, not grey) and
+# folds these into them; the session search's colour filter looks labels up by that name.
+_SESSION_COLOUR_ALIASES = {"grey": "gray", "silver": "gray", "beige": "brown", "gold": "yellow"}
+
+
+def session_colour(name):
+    """Protect's session-label colour for one of COLOURS, or None."""
+    name = _SESSION_COLOUR_ALIASES.get(name, name)
+    return name if name in _LABEL_COLOURS - {"grey"} else None
+
+
+def describe_labels(tags, families=(), objects=None):
     """Protect key:value labels for a frame's tags. families: the Protect object families
-    (person/vehicle/animal) the detector found in the frame."""
+    (person/vehicle/animal) the detector found in the frame.
+
+    objects: thumbnailTags-shaped entries for the frame's objects (vehicle_crop_objects), or
+    None. When given, the color: label comes from a vehicle's own crop (object_colour) and
+    never from the frame's tags: RAM++ on a whole frame gives a parked car's colour to a
+    passing one."""
     out = []
     for tag in tags:
         tag = str(tag).lower()
@@ -350,14 +374,38 @@ def describe_labels(tags, families=()):
             found.append("gender:female")
         if "vehicle" in families and noun in _VEHICLE_TYPES:
             found.append(f"vehicleType:{_VEHICLE_TYPES[noun]}")
-            if colour:
+            if colour and objects is None:
                 found.append(f"color:{colour}")
         if "person" in families and noun in _PACKAGE_TAGS:
             found.append("carrying:package")
         if "animal" in families and noun in DESCRIBE_SPECIES:
             found.append(f"species:{noun}")
         out.extend(x for x in found if x not in out)
+    colour = session_colour(object_colour(objects)) if objects else None
+    if colour and f"color:{colour}" not in out:
+        out.append(f"color:{colour}")
     return out
+
+
+# The object family each describe_labels namespace is about. Tags come from the whole frame,
+# so a session keeps only its main object's family (a pickup session must not get gender:male).
+DESCRIBE_LABEL_FAMILY = {
+    "gender": "person", "upperClothingColor": "person", "lowerClothingColor": "person",
+    "clothingType": "person", "accessory": "person", "carrying": "person",
+    "vehicleType": "vehicle", "color": "vehicle",
+    "species": "animal",
+}
+
+
+def main_family_labels(labels, main_object):
+    """describe_labels output without other families' namespaces than main_object's (a face
+    session is its person's); labels unchanged when main_object is None."""
+    if not main_object:
+        return list(labels)
+    family = "person" if main_object == "face" else main_object
+    return [x for x in labels
+            if DESCRIBE_LABEL_FAMILY.get(x.partition(":")[0], family) == family]
+
 
 # Protect names a class by family (personMeta/vehicleMeta) or by the concrete objectType of a
 # legacy roiMeta entry (car/truck/dog); normalise before the family/umbrella/species lookups.
@@ -377,8 +425,8 @@ def normalise_object_type(object_type):
 
 def plus_filter(plus_tags, object_type):
     """RAM++ tags that fit a crop of this Protect object type (see PLUS_PERSON_ONLY). On a
-    person/vehicle/animal crop only label-producing tags survive: live 2026-11-07 doorbell person
-    crop got oven/food/baker/tray, which would pollute Find Anything."""
+    person/vehicle/animal crop only label-producing tags survive: RAM++ puts words like
+    oven/baker/tray on person crops, which would pollute Find Anything."""
     kinds = PLUS_VEHICLE_KINDS if object_type == "vehicle" else ()
     out = {t: v for t, v in plus_tags.items() if label_tag(t) or t in kinds} \
         if object_type else dict(plus_tags)
@@ -402,10 +450,9 @@ def plus_filter(plus_tags, object_type):
 
 class RamTagger:
     def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None):
-        import onnxruntime as ort
         plus_path = plus_path if plus_path is not None else os.environ.get("DIYKEY_RAM_PLUS_MODEL")
         self.plus = RamPlus(plus_path) if plus_path else None
-        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])
@@ -523,10 +570,9 @@ def crop_tags(tagger, img_bgr, hint, frame_tags=None):
             found.pop(t, None)
         found[best] = round(species[best], 3)
     elif object_type == "animal":
-        # COCO's family label needs the same backing. It knows 10 animals, so anything else
-        # gets the nearest: live 2026-11-15 09:26 Camera B (event 00000000, tracker 18708) a
-        # black squirrel went out as bear 0.85; the summary said squirrel and the whole frame
-        # had no bear. A real bear is still named by RAM++ on the crop or the whole frame.
+        # COCO's family label needs the same backing: it knows 10 animals, so any other gets
+        # the nearest (a squirrel as bear). A real bear is still named by RAM++ on the crop or
+        # the whole frame.
         for t in [t for t in family_tags if t in found]:
             if t in raw_plus:
                 continue
@@ -566,11 +612,13 @@ COLOURS = {"white", "black", "grey", "gray", "silver", "red", "blue", "green", "
            "orange", "brown", "purple", "pink", "beige", "gold"}
 
 
-# What a lone colour tag can describe. It is the vehicle's (camera attribute or RAM++ on the
-# frame); clothing colours come as one tag ("black jacket"). Live 2026-11-10 08:43-08:45 Camera A:
-# put on the first thing it gave "Red road, car" and, once scene memory dropped the parked car,
-# "Red woman".
+# What a lone colour tag can describe. It is the vehicle's (camera attribute or RAM++ on the frame);
+# clothing colours come as one tag ("black jacket"), so a lone colour never goes on a road or person.
 _COLOURABLE = {"car", "vehicle"} | PLUS_VEHICLE_ONLY | PLUS_VEHICLE_KINDS
+
+
+# A package object carries all three tags; the sentence names it once.
+_PACKAGE_WORDS = {"cardboard box", "box"}
 
 
 def object_colour(objects):
@@ -592,15 +640,56 @@ def _has_vehicle(objects):
     return any(t["tag"] == UMBRELLA["vehicle"] for o in objects or () for t in o.get("tags") or ())
 
 
+# Below this, lpr skips CLIP and only the pixel heuristic would name the colour.
+_COLOUR_MIN_PX = 16
+
+
+def vehicle_crop_objects(tagger, img_bgr, box=None):
+    """thumbnailTags-shaped entries for a still with no tracked objects (a describe frame): one
+    vehicle, tagged with the colour of its own crop as the plate card gets it (lpr: CLIP, pixel
+    heuristic as fallback), or [] when there is no vehicle.
+
+    box: the vehicle's pixel box (x, y, w, h) when the request gives one; else the largest
+    vehicle box the detector finds."""
+    import lpr  # only the describe path needs lpr's colour helpers
+
+    h, w = img_bgr.shape[:2]
+    if box is not None:
+        score, label, (x, y, bw, bh) = 1.0, None, box
+    else:
+        boxes = [(bw * bh, score, label, (x, y, bw, bh))
+                 for label, score, (x, y, bw, bh) in tagger.detect(img_bgr)
+                 if label in lpr.VEHICLE_TYPES]
+        if not boxes:
+            return []
+        _area, score, label, (x, y, bw, bh) = max(boxes)
+    tags = [{"tag": UMBRELLA["vehicle"], "confScore": round(score, 3)}]
+    x0, y0 = max(0, int(x)), max(0, int(y))
+    x1, y1 = min(w, int(x + bw)), min(h, int(y + bh))
+    crop = img_bgr[y0:y1, x0:x1]
+    # An IR frame has no paint colour; the pixel heuristic would call every car gray or white.
+    # Checked on the frame, as a white or gray car's own crop is nearly greyscale by day.
+    if min(crop.shape[:2]) >= _COLOUR_MIN_PX and not is_greyscale(img_bgr):
+        coord = [x0 * lpr.COORD_END / w, y0 * lpr.COORD_END / h,
+                 (x1 - x0) * lpr.COORD_END / w, (y1 - y0) * lpr.COORD_END / h]
+        attrs = lpr.vehicle_attributes(label, img_bgr[..., ::-1], coord) or {}
+        colour = attrs.get("color")
+        if colour:
+            tags.insert(0, {"tag": colour["val"],
+                            "confScore": round(colour["confidence"] / 100, 3)})
+    return [{"tags": tags}]
+
+
 def describe(tags, objects=None):
     """One sentence from the tags, e.g. "Person and car detected at night." or "Person and
     white car detected." (a colour tag goes in front of the first vehicle; with none it is left
     out).
 
     objects: the event's thumbnailTags. When one is a vehicle, the colour comes from its crop
-    only: RAM++ colours the whole frame, so live 2026-11-11 07:44 and 10:54 on Camera A a white
-    SUV and a van were described as "Red car, road, ..." after the parked red car."""
+    only: RAM++ colours the whole frame, so a parked car's colour would go to a passing one."""
     names = [t["tag"] for t in tags if t["tag"] != NIGHT_TAG]
+    if "package" in names:
+        names = [n for n in names if n not in _PACKAGE_WORDS]
     colours = [n for n in names if n in COLOURS]
     if _has_vehicle(objects):
         colour = object_colour(objects)
@@ -708,20 +797,23 @@ def _roi_list(roi_meta, ms):
 
 
 def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, objects=None,
-                 roi_meta=None):
+                 roi_meta=None, packages=None):
     """recognizeKeyFrames result (ramInferenceSchema) from {moment_ms: jpeg_path}; hints maps
     moment_ms -> the image entry when the frame is a crop of one object (image tasks).
 
     With roiMeta each key moment also carries tagObjs, that moment's roi list verbatim
     (SW:2737-2760; not in ramInferenceSchema M/315148:75, so firmware parity only).
 
-    Never sends keyMomentsTags[].searchSnapshots. ubnt_ai_infer_agent 0.0.24.4 (fw 2.2.8)
+    Sends keyMomentsTags[].searchSnapshots only for packages (package_detect, opt-in per
+    camera); the real AI Key never does. ubnt_ai_infer_agent 0.0.24.4 (fw 2.2.8)
     RunRecognizeAnything sets tags and tagObjs on each key moment but never that field; its
     only writer is the JSON loader, and /tmp/snapshots crops are face/LPR/pose only, so the
     upload loop at SW:4062-4070 has nothing to send. Protect turns every entry into a NEW
-    smartDetectObject (M/12387:244-262): live 2026-11-08 07:55 on Camera B one walker became
-    two person detections with one trackerId, and 16:18 on Camera C a parked car became three
-    tiles. Tracked objects are tagged through thumbnailTags only."""
+    smartDetectObject, so a tracked walker or parked car would show up several times.
+    Tracked objects are therefore tagged through thumbnailTags only; a package is an
+    object Protect did not track, so a new detection is what it needs. Each package adds a key
+    moment with its searchSnapshots entry and a thumbnailTags entry with its embedding
+    (package_detect.key_moment_entry, thumbnail_entry); its JPEG is the caller's to send."""
     t0 = time.monotonic()
     key_moments, merged = [], {}
     for ms in sorted(frames):
@@ -742,6 +834,15 @@ def build_result(tagger, camera_id, event_id, frames, pre_ms=0, hints=None, obje
     # Whole-frame tags vouch for a crop's species (agreed_species); image tasks have no whole frame.
     frame_tags = set(merged) if key_moments and not hints else None
     thumbs = thumbnail_tags(tagger, objects or [], frame_tags)
+    if packages and key_moments:
+        import package_detect  # imports this module
+        for p in packages:
+            key_moments.append(package_detect.key_moment_entry(p, camera_id))
+            entry = package_detect.thumbnail_entry(p)
+            if entry:
+                thumbs.append(entry)
+            for t in p["tags"]:
+                merged[t["tag"]] = max(merged.get(t["tag"], 0), t["confScore"])
     infer_ms = int((time.monotonic() - t0) * 1000)
     all_tags = [{"tag": t, "confScore": s} for t, s in sorted(merged.items(), key=lambda kv: -kv[1])]
     return {

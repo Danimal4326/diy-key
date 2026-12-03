@@ -15,6 +15,10 @@ for txtEmbed/imgEmbed. Tags come from Protect's RAM vocabulary (DIYKEY_RAM_TAGS:
 path to Protect's app/fixtures/ram_tags.csv; FALLBACK_VOCAB, names checked against it,
 otherwise).
 Embeddings are clip_embed's CLIP ViT-L/14, the space DIY-Key stores images in.
+
+Deep Analysis session search asks NL_PARSE for model "multilingual-e5-small" instead
+(encodeSessionSearchQuery) and uses only txtEmbed and model from the reply:
+parse_e5 answers it from e5_embed when DIYKEY_E5_MODEL is set.
 """
 import datetime
 import json
@@ -23,6 +27,8 @@ import os
 import re
 
 import clip_embed
+import e5_embed
+import package_detect
 import ram_tagger
 
 log = logging.getLogger("diykey.nlsearch")
@@ -37,6 +43,7 @@ OBJECT_WORDS = {
                 "motorcycle", "motorbike", "bike", "bicycle", "pickup", "trailer"},
     "animal": {"dog", "dogs", "cat", "cats", "animal", "animals", "deer", "bird", "birds", "fox",
                "raccoon", "bear", "horse", "squirrel"},
+    "package": {"package", "packages", "parcel", "parcels"},
 }
 # Every species ram_tagger can put on an animal crop is an animal word for search too, so a
 # query like "raccoons" or "coyote" carries objectTypes ['animal'] and the umbrella tag (live
@@ -63,20 +70,17 @@ ALIASES = {
     "dogs": "dog", "cats": "cat", "animals": "animal", "birds": "bird", "horses": "horse",
     "squirrels": "squirrel", "foxes": "fox", "bears": "bear",
     "geese": "goose", "mice": "mouse", "sheep": "sheep",
+    "parcel": "package", "parcels": "package", "packages": "package",
     "grey": "gray",
-    # Emergency vehicles (2026-11-13): one-word and colloquial spellings of the RAM tags
-    # "fire truck" / "police car"; without these "firetruck" got no tag and "fire engine"
-    # split into the tags "fire" and "engine".
+    # One-word and colloquial spellings of the RAM tags "fire truck" / "police car"; without
+    # them "fire engine" would split into the tags "fire" and "engine".
     "firetruck": "fire truck", "firetrucks": "fire truck", "fire engine": "fire truck",
     "fire engines": "fire truck", "cop car": "police car", "cop cars": "police car",
     "squad car": "police car",
 }
-# Without DIYKEY_RAM_TAGS: only names checked against the fixture's enabled=true rows
-# (2026-11-07, ram_tags.csv from Protect 7.3.70; diykey/tests/test_ai_alarms.py re-checks when
-# the fixture is present). The old fallback also offered "grey", which Protect drops: a rule
-# "grey car" then still fired on "car", but "grey" alone stored ramTagIds=[] -- and once
-# embedding and ramTagIds are set (even []) the rule is never re-parsed (M/253677:19-22), so
-# it could never fire until edited.
+# Without DIYKEY_RAM_TAGS: only enabled=true names of Protect's ram_tags.csv (7.3.70;
+# diykey/tests/test_ai_alarms.py re-checks it). Protect drops other words ("grey") and never
+# re-parses a rule once its ramTagIds are set, even to [], so such a rule could never fire.
 FALLBACK_VOCAB = frozenset({
     # Protect object types and what ram_tagger puts on their crops (ram_tagger.FAMILY,
     # COCO_TO_RAM, the camera's vehicleType values in lpr.py)
@@ -86,7 +90,7 @@ FALLBACK_VOCAB = frozenset({
     "school bus", "tow truck",
     "animal", "dog", "cat", "bird", "horse", "sheep", "cow", "elephant", "bear", "zebra",
     "giraffe", "deer", "fox", "raccoon", "squirrel",
-    "backpack", "umbrella", "handbag", "luggage", "package",
+    "backpack", "umbrella", "handbag", "luggage", "package", "cardboard box", "box",
     # scene
     "night", "driveway", "yard",
     # colours (ram_tagger.COLOURS minus "grey")
@@ -97,7 +101,7 @@ FALLBACK_VOCAB = frozenset({
 # query naming any object of that type shares a tag id with the object row; Protect's alarm
 # matching returns false without that overlap before it looks at the embedding
 # (M/718745_aiprocessors.js:23,33).
-UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal"}
+UMBRELLA = {"person": "person", "vehicle": "vehicle", "animal": "animal", "package": "package"}
 _vocab = None
 
 
@@ -175,7 +179,8 @@ def _canonical(word, vocab):
 
 
 def _object_type(word):
-    """person / vehicle / animal for a query word, including regular plurals ("raccoons")."""
+    """person / vehicle / animal / package for a query word, including regular plurals
+    ("raccoons")."""
     forms = [word, ALIASES.get(word, word)]
     forms += [word[:-len(cut)] + add for cut, add in _PLURAL_ENDINGS
               if word.endswith(cut) and len(word) > len(cut) + 2]
@@ -226,6 +231,18 @@ def _time_range(text, now=None):
     return None, None, None
 
 
+def empty_parse_reply(query=""):
+    """keyTags and txtEmbed are required by Protect's reply schema, and Protect caches this
+    reply, so it keeps the query's embedding when CLIP works."""
+    try:
+        embed = clip_embed.text_embed(" ".join(str(query).lower().split())) or [] if query else []
+    except Exception as e:  # noqa: BLE001 -- the failure reply must still go out
+        log.warning("NL_PARSE fallback embedding failed: %r", e)
+        embed = []
+    return {"keyTags": [], "objectTypes": [], "txtEmbed": embed,
+            "model": clip_embed.MODEL_NAME, "dim": clip_embed.DIM}
+
+
 def parse(query, now=None):
     """NL_PARSE reply for a query sentence. Every name in keyTags[].tags is in vocabulary(), and
     a query that names an object (person, car, dog, ...) always carries a tag ram_tagger puts on
@@ -262,11 +279,12 @@ def parse(query, now=None):
              and _canonical(bare, vocab) in vocab
              and " " not in _canonical(bare, vocab)  # "firetruck" acts like "fire truck"
              and _canonical(bare, vocab) not in ram_tagger.PLUS_VEHICLE_KINDS)
-    # Exact mode orders by the label's confidence, not similarity (M/718745:18-28). Live
-    # 2026-11-13: "ambulance" (exact) listed RAM++'s misread red vans (ambulance ~1.0) above the
-    # real ambulance (0.999, 80.7 % similarity, rank 1 by vector). The special vehicle kinds only
-    # RAM++ guesses (ambulance, fire truck, police car, school bus, tow truck) therefore go
-    # through the vector search; other object words keep exact mode.
+    # Protect's exact mode orders by the label's confidence, not similarity, so RAM++'s
+    # confident misreads would rank first. The special vehicle kinds only RAM++ guesses
+    # (ambulance, fire truck, police car, school bus, tow truck) go through the vector search.
+    if exact and _object_type(bare) == "package" and not package_detect.label_seen():
+        # An exact rule saved before Protect has a package label could never fire.
+        exact = False
     for w in words:
         t = _object_type(w)
         if t is None:
@@ -307,6 +325,19 @@ def parse(query, now=None):
         # a bare object word ("car", "person") is exact; "night", "grey car" go to vector/hybrid.
         reply["exact_match"] = exact
     return reply
+
+
+def parse_e5(query):
+    """NL_PARSE reply for session search: the e5 query vector. keyTags and txtEmbed are
+    required by Protect's reply schema; an empty txtEmbed is how a failure reads (Protect logs
+    the wrong dimension and returns no results)."""
+    try:
+        embed = e5_embed.query_embed(query) or []
+    except Exception as e:  # noqa: BLE001 -- the reply must still go out
+        log.warning("NL_PARSE e5 embedding failed: %r", e)
+        embed = []
+    return {"keyTags": [], "objectTypes": [], "txtEmbed": embed,
+            "model": e5_embed.MODEL_NAME, "dim": e5_embed.DIM}
 
 
 def image_search(img_bgr):

@@ -33,10 +33,18 @@ class TestStageWiring(unittest.TestCase):
                                   return_value=dict(run_all.config.DEFAULTS)), \
                 mock.patch.object(run_all.config, "resolve_ip", return_value="10.9.9.9"), \
                 mock.patch.object(run_all.config, "_iface_mac", return_value="AABBCCDDEEFF"), \
+                mock.patch.object(run_all.fw_release, "settle_fw_version") as settle, \
                 mock.patch.object(run_all.subprocess, "Popen", return_value=proc) as popen, \
                 mock.patch.object(run_all.time, "sleep"), \
                 mock.patch.object(run_all.sys, "argv", ["run_all.py", *argv]):
+            def start(*_args, **_kwargs):
+                self.assertTrue(settle.called)
+                return proc
+
+            popen.side_effect = start
             rc = run_all.main()
+        settle.assert_called_once()
+        self.assertEqual(settle.call_args.args[1], self.d)
         return rc, [c.args[0] for c in popen.call_args_list]
 
     def test_all_stages_share_identity_and_state(self):
@@ -76,6 +84,14 @@ class TestStageWiring(unittest.TestCase):
                              "--fallback-host-port", "192.0.2.5:7442"])
         wss = [c for c in cmds if os.path.basename(c[1]) == "ucp4_client.py"][0]
         self.assertEqual(wss[wss.index("--fallback-host-port") + 1], "192.0.2.5:7442")
+
+    def test_old_guid_flag_is_accepted_and_not_passed_on(self):
+        # Older systemd units and launchd plists still pass --guid.
+        rc, cmds = self._run(["--iface", "eth0", "--skip-grpc",
+                              "--guid", "00000000-0000-4000-8000-000000000002"])
+        self.assertEqual(rc, 1)
+        for cmd in cmds:
+            self.assertNotIn("--guid", cmd)
 
     def test_no_fallback_when_console_unset(self):
         # diykey.cfg ships with a blank console host: never hardcode one.

@@ -71,13 +71,11 @@ def _roi_derived_metas(body):
 
 def _event_vehicles(body, vehicle):
     """vehicleMeta entries for the event's own vehicles: those whose trackerId is a vehicle
-    in thumbnailMeta (the objects the event is about, the ones Protect saves as the event's
-    smartDetectObjects and smartDetectTrack). vehicleMeta and roiMeta also list every other
-    vehicle in view under the camera's tracker ids, so a parked car's plate would be read on
-    every event and saved under an id that matches none of the event's records (2026-11-20
-    Camera A: plates came from parked tracker 114 on events whose vehicle was 406..734, and
-    Protect, which copies the plate by trackerId, M/785414:36-58, showed no number).
-    Without a thumbnailMeta (the schema makes it optional) the list is returned as is."""
+    in thumbnailMeta (what Protect saves as the event's smartDetectObjects). vehicleMeta and
+    roiMeta also list every other vehicle in view, so a parked car's plate would be read on
+    every event under a tracker id Protect, which copies the plate by trackerId, matches to
+    none of the event's objects. Without a thumbnailMeta (optional in the schema) the list is
+    returned as is."""
     thumbs = _flatten_meta(body.get("thumbnailMeta"))
     if not thumbs:
         return vehicle

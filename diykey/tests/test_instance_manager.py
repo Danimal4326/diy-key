@@ -65,7 +65,7 @@ class TestBuildUnit(unittest.TestCase):
                       "address FC:EC:DA:00:00:01 type macvlan mode bridge", unit)
         self.assertIn("dhclient -1", unit)
         self.assertIn("-cf /srv/diy-key/instances/main/dhclient.conf", unit)
-        self.assertIn("--guid ", unit)
+        self.assertNotIn("--guid", unit)
         self.assertIn("--state-dir /srv/diy-key/instances/main", unit)
         self.assertIn("--mac FCECDA000001", unit)
         self.assertIn("--device-id 11111111-2222-3333-4444-555555555555", unit)
@@ -76,12 +76,18 @@ class TestBuildUnit(unittest.TestCase):
         self.assertIn("KillMode=control-group", unit)
         self.assertIn("WantedBy=multi-user.target", unit)
 
-    def test_guid_is_minted_once_and_persisted(self):
+    def test_old_entry_guid_is_not_passed_or_dropped(self):
+        # Protect resolves the guid itself; an old registry entry's guid stays as it was.
+        e = entry(guid="00000000-0000-4000-8000-000000000002")
+        unit = instance_manager._build_unit(e)
+        self.assertNotIn("--guid", unit)
+        self.assertNotIn(e["guid"], unit)
+        self.assertEqual(e["guid"], "00000000-0000-4000-8000-000000000002")
+
+    def test_entry_without_guid_gets_none(self):
         e = entry()
-        first = instance_manager._build_unit(e)
-        second = instance_manager._build_unit(e)
-        self.assertIn(f"--guid {e['guid']}", first)
-        self.assertIn(f"--guid {e['guid']}", second)
+        instance_manager._build_unit(e)
+        self.assertNotIn("guid", e)
 
     def test_static_unit_uses_prefix(self):
         unit = instance_manager._build_unit(entry(
@@ -194,6 +200,22 @@ class TestGuards(unittest.TestCase):
         marker = self._destroy_with(os.path.join(self.d, "shared-state"))
         self.assertTrue(os.path.exists(marker))
 
+    def test_refresh_leaves_registry_guid_untouched(self):
+        old = {"main": entry(guid="00000000-0000-4000-8000-000000000002")}
+        instance_manager._save_registry(old)
+        with mock.patch.object(instance_manager, "_systemctl"), \
+                mock.patch.object(instance_manager, "_write_and_start_unit") as write:
+            instance_manager.refresh_instance("main")
+        self.assertEqual(instance_manager._load_registry(), old)
+        self.assertNotIn("--guid", instance_manager._build_unit(write.call_args[0][0]))
+
+    def test_refresh_does_not_mint_a_guid(self):
+        instance_manager._save_registry({"main": entry()})
+        with mock.patch.object(instance_manager, "_systemctl"), \
+                mock.patch.object(instance_manager, "_write_and_start_unit"):
+            instance_manager.refresh_instance("main")
+        self.assertNotIn("guid", instance_manager._load_registry()["main"])
+
 
 class TestCreateIdentity(unittest.TestCase):
     """create_instance is the migration path for an already-adopted device."""
@@ -238,7 +260,7 @@ class TestCreateIdentity(unittest.TestCase):
         self.assertTrue(e["mac"].startswith(instance_manager.config.UBNT_OUI))
         self.assertEqual(len(e["mac"]), 12)
         self.assertEqual(len(e["device_id"]), 36)  # uuid4
-        self.assertEqual(len(e["guid"]), 36)       # uuid4, per instance
+        self.assertNotIn("guid", e)
         self.assertEqual(e["state_dir"],
                          os.path.join(instance_manager.INSTANCES_DIR, "two"))
 

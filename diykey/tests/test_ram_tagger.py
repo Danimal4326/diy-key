@@ -38,8 +38,8 @@ class RamImagesTest(unittest.TestCase):
         res = ram_tagger.build_result(FakeTagger(), "cam", "ev", {1000: self.path}, roi_meta=meta)
         km, = res["keyMomentsTags"]
         self.assertEqual(km["tagObjs"], roi)
-        # Infer agent 0.0.24.4 never sets it; Protect makes a new detection per entry (live
-        # 07:55 Camera B duplicate person, 16:18 Camera C three tiles of a parked car).
+        # Infer agent 0.0.24.4 never sets it; Protect makes a new detection per entry (live:
+        # a duplicate person, three tiles of a parked car).
         self.assertNotIn("searchSnapshots", km)
 
     def test_tracked_objects_use_thumbnail_tags(self):
@@ -74,10 +74,9 @@ class RamImagesTest(unittest.TestCase):
 
     def test_colour_goes_on_the_vehicle(self):
         tags = lambda *n: [{"tag": t, "confScore": 0.9} for t in n]
-        # Live 2026-11-10 08:44 Camera A gave "Red road, car, drive, ...".
         self.assertEqual(ram_tagger.describe(tags("road", "red", "car", "curb")),
                          "Road, red car and curb detected.")
-        # 08:43: scene memory dropped the parked car, leaving "Red woman, road, ...".
+        # No vehicle: the lone colour is dropped, not put on the woman.
         self.assertEqual(ram_tagger.describe(tags("red", "woman", "road")),
                          "Woman and road detected.")
         self.assertEqual(ram_tagger.describe(tags("white", "pickup truck")),
@@ -87,15 +86,12 @@ class RamImagesTest(unittest.TestCase):
         tags = lambda *n: [{"tag": t, "confScore": 0.9} for t in n]
         obj = lambda *n: {"trackerID": 1, "keyMomentMs": 1, "tags": tags(*n)}
         frame = tags("red", "car", "road")
-        # Live 2026-11-11 07:44 Camera A: a white SUV passing the parked red car.
         self.assertEqual(ram_tagger.describe(frame, [obj("white", "suv", "vehicle")]),
                          "White car and road detected.")
         self.assertEqual(ram_tagger.describe(frame, [obj("white van", "vehicle")]),
                          "White car and road detected.")
-        # A vehicle crop without a colour: no colour rather than the frame's.
         self.assertEqual(ram_tagger.describe(frame, [obj("van", "vehicle")]),
                          "Car and road detected.")
-        # Only people tracked, or no objects: the frame's colour, as before.
         self.assertEqual(ram_tagger.describe(frame, [obj("man", "person")]),
                          "Red car and road detected.")
         self.assertEqual(ram_tagger.describe(frame, []), "Red car and road detected.")
@@ -331,8 +327,6 @@ class CocoTagger:
 
 
 class ClaimedTypeTest(unittest.TestCase):
-    """Live 2026-11-09 18:35:45 Camera A: a crack diy-port called "animal" went out tagged
-    animal 0.82 though RAM++ saw crack/pavement and no animal on the crop."""
     NAMES = ["crack", "pavement", "dog", "man", "night"]
 
     def setUp(self):
@@ -407,9 +401,6 @@ class ClaimedTypeTest(unittest.TestCase):
 
 
 class SpeciesTest(unittest.TestCase):
-    """Live 2026-11-09 18:27:07 Camera C: summary "A cat walking through a gate", whole
-    frame cat 0.90 / dog 0.95, but the object went out animal/night/bear 0.62, so a search for
-    "cat" found nothing."""
     NAMES = ["cat", "dog", "bird", "fence", "man"]
 
     def setUp(self):
@@ -431,7 +422,7 @@ class SpeciesTest(unittest.TestCase):
                                        self.small if img is None else img, self.hint, frame_tags)
         return {t["tag"]: t["confScore"] for t in tags}
 
-    def test_doorbell_cat_replaces_coco_bear(self):
+    def test_night_cat_replaces_coco_bear(self):
         got = self.tags(["bear"], [0.8, 0.1, 0.1, 0.7, 0.1], {"cat", "dog", "fence", "night"})
         self.assertEqual(got.get("cat"), 0.8)
         self.assertNotIn("bear", got)
@@ -446,18 +437,17 @@ class SpeciesTest(unittest.TestCase):
     def test_species_the_frame_never_named_is_dropped(self):
         got = self.tags(["bear"], [0.1, 0.1, 0.83, 0.1, 0.1], {"crack", "pavement"})
         self.assertNotIn("bird", got)
-        self.assertNotIn("bear", got)  # COCO's guess needs backing too
+        self.assertNotIn("bear", got)
         self.assertIn("animal", got)
 
     def test_squirrel_is_not_a_bear(self):
-        # Live 2026-11-15 09:26 Camera B: crop bear 0.85, whole frame house/yard/stump.
+        # COCO's bear on a crop whose whole frame names no animal.
         got = self.tags(["bear"], [0.1] * 5, {"house", "yard", "grass", "stump"})
         self.assertNotIn("bear", got)
         self.assertIn("animal", got)
 
     def test_a_real_bear_stays_a_bear(self):
         self.assertIn("bear", self.tags(["bear"], [0.1] * 5, {"bear", "yard"}))
-        # Image task (no whole frames): a crop big enough keeps it, a small one doesn't.
         self.assertNotIn("bear", self.tags(["bear"], [0.1] * 5, None))
         self.assertIn("bear", self.tags(["bear"], [0.1] * 5, None,
                                         img=np.full((200, 300, 3), 100, np.uint8)))
@@ -504,8 +494,6 @@ class SpeciesTest(unittest.TestCase):
 
 
 class ClipVetoTest(unittest.TestCase):
-    """Real crops 2026-11-09: the Camera A crack read "crack in the pavement" 0.99 under CLIP in
-    every frame; raccoons never above 0.30 for any non-animal label."""
     NAMES = ["cat", "dog", "bird", "fence", "man"]
 
     def setUp(self):

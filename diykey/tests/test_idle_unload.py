@@ -2,6 +2,7 @@
 """Idle unload: the setting, the sweep, and the VLM / face-enhance unload hooks."""
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -61,7 +62,7 @@ class TestVlmUnload(unittest.TestCase):
         self.assertTrue(vlm_describe.loaded())
         self.assertTrue(vlm_describe.unload_if_idle(60, now=161.0))
         self.assertFalse(vlm_describe.loaded())
-        self.assertFalse(vlm_describe.unload_if_idle(60, now=161.0))  # nothing left
+        self.assertFalse(vlm_describe.unload_if_idle(60, now=161.0))
 
     def test_never_while_in_use(self):
         vlm_describe._last_used = 0.0
@@ -91,24 +92,62 @@ class TestVlmUnload(unittest.TestCase):
 
 
 class TestFaceEnhanceUnload(unittest.TestCase):
+    _STATE = ("_session", "_detector", "_detector_key", "_key", "_load_failed", "_last_used")
+
     def setUp(self):
-        self._saved = face_enhance._session, face_enhance._last_used
-        face_enhance._session = object()
+        self._saved = {k: getattr(face_enhance, k) for k in self._STATE}
+        face_enhance._session, face_enhance._detector = object(), object()
+        face_enhance._detector_key = ("yunet.onnx", 1.0)
 
     def tearDown(self):
-        face_enhance._session, face_enhance._last_used = self._saved
+        for k, v in self._saved.items():
+            setattr(face_enhance, k, v)
 
-    def test_unloads_after_idle_only(self):
+    def test_unloads_session_and_detector_after_idle_only(self):
         face_enhance._last_used = 100.0
         self.assertFalse(face_enhance.unload_if_idle(60, now=150.0))
+        self.assertIsNotNone(face_enhance._session)
         self.assertTrue(face_enhance.unload_if_idle(60, now=161.0))
         self.assertIsNone(face_enhance._session)
+        self.assertIsNone(face_enhance._detector)
+        self.assertFalse(face_enhance.unload_if_idle(60, now=161.0))
 
     def test_never_while_in_use(self):
         face_enhance._last_used = 0.0
         with face_enhance._lock:
             self.assertFalse(face_enhance.unload_if_idle(60, now=1e9))
         self.assertIsNotNone(face_enhance._session)
+
+    def test_enhance_marks_use(self):
+        import cv2
+        import numpy as np
+
+        class NoFace:
+            def setInputSize(self, size):
+                pass
+
+            def detect(self, img):
+                return 1, None
+
+        face_enhance._last_used = 0.0
+        jpeg = cv2.imencode(".jpg", np.zeros((32, 32, 3), np.uint8))[1].tobytes()
+        self.assertEqual(face_enhance.enhance(jpeg, session=object(), detector=NoFace()), jpeg)
+        self.assertGreater(face_enhance._last_used, 0.0)
+
+    def test_detector_loads_again_after_unload(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, face_enhance.face_recog.YUNET_FILE), "wb").close()
+            face_enhance._detector, face_enhance._detector_key = None, None
+            with mock.patch.object(face_enhance.face_recog, "model_dir", return_value=d), \
+                    mock.patch.object(face_enhance.cv2, "FaceDetectorYN") as yn:
+                yn.create.side_effect = lambda *a: object()
+                face_enhance._load_detector()
+                face_enhance._load_detector()
+                self.assertEqual(yn.create.call_count, 1)
+                face_enhance._last_used = 0.0
+                self.assertTrue(face_enhance.unload_if_idle(60, now=1e9))
+                self.assertIsNotNone(face_enhance._load_detector())
+                self.assertEqual(yn.create.call_count, 2)
 
 
 if __name__ == "__main__":

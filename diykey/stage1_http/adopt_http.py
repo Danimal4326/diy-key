@@ -109,21 +109,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _info_payload(self):
         cfg = self.server.diykey_config
         adopted = config.is_adopted(STATE_DIR)
+        fw = config.effective_fw_version(cfg, STATE_DIR)
         return {
             "mac": cfg["mac"],
             "type": cfg["platform"],
             "sysid": f"0x{cfg['sysid']:04x}",
             "name": cfg["hostname"],
             "model": cfg["platform"],
-            "firmwareVersion": config.effective_fw_version(cfg, STATE_DIR),
+            # Protect reads `version`; firmwareVersion stays for older readers.
+            "version": fw,
+            "firmwareVersion": fw,
             "adopted": adopted,
             "isAdopted": adopted,
-            "guid": cfg["guid"],
             "deviceId": cfg["device_id"],
             "anonymousDeviceId": cfg["device_id"],
             "ip": cfg["ip"],
             "uptime": int(time.time() - _PROCESS_START),
             "connectionHost": cfg["ip"],
+            "poeType": "802.3bt",
             "hardwareRevision": None,
         }
 
@@ -217,7 +220,7 @@ def main():
     ap.add_argument("--sysid", type=lambda s: int(s, 0), default=config.sysid_int(cfg))
     ap.add_argument("--fw-version", default=cfg["fw_version"])
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"])
+    ap.add_argument("--guid", help=argparse.SUPPRESS)  # accepted from older units, unused
     ap.add_argument("--state-dir", default=None,
                     help="where adopt_state.json/server.crt/server.key live -- defaults "
                          "to stage1_http/; set this to isolate another instance")
@@ -238,7 +241,6 @@ def main():
         "hostname": args.hostname,
         "fw_version": args.fw_version,
         "device_id": args.device_id,
-        "guid": args.guid,
         "ip": ip,
     }
 

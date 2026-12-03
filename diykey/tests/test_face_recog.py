@@ -67,7 +67,7 @@ class FaceResultTest(unittest.TestCase):
         attrs = face_json["faceAttrs"][str(fid)]
         self.assertEqual(len(attrs["faceEmbed"]), 128)
         self.assertTrue(all(isinstance(v, float) for v in attrs["faceEmbed"]))
-        # Unit length, as a real AI Port's faceEmbed is (live 2026-11-21).
+        # Unit length, as a real AI Port's faceEmbed is.
         self.assertAlmostEqual(float(np.linalg.norm(attrs["faceEmbed"])), 1.0, places=4)
         self.assertEqual(attrs["faceMask"], {"confidence": face_recog.FACE_MASK_CONF, "val": "none"})
         self.assertEqual(attrs["matchedName"], "")
@@ -179,7 +179,7 @@ class FaceResultTest(unittest.TestCase):
 
 
 class FaceMinSizeTest(unittest.TestCase):
-    """Live 17:07 Camera B: a 20 px face reached Protect as a smeared new subject."""
+    """Live: a 20 px face reached Protect as a smeared new subject."""
 
     def _run(self, width):
         def infer(crop):
@@ -218,8 +218,7 @@ class AlignmentQualityTest(unittest.TestCase):
         self.assertGreater(max_err, face_recog.FACE_MAX_LANDMARK_ERR)
 
     def test_mirrored_landmarks_fail_and_frontal_passes(self):
-        # A frontal face with small detector noise passes; the same points with left and
-        # right swapped (the old bug) can't be fitted by rotation+scale and fail.
+        # Left and right swapped can't be fitted by rotation+scale.
         noisy = face_recog.ARCFACE_DST + np.array(
             [[1, -1], [-1, 1], [1, 1], [-1, -1], [1, 0]], np.float32)
         rms, max_err = face_recog.alignment_quality(noisy)
@@ -229,7 +228,7 @@ class AlignmentQualityTest(unittest.TestCase):
         self.assertGreater(rms, face_recog.FACE_MAX_ALIGN_RMS)
 
     def test_profile_is_dropped(self):
-        # Live profile (2026-11-23): both eyes at one x, mouth corners stacked.
+        # A full profile: both eyes at one x, mouth corners stacked.
         pts = np.array([[819, 889], [820, 889], [826, 900], [819, 911], [818, 913]],
                        np.float32)
         rms, _ = face_recog.alignment_quality(pts)
@@ -238,6 +237,39 @@ class AlignmentQualityTest(unittest.TestCase):
     def test_bad_shape_is_rejected(self):
         self.assertEqual(face_recog.alignment_quality([1, 2, 3, 4]), (None, None))
         self.assertEqual(face_recog.alignment_quality([float("nan")] * 10), (None, None))
+
+
+class InferTest(unittest.TestCase):
+    """_infer on stub YuNet/SFace objects, so its own cv2 calls run (sharpness, alignment)."""
+
+    def _models(self, landmarks):
+        row = np.zeros(15, dtype=np.float32)
+        row[:4] = (10, 12, 60, 60)
+        row[4:14] = np.asarray(landmarks, dtype=np.float32).reshape(10)
+        row[14] = 0.93
+        yunet, sface = mock.Mock(), mock.Mock()
+        yunet.detect.return_value = (1, row.reshape(1, 15))
+        texture = np.random.default_rng(0).integers(0, 255, (112, 112, 3), dtype=np.uint8)
+        sface.alignCrop.return_value = texture
+        sface.feature.return_value = np.ones((1, 128), dtype=np.float32)
+        m = face_recog._Models()
+        m._yunet, m._sface = yunet, sface
+        return m
+
+    def test_aligned_sharp_face_is_kept(self):
+        m = self._models(face_recog.ARCFACE_DST)
+        out = m._infer(np.zeros((100, 100, 3), dtype=np.uint8))
+        self.assertEqual(len(out), 1)
+        box, score, emb = out[0]
+        self.assertEqual(box, (10.0, 12.0, 60.0, 60.0))
+        self.assertAlmostEqual(score, 0.93, places=5)
+        self.assertEqual(emb.shape, (1, 128))
+
+    def test_misaligned_face_is_dropped(self):
+        pts = face_recog.ARCFACE_DST.copy()
+        pts[2, 0] += 120.0
+        m = self._models(pts)
+        self.assertEqual(m._infer(np.zeros((100, 100, 3), dtype=np.uint8)), [])
 
 
 class FaceMetaTest(unittest.TestCase):
@@ -305,23 +337,21 @@ class EmbeddingListTest(unittest.TestCase):
         self.assertEqual(face_recog._embedding_list(np.zeros(2)), [0.0, 0.0])
 
 
-class TestInferRuns(unittest.TestCase):
-    """Regression: _infer used cv2 without importing it (NameError on every face, 11-24)."""
+class PassesGatesTest(unittest.TestCase):
+    def test_limits_apply(self):
+        with mock.patch.multiple(face_recog, FACE_MAX_ALIGN_RMS=12.0, FACE_MAX_LANDMARK_ERR=20.0,
+                                 FACE_MIN_SHARPNESS=20.0):
+            self.assertTrue(face_recog.passes_gates(3.0, 6.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(15.0, 6.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(3.0, 25.0, 100.0))
+            self.assertFalse(face_recog.passes_gates(3.0, 6.0, 5.0))
+            self.assertFalse(face_recog.passes_gates(None, None, 100.0))
 
-    def test_infer_with_a_detected_face(self):
-        try:
-            import cv2  # noqa: F401
-        except ImportError:
-            self.skipTest("cv2 not installed")
-        m = face_recog._Models()
-        row = np.array([10, 10, 40, 40, 20, 22, 40, 22, 30, 30, 22, 40, 38, 40, 0.9],
-                       np.float32)
-        m._yunet = mock.Mock()
-        m._yunet.detect.return_value = (1, np.array([row]))
-        m._sface = mock.Mock()
-        m._sface.alignCrop.return_value = np.zeros((112, 112, 3), np.uint8)
-        m._sface.feature.return_value = np.ones((1, 128), np.float32)
-        self.assertIsInstance(m._infer(np.zeros((64, 64, 3), np.uint8)), list)
+    def test_zero_turns_a_gate_off(self):
+        with mock.patch.multiple(face_recog, FACE_MAX_ALIGN_RMS=0.0, FACE_MAX_LANDMARK_ERR=0.0,
+                                 FACE_MIN_SHARPNESS=0.0):
+            self.assertTrue(face_recog.passes_gates(40.0, 60.0, 1.0))
+            self.assertTrue(face_recog.passes_gates(None, None, 0.0))
 
 
 if __name__ == "__main__":

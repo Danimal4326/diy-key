@@ -19,6 +19,7 @@ for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
 
 import clip_embed  # noqa: E402
 import nl_search  # noqa: E402
+import package_detect  # noqa: E402
 import ram_tagger  # noqa: E402
 import ucp4_client  # noqa: E402
 
@@ -138,10 +139,15 @@ class TestObjectTagOverlap(_VocabCase):
         """Every object word gets a tag the tagger emits for its type, and every tag the
         tagger can emit for a type is reachable from that type's umbrella."""
         for obj_type, words in nl_search.OBJECT_WORDS.items():
-            emitted = nl_search._detectable(obj_type) | {ram_tagger.UMBRELLA[obj_type]}
+            if obj_type == "package":  # package_detect makes and tags these objects itself
+                emitted = set(package_detect.TAGS)
+            else:
+                emitted = nl_search._detectable(obj_type) | {ram_tagger.UMBRELLA[obj_type]}
             for w in words:
                 with self.subTest(word=w):
                     self.assertTrue(_rule_tags(nl_search.parse(w)) & emitted, w)
+            if obj_type == "package":
+                continue
             for det in nl_search._detectable(obj_type):
                 tags = _object_tags([det], {"objectType": obj_type, "confidence": 80})
                 self.assertIn(ram_tagger.UMBRELLA[obj_type], tags)
@@ -335,8 +341,7 @@ class TestTimePhrases(unittest.TestCase):
 
 
 class TestEmergencyVehicles(_VocabCase):
-    """2026-11-13: "firetruck" got no tag, "fire engine" split into fire + engine, and
-    "ambulance" had no vehicle type."""
+    """One-word and colloquial emergency-vehicle words map to their RAM tags and type."""
 
     def setUp(self):
         super().setUp()
@@ -350,9 +355,7 @@ class TestEmergencyVehicles(_VocabCase):
         return {k["matchedWord"]: k["tags"] for k in r["keyTags"]}, r["objectTypes"]
 
     def test_fallback_vocab_has_the_kinds_the_aliases_resolve_to(self):
-        # No DIYKEY_RAM_TAGS: vocabulary() uses FALLBACK_VOCAB, and parse() drops any tag not
-        # in it. "firetruck" and "fire engine" resolve to "fire truck", so that word has to
-        # be listed or the alias is dead on the default path.
+        # Without DIYKEY_RAM_TAGS, parse() drops any tag missing from FALLBACK_VOCAB.
         with mock.patch.dict(os.environ, {"DIYKEY_RAM_TAGS": ""}), \
                 mock.patch.object(nl_search, "_vocab", None):
             for q, tag in (("firetruck", "fire truck"), ("fire engine", "fire truck"),
@@ -391,7 +394,7 @@ class TestFiretruckLikeFireTruck(TestEmergencyVehicles):
 
 
 class TestExactOnlyForDetectorLabels(TestEmergencyVehicles):
-    """Live 2026-11-13: exact mode ranked misread vans above the real ambulance."""
+    """Protect's exact mode ranks by label confidence, so RAM++-only kinds use the vectors."""
 
     def test_ambulance_not_exact(self):
         self.assertFalse(nl_search.parse("ambulance").get("exact_match"))

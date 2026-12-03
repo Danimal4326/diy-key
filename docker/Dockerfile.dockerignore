@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Build context for docker/Dockerfile (the repository root): only diykey/, the model export
+# scripts and their test photo go in, without local state, adoption identity or model files.
+*
+!diykey/
+!scripts/model_export/
+!rknn_convert/bus.jpg
+diykey/instances/
+diykey/stage1_http/adopt_state.json*
+diykey/stage1_http/server.*
+diykey/adopt_state.json*
+diykey/models/
+**/__pycache__/
+**/*.pyc
+**/*.onnx
+**/*.pth
+**/*.rknn
+**/ram_tags.csv
+**/*.key
+**/*.pem
+**/*.crt
+**/.env

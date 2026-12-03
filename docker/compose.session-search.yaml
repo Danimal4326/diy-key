@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Deep Analysis search, over compose.yaml and compose.vlm.yaml (it searches the descriptions
+# deep mode writes). docs/docker.md, "Deep Analysis search":
+#
+#   ./fetch-session-search.sh
+#   docker compose -f compose.yaml -f compose.vlm.yaml -f compose.session-search.yaml up -d --build
+#
+# Protect 7.3.74 returns no results unless all three are there:
+#   diykey    multilingual-e5-small vectors for queries and descriptions, and the reranker
+#             that Protect's rerank() calls on 127.0.0.1:8123. postgres shares this network
+#             namespace, so that is diykey's loopback.
+#   postgres  the same image plus vchord_bm25, pg_tokenizer, PL/Python and the e5 tokenizer
+#             (postgres-hybrid/Dockerfile). Protect creates its search objects on its next
+#             connection; the database volume is kept.
+services:
+  diykey:
+    environment:
+      DIYKEY_E5_MODEL: ${DIYKEY_E5_MODEL:-/models/multilingual-e5-small}
+      # Another reranker (fetch-session-search.sh lists them) goes in .env.
+      DIYKEY_RERANK_MODEL: ${DIYKEY_RERANK_MODEL:-/models/ms-marco-MiniLM-L6-v2}
+
+  postgres:
+    build:
+      context: postgres-hybrid
+    image: diy-key-postgres-hybrid:local
+    # pg_tokenizer loads only when preloaded. Protect sets this search_path on its database,
+    # but only for later sessions: without it here, its first setup fails on bm25vector.
+    command:
+      - -c
+      - shared_preload_libraries=vchord_bm25,pg_tokenizer
+      - -c
+      - search_path="$$user", public, tokenizer_catalog, bm25_catalog

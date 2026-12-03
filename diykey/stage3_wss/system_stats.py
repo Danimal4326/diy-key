@@ -15,10 +15,9 @@ pins CPU and Memory at the top of the graph, which is what the old pre-restructu
 did. Internally CPU/GPU are 0-100 and become 0-1 in the RPC; Memory is already 0-1
 used/total.
 
-macOS has no /proc or /sys, so every Linux reader returned None and the RPC sent 0.0 for
-everything (Mac A, 11-21 to 11-25). On Darwin, CPU ticks and memory come from mach
-host_statistics (the counters top and vm_stat use) and GPU load from the IOAccelerator
-"Device Utilization %" that ioreg reports, all without root or extra packages.
+macOS has no /proc or /sys: there CPU ticks and memory come from mach host_statistics (the
+counters top and vm_stat use) and GPU load from the IOAccelerator "Device Utilization %"
+that ioreg reports, all without root or extra packages.
 """
 import ctypes
 import ctypes.util
@@ -170,8 +169,6 @@ def _read_npu_load_percent():
         return None
     return round(sum(loads) / len(loads), 1)
 
-
-# --- macOS -------------------------------------------------------------------------------
 
 IS_DARWIN = sys.platform == "darwin"
 _HOST_CPU_LOAD_INFO = 3       # mach/host_info.h

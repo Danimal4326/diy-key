@@ -134,7 +134,7 @@ class TestWritePreserving(unittest.TestCase):
         with open(path) as f:
             self.assertEqual(f.read(), "new\n")
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
-        self.assertEqual(os.listdir(d), ["pg_hba.conf"])  # no temp file left
+        self.assertEqual(os.listdir(d), ["pg_hba.conf"])
 
 
 class TestEnsureConsole(unittest.TestCase):
@@ -193,6 +193,24 @@ class TestEnsureConsole(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(calls, [])
         self.assertIn("no hostssl rule", "\n".join(logs.output))
+
+    def test_hba_file_elsewhere_still_verifies(self):
+        # Docker: PostgreSQL's pg_hba.conf is in another container.
+        with self.assertLogs("pg-access", level="INFO") as logs:
+            ok, calls = self._run(changed=None)
+        self.assertTrue(ok)
+        self.assertEqual(calls, [("sync", "192.0.2.15")])
+        text = "\n".join(logs.output)
+        self.assertIn("checking its rules only", text)
+        self.assertNotIn("WARNING", text)
+        self.assertNotIn("not checked", text)
+
+    def test_sync_skips_a_file_not_on_this_host(self):
+        with mock.patch.object(pg_access, "_query",
+                               return_value=[["/no/such/dir/pg_hba.conf"]]), \
+                mock.patch.object(pg_access, "_write_preserving") as write:
+            self.assertIsNone(pg_access.sync_hba("192.0.2.15"))
+        write.assert_not_called()
 
     def test_not_listening_warns_but_keeps_going(self):
         with self.assertLogs("pg-access", level="WARNING") as logs:
@@ -305,7 +323,6 @@ class TestAgainstRealPostgres(unittest.TestCase):
         self.assertNotEqual(pg_access._conf_load_time(), before)
         with open(os.path.join(self.data, "pg_hba.conf")) as f:
             self.assertEqual(f.read().count(pg_access.MARKER), 1)
-        # Second connect to the same console: nothing to change.
         with mock.patch.object(pg_access, "reload") as reload:
             self.assertTrue(pg_access.ensure_console("192.0.2.15", bind_ip="127.0.0.1",
                                                      session_check_delay=0))

@@ -23,7 +23,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from core import config  # noqa: E402
+from core import config, fw_release  # noqa: E402
 
 HERE = _THIS_DIR
 
@@ -68,8 +68,8 @@ def main():
                     help="adopt_state.json/server.crt/server.key directory; defaults to "
                          "stage1_http/ (keeps an already-adopted identity)")
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"],
-                    help="per-instance X-Guid; the systemd unit passes the registry value")
+    # Accepted so systemd units and plists that still pass --guid keep starting; unused.
+    ap.add_argument("--guid", help=argparse.SUPPRESS)
     ap.add_argument("--skip-grpc", action="store_true",
                     help="skip the gRPC stage (also skipped when generated/ is empty)")
     args = ap.parse_args()
@@ -99,6 +99,9 @@ def main():
     args.state_dir = config.resolve_state_dir(args.state_dir)
     print(f"Using state dir {args.state_dir}")
 
+    # Stages read the pin live, so discovery must not advertise the default first.
+    fw_release.settle_fw_version(cfg, args.state_dir, args.config)
+
     fallback = args.fallback_host_port
     if not fallback and cfg.get("host"):
         fallback = f"{cfg['host']}:{cfg.get('port') or '7442'}"
@@ -121,7 +124,7 @@ def main():
     http_args = stage("stage1_http/adopt_http.py", *identity, "--hostname", args.hostname,
                       "--device-id", args.device_id)
     wss_args = stage("stage3_wss/ucp4_client.py", *identity,
-                     "--device-id", args.device_id, "--guid", args.guid)
+                     "--device-id", args.device_id)
     model_args = stage("stage4_modelserver/model_server.py", "--bind-ip", args.bind_ip)
     if fallback:
         wss_args += ["--fallback-host-port", fallback]

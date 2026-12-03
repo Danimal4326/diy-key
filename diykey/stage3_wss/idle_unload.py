@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Release big, quick-to-reload models after they sit unused (DIYKEY_IDLE_UNLOAD_MIN).
 
-Why: on a 16 GB Mac the worker holds ~5.6 GB, 3.2 GB of it GPU buffers (footprint,
-2026-11-23). macOS compresses or swaps most of that while idle, but it still fills the
-compressor and swap that other apps need. Only models that reload in seconds are unloaded:
-the VLM (1.4 GB, ~4 s) and GFPGAN face enhance (0.9 GB, ~3 s). Measured warm-ups
-2026-11-23: RAM++ 82-337 s and CLIP 6-31 s, so those stay loaded. Protect's limits leave
-room for the quick reloads: a tagging task (whose summary the VLM writes) waits 30 min,
-on-demand summary requestAi 15 s (M/630689:25, M/490990:11-24).
+Idle models still fill the memory compressor and swap that other apps need. Only models
+that reload in seconds are unloaded (the VLM and GFPGAN face enhance); RAM++ and CLIP take
+much longer to warm up, so they stay. Protect waits long enough for a quick reload: 30 min
+for a tagging task (whose summary the VLM writes), 15 s for an on-demand summary requestAi.
 
 Each module reports its own last use and unloads only under its inference lock taken
 without blocking, so a model in use is never released. The next call loads it again.

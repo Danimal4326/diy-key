@@ -54,7 +54,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(sv.verdict("person", 70, "person", 0.6, 0.8), (True, "person", 0.73))
 
     def test_nothing_found_keeps_the_detection(self):
-        # The old code said invalid at 0.05; the firmware has no "nothing there" class.
+        # The firmware has no "nothing there" class.
         self.assertEqual(sv.verdict("animal", 64, None, 0.0, 0.8), (True, "animal", 0.64))
 
     def test_weak_other_type_is_kept(self):

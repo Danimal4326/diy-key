@@ -41,6 +41,7 @@ pip install -r diykey/requirements.txt
 # pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
 # pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
 # pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
+#   (DIYKEY_VLM=openai needs no install: DIYKEY_VLM_URL + DIYKEY_VLM_MODEL name a VLM server)
 
 cd diykey
 sudo ~/diykey-venv/bin/python run_all.py --iface <your-interface>
@@ -70,6 +71,12 @@ workspace.
 > **Linux / Orange Pi:** the AI stages run on the deployed RK3588 runtime. Instance setup, the
 > per-instance `diykey.env` for the detector/CLIP, and the current limits (CPU inference, shared
 > PostgreSQL, no RKNN path yet) are in [`docs/linux.md`](docs/linux.md).
+
+> [!NOTE]
+> **Docker (Linux x86-64):** an image built from this checkout plus a compose file with the
+> AI Key on its own macvlan address and its PostgreSQL + pgvector. Face recognition, licence
+> plates and the COCO detector are in the image (RAM++ optional). See
+> [`docs/docker.md`](docs/docker.md).
 
 ## At a glance
 
@@ -117,6 +124,9 @@ adoption; the token is single-use.
 | `diykey/stage5_faceid/` | RKNN face detection + embedding pipeline (NPU-proven, not wired) |
 
 ## Features
+
+What each AI feature does in Protect, how to turn it on and the known issues:
+[docs/features.md](docs/features.md).
 
 - Live-verified adoption flow: discovery → flat `/api/adopt` → mTLS `ucp4`.
 - Exact AI-Key RPC set: `getInfo`, `networkStatus`, `changeUserPassword`,
@@ -183,11 +193,16 @@ manager. The key is mode 0600; never commit the state directory.
 ## Configuration
 
 `diykey/diykey.cfg` holds `[identity]` (MAC, hostname, platform, sysid, firmware,
-device-id, guid), `[network]`, `[console]` and `[logging]`. Every value has a
+device-id), `[network]`, `[console]` and `[logging]`. Every value has a
 `DIYKEY_*` environment override and CLI flags; CLI wins, then env, then the file.
-Do not change `device_id`/`guid`/MAC once a console has adopted the device, and
+Do not change `device_id`/MAC once a console has adopted the device, and
 do not regenerate `server.crt`/`server.key` without un-adopting first; the
 console pins the fingerprint.
+
+There is no guid setting: Protect looks up the AI Key's product guid by sysid
+and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` or
+`--guid` is ignored. An AI Key that Protect already holds another guid for keeps
+it until you remove the device from Protect and adopt it again.
 
 ## Verification
 
@@ -215,7 +230,7 @@ service being dialled by a console, and face results delivered end to end.
 - RAM tagging and second-stage verification need `DIYKEY_RAM_MODEL`; without it
   the result is a placeholder. LPR, face recognition, face enhancement and VLM
   descriptions are implemented but need their models and `DIYKEY_*` switch.
-  Speech-to-text is not implemented.
+  Speech-to-text needs a Whisper server (`DIYKEY_STT`, `docs/docker.md`).
 - The gRPC `ProtectAPI` server is a stub; no console has been observed dialling it.
 - Video-frame delivery is unsolved for the AI-Key path (on-demand clip fetch is
   the likely route; not implemented).

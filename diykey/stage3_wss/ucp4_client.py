@@ -17,7 +17,9 @@ unknown actions are acked with ``{}`` and logged so the console's own
 ``errors.log`` can teach us new shapes.
 """
 import argparse
+import base64
 import concurrent.futures
+import io
 import json
 import logging
 import os
@@ -28,6 +30,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import uuid
@@ -50,6 +53,7 @@ import ram_tagger  # noqa: E402
 import nl_search  # noqa: E402
 import clip_embed  # noqa: E402
 import e5_embed  # noqa: E402
+import rerank_server  # noqa: E402
 import reid_model  # noqa: E402
 import second_verifier  # noqa: E402
 import face_recog  # noqa: E402
@@ -58,6 +62,8 @@ import lpr  # noqa: E402
 import face_enhance  # noqa: E402
 import vlm_describe  # noqa: E402
 import scene_memory  # noqa: E402
+import package_detect  # noqa: E402
+import speech_to_text  # noqa: E402
 import pg_access  # noqa: E402
 from ucp4_wire import (  # noqa: E402,F401 -- re-exported for callers and tests
     RECORD_FORMAT_JSON, RECORD_FORMAT_RAW, RECORD_TYPE_BODY, RECORD_TYPE_HEAD,
@@ -119,14 +125,13 @@ def _feature_flags(env=None):
     # Only the backends vlm_describe implements can answer a summary. With DIYKEY_VLM
     # unset we still advertise it, like the firmware; setting it to an unsupported backend
     # is an explicit override and hides the flag.
-    vlm = (env.get("DIYKEY_VLM") or "").strip().lower() in ("mlx", "transformers")
+    vlm = (env.get("DIYKEY_VLM") or "").strip().lower() in vlm_describe.RUNNERS
     return {
         "supportPoseEstimation": _feature(True),
         # Gates the Person class in Second Stage Verification: Protect builds the NVR's in-memory
-        # aiFeatureFlag.supportPersonReId from adopted AI Keys' getInfo (live 2026-10-29 on
-        # Mac B: Person unselectable until advertised, then a browser reload). Live 2026-11-07
-        # (Protect 7.3.74): turning it off hid Person again. No ReID model is needed for SSV
-        # itself; DIYKEY_PERSON_REID=0 turns it off.
+        # aiFeatureFlag.supportPersonReId from adopted AI Keys' getInfo; the UI needs a browser
+        # reload after it changes. No ReID model is needed for SSV itself;
+        # DIYKEY_PERSON_REID=0 turns it off.
         "supportPersonReId": _feature(_enabled(env, "DIYKEY_PERSON_REID")),
         "supportFaceEnhancement": _feature(_enabled(env, "DIYKEY_FACE_ENHANCE")),
         "supportRetroactiveProcessing": _feature(ram),
@@ -135,6 +140,9 @@ def _feature_flags(env=None):
         "supportFaceRecognition": _feature(_enabled(env, "DIYKEY_FACE")),
         "supportLicensePlateRecognition": _feature(_enabled(env, "DIYKEY_LPR")),
         "supportAiSummary": _feature("DIYKEY_VLM" not in env or vlm),
+        # Speech to text, despite the name: FEATURE_TYPE_CONFIG maps it to supportTts, and
+        # without it the UI hides the Speech to Text policy (IS-STT). Off unless DIYKEY_STT is set.
+        "supportTts": _feature(speech_to_text.enabled(env)),
         # Deep Understanding (Protect M/59223:106-117, M/643837:69-72: plain booleans, absent
         # reads false; supportVlm is the legacy alias, kept in sync). isDeepModeCapable
         # (M/387031:24) is what lets Protect send modelMode "deep" and, once the NVR's deepUnderstandingSettings
@@ -246,6 +254,93 @@ def _pg_password_plan(new_password):
     return cmd, sql
 
 
+# Protect reads systemMetrics every 5 minutes, so sampling more often only adds load. The
+# timeout bounds the sampler thread, never an RPC.
+PSQL_USAGE_INTERVAL = 300.0
+PSQL_USAGE_TIMEOUT = 30
+# Setup creates the extension (docker/init, diykey_pg_init.sh); the sampler also creates it
+# once, for a database set up without it.
+PSQL_EXTENSION_SQL = "CREATE EXTENSION IF NOT EXISTS pg_freespacemap;\n"
+# Not pg_database_size alone: VACUUM keeps freed pages, so it would never drop after Protect's
+# clean-up at 0.8 and Protect would keep deleting.
+PSQL_USED_BYTES_SQL = (
+    "SELECT pg_database_size(current_database()) - COALESCE((SELECT sum(f.avail) FROM pg_class c "
+    "CROSS JOIN LATERAL pg_freespace(c.oid) f WHERE c.relkind IN ('r', 't', 'm', 'i') "
+    "AND c.relpersistence <> 't'), 0);\n")
+_psql_usage_lock = threading.Lock()
+_psql_usage_state = {"value": None, "extension": False, "thread": None}
+
+
+PSQL_BUDGET_MAX = 32e9
+
+
+def _psql_budget_bytes():
+    """Protect already trims to recording retention and 1.2M rows; this only has to stop a
+    small disk from filling first."""
+    raw = os.environ.get("DIYKEY_PSQL_BUDGET_GB", "").strip()
+    if raw:
+        try:
+            return float(raw) * 1e9
+        except ValueError:
+            log.warning("DIYKEY_PSQL_BUDGET_GB=%r is not a number; using the default", raw)
+    try:
+        st = os.statvfs(STATE_DIR or config.DEFAULT_STATE_DIR)
+        return min(PSQL_BUDGET_MAX, st.f_frsize * st.f_blocks / 4)
+    except OSError:
+        return PSQL_BUDGET_MAX
+
+
+def _sample_psql_usage():
+    """Used fraction of the budget from one psql query, or None when PostgreSQL can't say."""
+    budget = _psql_budget_bytes()
+    cmd, _ = pg_access.psql_cmd("unifi-protect")
+    if cmd is None or budget <= 0:
+        return None
+    sql = ("" if _psql_usage_state["extension"] else PSQL_EXTENSION_SQL) + PSQL_USED_BYTES_SQL
+    try:
+        r = subprocess.run(cmd + ["-At"], input=sql, capture_output=True, text=True,
+                           timeout=PSQL_USAGE_TIMEOUT)
+        if r.returncode != 0:
+            log.debug("PsqlUsage: psql exited %d: %s", r.returncode, r.stderr.strip())
+            return None
+        used = int(r.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+        log.debug("PsqlUsage: %r", e)
+        return None
+    _psql_usage_state["extension"] = True
+    return round(max(0.0, min(1.0, used / budget)), 4)
+
+
+def _psql_usage_loop(stop, interval=PSQL_USAGE_INTERVAL):
+    while True:
+        value = _sample_psql_usage()
+        with _psql_usage_lock:
+            _psql_usage_state["value"] = value
+        if stop.wait(interval):
+            return
+
+
+def start_psql_usage_sampler(stop=None, interval=PSQL_USAGE_INTERVAL):
+    """Sample PsqlUsage in the background: psql can hang on a slow or missing PostgreSQL,
+    and systemMetrics is answered on the ucp4 reader thread, which also carries keepalives."""
+    with _psql_usage_lock:
+        thread = _psql_usage_state["thread"]
+        if thread is not None and thread.is_alive():
+            return thread
+        thread = threading.Thread(target=_psql_usage_loop,
+                                  args=(stop or threading.Event(), interval),
+                                  daemon=True, name="diykey-psql-usage")
+        _psql_usage_state["thread"] = thread
+        thread.start()
+        return thread
+
+
+def _psql_usage():
+    """The last sample: None before the first one and while PostgreSQL can't answer."""
+    with _psql_usage_lock:
+        return _psql_usage_state["value"]
+
+
 def _apply_pg_password(new_password):
     """Give the instance's PostgreSQL role the password Protect just rotated to, so its
     first candidate works."""
@@ -286,15 +381,13 @@ def _nl_search_reply(head, body, device_info):
     action = head.get("action")
     body = body or {}
     try:
+        if action == "NL_PARSE" and e5_embed.enabled() and e5_embed.requested(body.get("model")):
+            reply = nl_search.parse_e5(body.get("querySentence") or "")
+            log.info("NL_PARSE %r (model %s) -> e5 embed %d", body.get("querySentence"),
+                     body.get("model"), len(reply["txtEmbed"]))
+            return reply
         if action == "NL_PARSE":
             reply = nl_search.parse(body.get("querySentence") or "")
-            if e5_embed.wants(body.get("model")):
-                # Deep Understanding session search asks for e5 and rejects any other model
-                # or a non-384-d vector (M/409403 encodeSessionSearchQuery).
-                vec = e5_embed.query_embed(body.get("querySentence") or "")
-                reply["txtEmbed"] = vec or []
-                reply["model"] = e5_embed.MODEL_NAME
-                reply["dim"] = e5_embed.DIM
             log.info("NL_PARSE %r (model %s) -> tags %s types %s time %s embed %d",
                      body.get("querySentence"), body.get("model"),
                      {t["matchedWord"]: t["tags"] for t in reply["keyTags"]}, reply["objectTypes"],
@@ -313,7 +406,7 @@ def _nl_search_reply(head, body, device_info):
             return reply
     except Exception as e:  # noqa: BLE001 -- Protect waits for a reply either way
         log.warning("nl-search %s failed: %r", action, e)
-        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else {"keyTags": [], "objectTypes": []}
+        return {"imgEmbed": []} if action == "IMAGE_SEARCH" else nl_search.empty_parse_reply(body.get("querySentence") or "")
     log.warning("nl-search: unhandled action %r", action)
     return {}
 
@@ -348,7 +441,8 @@ def _nl_search_loop(fallback_host_port, device_info):
                     head, body = records[0][2], records[1][2]
                     if head.get("type") != "request" or not head.get("id"):
                         continue
-                    reply = _nl_search_reply(head, body, device_info)
+                    # IMAGE_SEARCH fetches the query image from this console.
+                    reply = _nl_search_reply(head, body, {**device_info, "console_host": host})
                     ws.send(pack_message(
                         {"id": head["id"], "type": "response", "action": head.get("action"),
                          "timestamp": int(time.time() * 1000), "error": None, "errorCode": 0},
@@ -594,14 +688,18 @@ UNKNOWN_ACTION_CODE = -95
 # Admin actions the firmware routes (ui-websocketd + syswrapper) that DIY-Key has nothing to do
 # for; Protect expects them to succeed. locate stays an ack although supportLocate is false.
 ACK_ONLY_ACTIONS = frozenset({
-    "getSupportInfo", "setInfo", "updateTimezone", "sshService", "locate",
+    "setInfo", "updateTimezone", "sshService", "locate",
     "updateLcmSettings", "setConsoleInfo", "RequestTts"})
 # Actions handled by the if/elif chains in handle_action (the ones above are acks too).
 HANDLED_ACTIONS = frozenset({
     "getInfo", "firmwareState", "updateFirmware", "networkStatus", "changeUserPassword",
     "changeAiInferAgentSettings", "diskInfo", "systemMetrics", "getTaskQueueInfo",
     "recognizeKeyFrames", "fastReverification", "enhanceImage", "enhanceImageGroup",
-    "RequestAI", "factoryReset", "restoreDefault", "reboot", "changeDescribePrompts"})
+    "RequestAI", "factoryReset", "restoreDefault", "reboot", "changeDescribePrompts",
+    "getSupportInfo", "speechToText"})
+# EPERM: a speechToText for a camera outside DIYKEY_STT_CAMERAS.
+STT_REFUSED_CODE = -1
+_stt_refused_logged = set()
 _ack_only_logged = set()
 # Tokens are single-use: send X-Token only the first time a value is seen. Module-level so a
 # factory reset can forget them (a re-adopt may legitimately reuse nothing, but stale entries
@@ -638,12 +736,92 @@ def _factory_reset(action):
             pass
 
 
+DESCRIBE_PROMPTS_MAX_BYTES = 64000  # Protect's own limit
+# Protect does not read the reply, so the code for a refused body only has to be non-zero.
+INVALID_ARGUMENT_CODE = -22
+IO_ERROR_CODE = -5  # EIO, errno-style like the codes above
+
+
+def _decode_b64_strings(value):
+    """Protect sends the prompt texts and schema base64-encoded; decoding keeps them readable."""
+    if isinstance(value, dict):
+        return {k: _decode_b64_strings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode_b64_strings(v) for v in value]
+    if isinstance(value, str) and value:
+        try:
+            text = base64.b64decode(value, validate=True).decode("utf-8")
+        except ValueError:  # binascii.Error and UnicodeDecodeError are ValueErrors
+            return value
+        if text and all(ch.isprintable() or ch in "\n\r\t" for ch in text):
+            return text
+    return value
+
+
+def _change_describe_prompts(body):
+    """Echoes Protect's own configHash: Protect resends the prompts until getInfo reports the same
+    value."""
+    body = body if isinstance(body, dict) else {}
+    prompts, config_hash = body.get("describePrompts"), body.get("configHash")
+    if prompts is None or not isinstance(config_hash, str) or not config_hash:
+        log.warning("changeDescribePrompts without describePrompts/configHash: %s",
+                    sorted(body))
+        raise ActionError(INVALID_ARGUMENT_CODE, "changeDescribePrompts: missing fields")
+    size = len(json.dumps(prompts, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    if size > DESCRIBE_PROMPTS_MAX_BYTES:
+        log.warning("changeDescribePrompts: describePrompts is %d bytes (limit %d); not stored",
+                    size, DESCRIBE_PROMPTS_MAX_BYTES)
+        raise ActionError(INVALID_ARGUMENT_CODE,
+                          f"describePrompts exceeds {DESCRIBE_PROMPTS_MAX_BYTES} bytes")
+    try:
+        config.write_describe_prompts(STATE_DIR, {
+            "configHash": config_hash, "describePrompts": prompts,
+            "decoded": _decode_b64_strings(prompts), "receivedAt": int(time.time() * 1000)})
+    except OSError as e:
+        # _consume only turns ActionError into an error reply; anything else would end the
+        # connection. The stored hash stays the old one, so Protect sends the prompts again.
+        log.warning("changeDescribePrompts: could not store the prompts: %s", e)
+        raise ActionError(IO_ERROR_CODE, "changeDescribePrompts: could not store the prompts")
+    log.info("changeDescribePrompts: stored %d bytes, configHash %s", size, config_hash)
+    return {}
+
+
+def _support_file(device_info):
+    """Raw bytes: Protect accepts only a Buffer or a string here (ensureSupportFileReply)."""
+    info = {
+        "diykey": "DIY-Key support file",
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "type": device_info.get("type"),
+        "sysid": device_info.get("sysid") or "0xa5f0",
+        "version": _fw_version(device_info),
+        "uptime": int(time.time() - PROCESS_START),
+        "adopted": config.is_adopted(STATE_DIR),
+        "featureFlags": _feature_flags(),
+        "aiMode": _ai_mode,
+        "taskQueue": task_queue_stats(),
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+    }
+    try:
+        info["systemMetrics"] = collect_system_metrics()
+    except Exception as e:  # noqa: BLE001 -- a support file must not fail on one probe
+        info["systemMetrics"] = repr(e)
+    text = config.redact(json.dumps(info, indent=2, default=str)).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        member = tarfile.TarInfo("diy-key-support.json")
+        member.size, member.mtime = len(text), int(time.time())
+        tar.addfile(member, io.BytesIO(text))
+    return buf.getvalue()
+
+
 def handle_action(head, body, device_info):
     global _ai_mode, _latest_fw
     action = head.get("action")
     log.info("<<< controller action=%r head=%s body=%s", action, head, body)
 
     if action == "getInfo":
+        desc_hash = config.read_describe_prompts(STATE_DIR).get("configHash")
         return {
             "mac": device_info["mac_nosep"],
             "type": device_info["type"],
@@ -657,8 +835,8 @@ def handle_action(head, body, device_info):
             "version": _fw_version(device_info),
             # Read live so ResetToDefaults/readopt can't leave this stale.
             "adopted": config.is_adopted(STATE_DIR),
-            "guid": device_info["guid"],
             "deviceId": device_info["device_id"],
+            "anonymousDeviceId": device_info["device_id"],
             # The console's host, not ours (used to build upload URLs).
             "connectionHost": device_info.get("console_host") or device_info["ip"],
             "poeType": "802.3bt",  # Protect sets requiredPoeType 802.3bt for an AI Key
@@ -666,11 +844,10 @@ def handle_action(head, body, device_info):
                              # Protect clamps anything but "deep" to basic (M/643837:72) and only
                              # sends deep to a capable key, so never echo "deep" we don't support.
                              "aiMode": _ai_mode if flags["supportDeepMode"] else "basic",
-                             # Protect re-sends changeDescribePrompts while this differs from
-                             # its configHash (M/796872); echo what we stored.
-                             **({"describeConfigHash": h} if (h := _describe_config_hash())
-                                else {})},
+                             **({"describeConfigHash": desc_hash} if desc_hash else {})},
         }
+    if action == "getSupportInfo":
+        return _support_file(device_info)
     if action == "firmwareState":
         _latest_fw = (body or {}).get("latestFirmwareVersion") or _latest_fw
         return {}
@@ -690,9 +867,6 @@ def handle_action(head, body, device_info):
     if action == "networkStatus":
         # Protect reads linkSpeedMbps (and ssid/rssi, wifi only).
         return {"ip": device_info["ip"], "connected": True, "linkSpeedMbps": 1000}
-    if action == "changeDescribePrompts":
-        _store_describe_prompts(body)
-        return {}
     if action == "changeUserPassword":
         _apply_pg_password((body or {}).get("passwordNew"))
         return {}
@@ -706,6 +880,8 @@ def handle_action(head, body, device_info):
             _ai_settings.update(settings)
             log.info("AI settings now %s", _ai_settings)
         return {}
+    if action == "changeDescribePrompts":
+        return _change_describe_prompts(body)
     if action == "diskInfo":
         # Protect parses storageSize as a numeric string into featureFlags.storageSize;
         # 128 makes it the UP-AI-KEY-128 variant, anything else the 256 GB OrinNX256.
@@ -717,8 +893,7 @@ def handle_action(head, body, device_info):
         # the percentage by 100). Protect's UsageChart plots 100*value on a 0-100 axis
         # (unifi-protect-ui-internal vantage.js, `y:100*e.value`), so raw percentages pin the
         # graph at the top. Keep the reply fractions and do not add an NPU entry: CPU, GPU
-        # and Memory are the graph series, while the firmware's PsqlUsage/curTops entries are
-        # not implemented here. system_stats holds the cached block average.
+        # and Memory are the graph series. system_stats holds the cached block average.
         raw = collect_system_metrics()
         ram_total = raw["ram"].get("totalKilobytes")
         ram_avail = raw["ram"].get("availableKilobytes")
@@ -731,6 +906,9 @@ def handle_action(head, body, device_info):
             {"name": "GPU", "value": round((raw["gpu"]["load"] or 0.0) / 100, 4)},
             {"name": "Memory", "value": round(ram_used, 4)},
         ]
+        psql = _psql_usage()
+        if psql is not None:
+            metrics.append({"name": "PsqlUsage", "value": psql})
         log.info("systemMetrics -> %s", metrics)
         reply = {"systemMetrics": metrics}
         ai_metrics = _ai_feature_metrics()
@@ -742,8 +920,8 @@ def handle_action(head, body, device_info):
         # ~5 s poll (Protect M/691057:234-240). UI_TASK_NUM is what this key really holds
         # (queued + running), which Protect uses to pick the least-loaded processor;
         # UI_AUTO_RAM the recognizeKeyFrames share of it, UI_MANUAL_FACE_ENHANCE the
-        # enhanceImage share (the Faces page "Enhance" button: Protect M/851272:188-206). We
-        # run no STT queue and never enhance on our own (UI_AUTO_FACE_ENHANCE).
+        # enhanceImage share (the Faces page "Enhance" button: Protect M/851272:188-206),
+        # UI_AUTO_STT the speechToText share. We never enhance on our own (UI_AUTO_FACE_ENHANCE).
         stats = task_queue_stats()
         return {
             "UI_AUDIO_RAM": 0,
@@ -759,7 +937,7 @@ def handle_action(head, body, device_info):
             # RequestAI summary threads, counted in _fast_lane while in flight.
             "UI_TASK_FAST_LANE": _fast_lane_count(),
             "UI_AUTO_RAM": stats.get("queued_ram", 0) + stats.get("running_ram", 0),
-            "UI_AUTO_STT": 0,
+            "UI_AUTO_STT": stats.get("queued_stt", 0) + stats.get("running_stt", 0),
             "UI_MANUAL_FACE_ENHANCE": (stats.get("queued_enhance", 0)
                                        + stats.get("running_enhance", 0)),
             "UI_TASK_NUM": stats["queued"] + stats["running"],
@@ -800,10 +978,11 @@ def handle_action(head, body, device_info):
                      group="enhance")
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             DESCRIBE_URI):
-        # Deep-mode describe (M/851272:218-255, timeoutMs 30 s): runs on the shared worker
+        # Deep-mode describe (Protect 7.3.74): runs on the shared worker
         # pool; in deep mode RAM is off (M/851272:119) so that queue holds only these.
         _submit_task("describe", _handle_describe,
-                     (device_info["console_host"], device_info["mac_nosep"], body))
+                     (device_info["console_host"], device_info["mac_nosep"], body,
+                      _fw_version(device_info), time.monotonic()))
     elif action == "RequestAI" and str((body or {}).get("targetUri") or "").endswith(
             EMBED_URI):
         _submit_task("generateEmbeddings", _handle_generate_embeddings,
@@ -836,13 +1015,11 @@ def handle_action(head, body, device_info):
         _submit_task("RequestAI", _post_request_ai_result,
                      (device_info["console_host"], device_info["mac_nosep"], body))
     elif action == "reboot":
-        _request_restart("reboot RPC", (device_info or {}).get("ws"))
+        # Leave the socket open: Protect waits for this reply, and the delayed exit closes it.
+        _request_restart("reboot RPC")
         return {}
     elif action == "speechToText":
-        # The real key has an STT model; this build does not. An empty ack would tell
-        # Protect the transcript is coming, so fail the request instead.
-        log.warning("speechToText is not implemented on this build")
-        raise ActionError(UNKNOWN_ACTION_CODE, "speechToText is not supported")
+        _accept_speech_to_text(device_info, body or {})
     elif action in ("factoryReset", "restoreDefault"):
         _factory_reset(action)
     elif action in ACK_ONLY_ACTIONS:
@@ -859,6 +1036,71 @@ def handle_action(head, body, device_info):
         log.warning("Unknown action: %r (replying errorCode %d)", action, UNKNOWN_ACTION_CODE)
         raise ActionError(UNKNOWN_ACTION_CODE, f"Unknown action: {action}")
     return {}
+
+
+def _accept_speech_to_text(device_info, body):
+    """Queue a speechToText task, or raise ActionError. An ack tells Protect the transcript is
+    coming, so without STT, or for a camera outside DIYKEY_STT_CAMERAS, the request fails."""
+    if not speech_to_text.enabled():
+        log.warning("speechToText refused: DIYKEY_STT is off")
+        raise ActionError(UNKNOWN_ACTION_CODE, "speechToText is not supported")
+    camera = str(body.get("camera") or "")
+    if not speech_to_text.camera_allowed(camera):
+        if camera not in _stt_refused_logged:
+            _stt_refused_logged.add(camera)
+            log.warning("speechToText refused for camera %s: not in DIYKEY_STT_CAMERAS", camera)
+        raise ActionError(STT_REFUSED_CODE, "speechToText is not enabled for this camera")
+    _submit_task("speechToText", _handle_speech_to_text,
+                 (device_info["console_host"], device_info["mac_nosep"], body), group="stt")
+
+
+def _handle_speech_to_text(console_host, mac_nosep, body):
+    """Fetch the audio-only export (reqUrl), transcribe it and POST {camera, event, stt} to
+    resUrl (/internal/aiprocessors/speech-to-text, IS-STT). Nothing is posted when a step
+    fails: Protect then fails the task at its timeout instead of storing an empty transcript."""
+    camera, event = body.get("camera"), body.get("event")
+    req_url, res_url = body.get("reqUrl"), body.get("resUrl")
+    try:
+        start, end = int(body["start"]), int(body["end"])
+    except (KeyError, TypeError, ValueError):
+        start = end = None
+    if not (camera and event and req_url and res_url and STATE_DIR) or start is None:
+        log.warning("speechToText without camera/event/start/end/reqUrl/resUrl (or state dir)"
+                    ": %s", {k: body.get(k) for k in ("camera", "event", "start", "end")})
+        return
+    stt_dir = os.path.join(STATE_DIR, "clips", "stt")
+    hdr, cert = _callback_headers(mac_nosep), (CERT_PATH, KEY_PATH)
+    t0 = time.monotonic()
+    clip = clip_fetch.fetch_clip(clip_fetch.mp4_url(console_host, CONSOLE_INTERNAL_API_PORT,
+                                                    req_url), hdr, cert, stt_dir, event)
+    fetch_ms = int((time.monotonic() - t0) * 1000)
+    if not clip:
+        log.warning("speechToText event=%s: no audio export; nothing posted", event)
+        return
+    try:
+        stt, timing = speech_to_text.transcript(clip, start, end,
+                                                clip_fetch.real_start(clip, start))
+    except Exception as e:  # noqa: BLE001 -- ffmpeg, the server or its reply
+        log.warning("speechToText event=%s failed: %r; nothing posted", event, e)
+        return
+    finally:
+        for path in (clip, clip + ".start"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    # An empty list stores no rows and leaves the event's metadata alone, but completes the
+    # task (saveSpeechToText); the route accepts it (z.array, no minimum).
+    out = {"camera": camera, "event": event, "stt": stt}
+    url = _abs_url(console_host, res_url)
+    summary = (f"speechToText event={event} camera={camera}: {len(stt)} segments, "
+               f"{sum(len(e['text']) for e in stt)} chars, fetch={fetch_ms} ms "
+               f"wav={timing['wav']} ms stt={timing['stt']} ms")
+    try:
+        resp = requests.post(url, headers=hdr, json=out, cert=cert, verify=False, timeout=15)
+        log.info("%s; POST -> %s: %s", summary, resp.status_code, resp.text[:100])
+    except requests.RequestException as e:
+        log.warning("%s; POST %s failed: %r", summary, url, e)
 
 
 def _second_verifier_result(params: dict) -> dict:
@@ -878,7 +1120,9 @@ def _second_verifier_result(params: dict) -> dict:
             "detectedAs": object_type,
             "modelRunStatus": "skipped",
             "iouScore": None,
-            "detectionConfidence": 0.0,
+            # Protect overwrites the detection's confidence with this (saveReverification,
+            # Protect 7.3.74).
+            "detectionConfidence": round(float(roi.get("confidence") or 0) / 100, 3),
             "detectionConfidenceList": [],
         })
     return {
@@ -905,9 +1149,9 @@ VERIFY_PAD_MS = 2000
 
 
 def _verify_window(req_url, moments, pad_ms=VERIFY_PAD_MS):
-    """(reqUrl, start ms) for the verification clip. Live 2026-11-08 13:48: the export had
-    start == end, so ffmpeg found no frame at the thumbnail (4.750 s past the clip). When the
-    export doesn't cover every thumbnail, ask for the thumbnails +- pad_ms instead."""
+    """(reqUrl, start ms) for the verification clip. Protect's export can have start == end
+    (one thumbnail), which leaves no frame to grab, so an export that doesn't cover every
+    thumbnail is replaced by the thumbnails +- pad_ms."""
     parts = urlsplit(req_url)
     query = dict(parse_qsl(parts.query))
     start, end = query.get("start", ""), query.get("end", "")
@@ -994,9 +1238,14 @@ def _post_request_ai_result(console_host, mac_nosep, task_body):
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=response_body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:2000])
+        rows = result.get("verificationResults") if isinstance(result, dict) else None
+        log.info("RequestAI %s %s: POST %s -> %s: %s (body keys=%s, rows=%s)", model_name,
+                 _result_ids(res_url, params.get("event")), url, resp.status_code,
+                 resp.text[:2000], sorted(response_body),
+                 len(rows) if isinstance(rows, list) else "-")
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("RequestAI %s %s: POST %s failed: %r", model_name,
+                    _result_ids(res_url, params.get("event")), url, e)
 
 
 def _handle_fast_reverification(console_host, mac_nosep, body):
@@ -1066,9 +1315,11 @@ def _handle_fast_reverification(console_host, mac_nosep, body):
     try:
         resp = requests.post(url, headers=headers, files=files, cert=cert, verify=False,
                              timeout=30)
-        log.info("POST %s [reverification] -> %s: %s", url, resp.status_code, resp.text[:500])
+        log.info("fastReverification %s: POST %s [reverification] -> %s: %s",
+                 _result_ids(res_url, event_id), url, resp.status_code, resp.text[:500])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("fastReverification %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
 
 
 _tagger = None
@@ -1078,8 +1329,8 @@ _tagger_warned = False
 
 def _footprint_mb():
     """This process's memory in MB as Activity Monitor counts it (macOS phys_footprint, which
-    includes compressed and swapped pages), or None. Live 2026-11-10 15:57: Mac A's main
-    process was 13 GB footprint but 2 MB RSS on a swapping 16 GB Mac, so RSS hides it."""
+    includes compressed and swapped pages), or None. RSS hides a process that has been
+    swapped out."""
     try:
         if sys.platform == "darwin":
             import ctypes
@@ -1129,8 +1380,14 @@ def _warm_models():
         # The not-an-animal labels: ~90 text encodings, otherwise paid by the first animal crop.
         _warm_one("CLIP labels", lambda: clip_embed.label_matrix(
             ram_tagger.ANIMAL_LABELS + ram_tagger.NOT_ANIMAL))
+    if e5_embed.enabled():
+        _warm_one("e5", lambda: e5_embed.query_embed("warm up"))
+    if rerank_server.enabled():
+        _warm_one("rerank", rerank_server.warm_up)
     if vlm_describe.enabled():
         _warm_one("VLM", lambda: vlm_describe.describe(blank))
+    if speech_to_text.enabled():
+        _warm_one("STT", speech_to_text.warm_up)
     if reid_model.enabled():
         _warm_one("re-ID", lambda: reid_model.embed(blank))
     if _enabled(os.environ, "DIYKEY_FACE"):
@@ -1140,6 +1397,8 @@ def _warm_models():
                   lambda: face_enhance.enhance(cv2.imencode(".jpg", blank)[1].tobytes()))
     if _enabled(os.environ, "DIYKEY_LPR") and lpr.lpr_available():
         _warm_one("LPR", lambda: lpr._alpr_reader(blank))
+    if package_detect.enabled():
+        _warm_one("package", package_detect.warm_up)
     _warm_ram_plus()
 
 
@@ -1311,6 +1570,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
     result = None
     parts, images, frames = {}, {}, {}
     scene = None
+    delivery = package_detect.Delivery()
     req_url = body.get("reqUrl")
     if body.get("ramType") in ("image", "multipleImages") and STATE_DIR:
         # Retroactive processing (and image RAM): cropped JPEGs by imageId, no clip.
@@ -1356,16 +1616,23 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                 timer.mark("scene")
                 ram_tagger.prof_reset()
                 try:
+                    delivery = package_detect.observe(STATE_DIR, camera_id, event_id, ram_frames,
+                                                      _package_blockers(body), tagger)
                     # Only Protect's key moments/thumbnails: a keyMomentsTags row per extra
                     # face/plate grab would be a key moment Protect never asked about.
                     result = ram_tagger.build_result(
                         tagger, camera_id, event_id, ram_frames,
                         pre_ms=(time.monotonic() - t0) * 1000,
-                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"))
+                        objects=_video_objects(body, frames), roi_meta=body.get("roiMeta"),
+                        packages=delivery.packages)
                     result = scene_memory.filter_result(result, scene)
                     log.info("event %s: %s", event_id, result["description"])
+                    _merge_images(images, package_detect.images(delivery.packages), "package",
+                                  event_id)
                 except Exception as e:  # noqa: BLE001
                     log.warning("RAM tagging failed for event %s: %r", event_id, e)
+                    delivery.release()
+                    delivery = package_detect.Delivery()
                 timer.mark("tags")
                 timer.detail = ram_tagger.prof_format(ram_tagger.prof_take())
             if metas:
@@ -1373,8 +1640,13 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                               face_meta=face_meta)
                 timer.mark("face")
         clip_fetch.prune(clips_dir)
-    _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id, event_id,
-                           result, parts=parts or None, images=images or None)
+    accepted = _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id,
+                                      event_id, result, parts=parts or None,
+                                      images=images or None)
+    if accepted and result:
+        delivery.commit()
+    else:
+        delivery.release()  # a package Protect never got is sent at a later event
     timer.mark("post")
     if body.get("postVLM") and vlm_describe.enabled():
         if _truthy(os.environ.get("DIYKEY_VLM_QUEUE", "1")):
@@ -1411,14 +1683,11 @@ def _wanted_metas(body):
     boxes) is passed separately as face_meta (see _handle_recognize)."""
     metas = {}
     derived = _roi_derived_metas(body)
-    # Live 2026-11-07, Protect 7.3.74: Settings > Intelligence > "Legacy Camera Enhancement"
-    # (face + plates for older cameras) was ON for All cameras with the Face Recognition
-    # legal permission ticked, yet changeAiInferAgentSettings kept sending
-    # enableFaceRecognize False (flipped from True at 21:01:36 while that card was edited;
-    # re-sent False 21:05:30, 21:10:47). Tasks for those cameras arrive with ramType
-    # 'videoWithRecognition' (21:04, doorbell 00000000): Protect already chose them for
-    # recognition, so the per-processor flags are not consulted there. Other ramTypes keep
-    # the 7.3.70 gates (explicit metas + enable flags).
+    # Protect 7.3.74: with "Legacy Camera Enhancement" on, changeAiInferAgentSettings can
+    # still send enableFaceRecognize False, but those cameras' tasks arrive with ramType
+    # 'videoWithRecognition': Protect already chose them for recognition, so the
+    # per-processor flags are not consulted there. Other ramTypes keep the 7.3.70 gates
+    # (explicit metas + enable flags).
     legacy = body.get("ramType") == "videoWithRecognition"
     if _enabled(os.environ, "DIYKEY_FACE") and (
             legacy or ai_setting_enabled("enableFaceRecognize")):
@@ -1479,8 +1748,9 @@ def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
 
 def _merge_images(images, new, source, event_id):
     """Add `new` JPEGs ({key: bytes}) to `images` without replacing one already there: the
-    multipart field is the snapshot trackerID, and face (+100000) / plate (+200000) ids are
-    offset to stay clear of RAM's tracker ids, so a collision means an id scheme broke."""
+    multipart field is the snapshot trackerID, and face (+100000), plate (+200000) and package
+    (+300000) ids are offset to stay clear of RAM's tracker ids, so a collision means an id
+    scheme broke."""
     for key, jpeg in (new or {}).items():
         key = str(key)
         if key in images:
@@ -1521,9 +1791,9 @@ def _vlm_frame(body, frames):
 
 # What triggered the event, for the auto summary. The firmware's auto summary gets no object
 # type, box or history (fw 2.2.8 ui-vlm-agent app.py: one fixed prompt, one frame); Protect's Deep
-# Understanding is the precedent for describing a crop of one object. Live 2026-11-08 Camera A:
-# passing cars were summarised as "Red car parked in driveway" from the whole frame.
-VLM_CROP_SCALE = 3.0  # Camera A's boxes land about 1 s off fast cars, so a tight crop misses them
+# Understanding is the precedent for describing a crop of one object. From the whole frame a
+# VLM describes passing cars as parked.
+VLM_CROP_SCALE = 3.0  # boxes can land about 1 s off fast cars, so a tight crop misses them
 VLM_EDGE_MARGIN = 20      # on 0..1000: a box this close to the frame edge is cut off or too near
 VLM_EDGE_VEHICLE_SCALE = 1.5  # see _vlm_event_crop
 _VLM_KIND = {"person": "person", "vehicle": "vehicle", "car": "vehicle", "truck": "vehicle",
@@ -1564,6 +1834,32 @@ def _event_triggers(body):
     return []
 
 
+def _package_blockers(body):
+    """[{ts, coord}] person and vehicle boxes Protect sent with the task (thumbnailMeta, roiMeta,
+    personMeta, vehicleMeta), ts as wall-clock ms: a box inside one of them is being carried."""
+    out = []
+    metas = {k: _flatten_meta(body.get(k)) for k in ("personMeta", "vehicleMeta")}
+    meta_start = _meta_start_ms(metas, int(body.get("start") or 0))
+    for key in ("thumbnailMeta", "roiMeta", "personMeta", "vehicleMeta"):
+        entries = metas.get(key) or _flatten_meta(body.get(key))
+        for entry in entries:
+            roi = entry["roi"]
+            coord = _valid_coord(roi.get("coord"))
+            otype = roi.get("objectType") or (roi.get("attributes") or {}).get("objectType")
+            kind = ram_tagger.normalise_object_type(otype) or (
+                "person" if key == "personMeta" else "vehicle" if key == "vehicleMeta" else "")
+            if not coord or kind not in ("person", "vehicle"):
+                continue
+            try:
+                ts = int(float(entry["ts"]))
+            except (TypeError, ValueError):
+                continue
+            if key in metas:
+                ts = _meta_wall_ms(ts, meta_start)
+            out.append({"ts": ts, "coord": coord})
+    return out
+
+
 def _vlm_box_at_edge(coord):
     x, y, w, h = coord
     return (x < VLM_EDGE_MARGIN or y < VLM_EDGE_MARGIN or x + w > 1000 - VLM_EDGE_MARGIN
@@ -1582,10 +1878,8 @@ def _vlm_event_crop(img, coord, object_type=None):
     """The box expanded to VLM_CROP_SCALE times its size about its centre, clamped to the frame
     and below the timestamp band the whole-frame path crops off; None if nothing is left.
 
-    A vehicle box at the frame edge gets VLM_EDGE_VEHICLE_SCALE and keeps the band. Live
-    2026-11-09 07:49 Camera A: a garbage truck at the top left, box [0, 8, 212, 201]; the 3x crop
-    took in the parked red car and the band cut the truck in half, and the summary said "A red
-    car driving down the road"."""
+    A vehicle box at the frame edge gets VLM_EDGE_VEHICLE_SCALE and keeps the band: the 3x crop
+    would take in its neighbours and the band could cut it in half."""
     h, w = img.shape[:2]
     edge_vehicle = _VLM_KIND.get(object_type) == "vehicle" and _vlm_box_at_edge(coord)
     scale = VLM_EDGE_VEHICLE_SCALE if edge_vehicle else VLM_CROP_SCALE
@@ -1655,6 +1949,13 @@ def _abs_url(console_host, url):
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{url}"
 
 
+def _result_ids(res_url=None, event=None):
+    """'task=<id> event=<id>' for a result POST log line, '-' for what is not known."""
+    # Of Protect's result routes only descriptions/:taskId and embeddings/:taskId name the task.
+    m = re.search(r"/(?:descriptions|embeddings)/([^/?#]+)", str(res_url or ""))
+    return f"task={m.group(1) if m else '-'} event={event or '-'}"
+
+
 def _handle_enhance_image(console_host, mac_nosep, body):
     """enhanceImage: fetch reqUrl (the face JPEG), enhance it, upload to resUrl.
 
@@ -1680,7 +1981,8 @@ def _handle_enhance_image(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObject": (None, str(obj), "text/plain"),
     }
-    _post_enhanced("enhanceImage", obj, console_host, mac_nosep, res_url, files, original, jpeg)
+    _post_enhanced("enhanceImage", f"object={obj}", console_host, mac_nosep, res_url, files,
+                   original, jpeg)
 
 
 def _fetch_and_enhance(console_host, mac_nosep, req_url, name):
@@ -1707,11 +2009,11 @@ def _post_enhanced(kind, ident, console_host, mac_nosep, res_url, files, origina
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("%s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, ident,
-                 "enhanced" if jpeg is not original else "original", len(original), len(jpeg),
-                 url, resp.status_code, resp.text[:300])
+        log.info("%s %s %s (%s, %d -> %d bytes): POST %s -> %s: %s", kind, _result_ids(res_url),
+                 ident, "enhanced" if jpeg is not original else "original", len(original),
+                 len(jpeg), url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("%s POST %s failed: %r", kind, url, e)
+        log.warning("%s %s: POST %s failed: %r", kind, _result_ids(res_url), url, e)
 
 
 def _handle_enhance_image_group(console_host, mac_nosep, body):
@@ -1744,8 +2046,8 @@ def _handle_enhance_image_group(console_host, mac_nosep, body):
         "type": (None, "face", "text/plain"),
         "smartDetectObjectGroup": (None, str(group), "text/plain"),
     }
-    _post_enhanced("enhanceImageGroup", group, console_host, mac_nosep, res_url, files,
-                   original, jpeg)
+    _post_enhanced("enhanceImageGroup", f"group={group}", console_host, mac_nosep, res_url,
+                   files, original, jpeg)
 
 
 # Deep Understanding targets (Protect M/851272:196-255).
@@ -1757,152 +2059,201 @@ SEARCH_RERANK_URI = ":7445/search-reranking"
 DESCRIBE_MODEL = "diykey-vlm"
 PPE_MODEL = "ppe_mlabel"
 
-# Protect's describe prompts (changeDescribePrompts, M/796872 syncDescribePrompts): keyed by
-# describeComboKey ("person", "face", "face+person", "vehicle", "animal"); systemPrompt,
-# userPrompt and describeSchema arrive base64. Deep-mode describe answers them with the VLM on
-# the frame's main object when DIYKEY_DESCRIBE_ATTRS is on (off by default: a 1B VLM's JSON
-# is unproven live), adding Protect's VLM-only attributes (carry, mobility, ageRange,
-# bodyStyle, vehicleBrand/Model/Year/Use, animal breed/size/collar, ...).
-DESCRIBE_PROMPTS_FILE = "describe_prompts.json"
-_describe_prompts = None        # {"configHash": str, "prompts": {comboKey: {...decoded}}}
-# Main object first: a person frame uses the person prompt (schema person+face).
+# Protect's describe prompts (changeDescribePrompts) are keyed by describeComboKey and arrive
+# base64. DIYKEY_DESCRIBE_ATTRS (off: a small VLM's JSON is unproven) runs the prompt for the
+# session's main object for Protect's VLM-only attributes (carry, ageRange, vehicleBrand, ...).
+# Without an objectType in the request, the frame's first family in this order.
 _ATTR_FAMILIES = ("person", "vehicle", "animal")
+# The detector has no face class; a face is found inside its person's box.
+_BOX_FAMILY = {"face": "person"}
+# Prompt keys to try per main object, first found wins: a face session uses its person's
+# prompt when Protect sent no face one.
+_PROMPT_KEYS = {"face": ("face", "face+person", "person")}
 
 
-def _b64text(value):
-    import base64
-    try:
-        return base64.b64decode(value).decode("utf-8") if value else ""
-    except (ValueError, UnicodeDecodeError):
-        return ""
+def _attribute_prompt(prompts, fam):
+    """The stored prompt config for main object ``fam``, or None without a usable one."""
+    for key in _PROMPT_KEYS.get(fam, (fam,)):
+        cfg = prompts.get(key)
+        if isinstance(cfg, dict) and cfg.get("systemPrompt") and cfg.get("userPrompt"):
+            return cfg
+    return None
 
 
-def _store_describe_prompts(body):
-    """Decode and persist a changeDescribePrompts body."""
-    global _describe_prompts
-    body = body or {}
-    prompts = {}
-    for key, cfg in (body.get("describePrompts") or {}).items():
-        if not isinstance(cfg, dict):
-            continue
-        entry = {k: v for k, v in cfg.items()
-                 if k not in ("systemPrompt", "userPrompt", "describeSchema")}
-        entry["systemPrompt"] = _b64text(cfg.get("systemPrompt"))
-        entry["userPrompt"] = _b64text(cfg.get("userPrompt"))
-        entry["describeSchema"] = _b64text(cfg.get("describeSchema"))
-        prompts[str(key)] = entry
-    _describe_prompts = {"configHash": str(body.get("configHash") or ""), "prompts": prompts}
-    log.info("changeDescribePrompts: %d prompt(s) %s, configHash %s", len(prompts),
-             sorted(prompts), _describe_prompts["configHash"])
-    if STATE_DIR:
-        try:
-            with open(os.path.join(STATE_DIR, DESCRIBE_PROMPTS_FILE), "w") as f:
-                json.dump(_describe_prompts, f)
-        except OSError as e:
-            log.warning("changeDescribePrompts: could not save: %r", e)
-
-
-def _load_describe_prompts():
-    global _describe_prompts
-    if _describe_prompts is None and STATE_DIR:
-        try:
-            with open(os.path.join(STATE_DIR, DESCRIBE_PROMPTS_FILE)) as f:
-                _describe_prompts = json.load(f)
-        except (OSError, ValueError):
-            _describe_prompts = {}
-    return _describe_prompts or {}
+def _describe_prompt_configs():
+    """Stored describe prompts, decoded, keyed by describeComboKey ({} before any arrive)."""
+    record = config.read_describe_prompts(STATE_DIR)
+    # "prompts" is the file's other layout (decoded prompts only). Protect won't resend while
+    # the stored hash matches, so it has to stay readable.
+    prompts = record.get("decoded") or record.get("prompts")
+    return prompts if isinstance(prompts, dict) else {}
 
 
 def _clear_describe_prompts():
-    global _describe_prompts
-    _describe_prompts = {}
-    if STATE_DIR:
-        try:
-            os.remove(os.path.join(STATE_DIR, DESCRIBE_PROMPTS_FILE))
-        except OSError:
-            pass
+    try:
+        os.remove(config.describe_prompts_path(STATE_DIR))
+    except OSError:
+        pass
 
 
-def _describe_config_hash():
-    return _load_describe_prompts().get("configHash") or None
+def _attribute_labels(tagger, img, main_object=None, box=None, deadline=None):
+    """VLM key:value labels for the session's main object with Protect's prompt for its type,
+    or [] (off, no prompt, nothing detected, VLM failure, too little time left).
 
-
-def _attribute_labels(tagger, img):
-    """VLM key:value labels for the frame's main object with Protect's prompt for its type,
-    or [] (off, no prompt, nothing detected, VLM failure)."""
+    main_object: _describe_main_object of the request, or None to take the frame's first
+    family. box: that object's pixel box (x, y, w, h) from the request; without it, the
+    largest detector box of the family. deadline: time.monotonic() by which the VLM must
+    have answered."""
     if not _truthy(os.environ.get("DIYKEY_DESCRIBE_ATTRS")):
         return []
-    prompts = _load_describe_prompts().get("prompts") or {}
-    if not prompts or tagger is None:
+    prompts = _describe_prompt_configs()
+    if not prompts:
+        return []
+    fam = main_object
+    if box is None:
+        if tagger is None:
+            return []
+        best = {}
+        for label, _score, (x, y, bw, bh) in tagger.detect(img):
+            f = next((f for f, members in ram_tagger.FAMILY.items() if label in members), None)
+            if f and bw * bh > best.get(f, (0, None))[0]:
+                best[f] = (bw * bh, (x, y, bw, bh))
+        if fam is None:
+            fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
+        box = best.get(_BOX_FAMILY.get(fam, fam), (0, None))[1]
+    cfg = _attribute_prompt(prompts, fam) if fam else None
+    if box is None or cfg is None:
         return []
     h, w = img.shape[:2]
-    best = {}
-    for label, _score, (x, y, bw, bh) in tagger.detect(img):
-        fam = next((f for f, members in ram_tagger.FAMILY.items() if label in members), None)
-        if fam and bw * bh > best.get(fam, (0, None))[0]:
-            best[fam] = (bw * bh, (x, y, bw, bh))
-    fam = next((f for f in _ATTR_FAMILIES if f in best and f in prompts), None)
-    if fam is None:
-        return []
-    cfg = prompts[fam]
-    if not cfg.get("systemPrompt") or not cfg.get("userPrompt"):
-        return []
-    x, y, bw, bh = best[fam][1]
+    x, y, bw, bh = box
     margin = float(cfg.get("bboxMargin") or 0)
     mx, my = (bw * margin, bh * margin) if margin < 1 else (margin, margin)
     x0, y0 = max(0, int(x - mx)), max(0, int(y - my))
     x1, y1 = min(w, int(x + bw + mx)), min(h, int(y + bh + my))
     if x1 - x0 < 8 or y1 - y0 < 8:
         return []
-    labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"])
+    kwargs = {"kind": fam}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left < DESCRIBE_MIN_CALL_S:
+            log.info("describe attributes (%s) skipped: %.1f s left for the description",
+                     fam, left)
+            return []
+        kwargs["timeout"] = left
+    labels = vlm_describe.attributes(img[y0:y1, x0:x1], cfg["systemPrompt"], cfg["userPrompt"],
+                                     **kwargs)
     log.info("describe attributes (%s): %s", fam, labels)
     return labels
 
 
-def _describe_frame(console_host, mac_nosep, payload):
-    """The BGR still a describe task is about: the middle object of the first video that
-    yields a frame (Protect sends `videos` [{reqUrl, objects:[{ts, coord, ...}]}] from the
-    close pass and `images` [{reqUrl, thumbnailId}] from the open pass, M/851272:222-247;
-    reqUrl's start/end are epoch ms like every export), else the first fetched image."""
+def _request_box(coord, img):
+    """The pixel box (x, y, w, h) of a request coord [x, y, w, h] (top-left, 0..1000 of the
+    frame), or None when coord is not one."""
+    try:
+        x, y, bw, bh = (float(v) for v in coord[:4])
+    except (TypeError, ValueError):
+        return None
+    if bw <= 0 or bh <= 0:
+        return None
+    h, w = img.shape[:2]
+    return x * w / 1000, y * h / 1000, bw * w / 1000, bh * h / 1000
+
+
+def _dict_entries(items):
+    """The dict entries of a request list; a null or malformed entry is skipped."""
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def _as_int(value):
+    """``value`` as an int (epoch ms), or None when it is not a number."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _describe_frame(console_host, mac_nosep, payload, main_object=None):
+    """(img, coord): the BGR still a describe task is about, or None, and the main object's
+    box in it when the request gives one. The still is the middle main_object entry (any
+    object's when none is of that type) of the first video that yields a frame (Protect sends
+    `videos` [{reqUrl, objects:[{ts, coord, objectType, objectId}]}] from the close pass and
+    `images` [{reqUrl, thumbnailId, objectId, objectType}] from the open pass,
+    composeDescribeCalls, Protect 7.3.74; reqUrl's start/end are epoch ms like every export),
+    else the first fetched image of the main object (any image when none is; no coord).
+    Entries that are not objects, and objects without a numeric ts, are skipped."""
     import cv2
     clips_dir = os.path.join(STATE_DIR, "clips")
     hdr, cert = _callback_headers(mac_nosep), (CERT_PATH, KEY_PATH)
     tag = re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("event") or "describe"))
-    img = None
-    for i, video in enumerate(payload.get("videos") or []):
+    img, coord = None, None
+    for i, video in enumerate(_dict_entries(payload.get("videos"))):
         req = video.get("reqUrl")
-        objs = sorted((o for o in video.get("objects") or [] if o.get("ts") is not None),
-                      key=lambda o: o["ts"])
-        start = dict(parse_qsl(urlsplit(req or "").query)).get("start")
-        if not req or not objs or not start:
+        if not isinstance(req, str):
+            continue
+        objs = sorted((o for o in _dict_entries(video.get("objects"))
+                       if _as_int(o.get("ts")) is not None), key=lambda o: _as_int(o["ts"]))
+        mine = [o for o in objs if main_object
+                and ram_tagger.normalise_object_type(o.get("objectType")) == main_object]
+        objs = mine or objs
+        start = _as_int(dict(parse_qsl(urlsplit(req).query)).get("start"))
+        if not objs or start is None:
             continue
         clip = clip_fetch.fetch_clip(clip_fetch.mp4_url(console_host, CONSOLE_INTERNAL_API_PORT,
                                                         req), hdr, cert, clips_dir,
                                      f"{tag}-describe{i}")
         if not clip:
             continue
-        moment = int(objs[len(objs) // 2]["ts"])
-        frames = clip_fetch.extract_frames(clip, int(start), [moment])
+        obj = objs[len(objs) // 2]
+        moment = _as_int(obj["ts"])
+        frames = clip_fetch.extract_frames(clip, start, [moment])
         img = cv2.imread(frames[moment]) if moment in frames else None
         if img is not None:
+            coord = obj.get("coord") if mine else None
             break
     if img is None:
-        for i, image in enumerate(payload.get("images") or []):
+        images = list(enumerate(_dict_entries(payload.get("images"))))
+        mine = [(i, im) for i, im in images if main_object
+                and ram_tagger.normalise_object_type(im.get("objectType")) == main_object]
+        for i, image in mine or images:
             req = image.get("reqUrl")
             path = os.path.join(clips_dir, "describe", f"{tag}-{i}.jpg")
-            if req and clip_fetch.fetch_image(_abs_url(console_host, req), hdr, cert, path):
+            if (isinstance(req, str) and req
+                    and clip_fetch.fetch_image(_abs_url(console_host, req), hdr, cert, path)):
                 img = cv2.imread(path)
                 if img is not None:
                     break
     clip_fetch.prune(clips_dir)
-    return img
+    return img, coord
 
 
-def _describe_labels(img):
+# Protect labels a session by its main object, ranked person > face > vehicle > animal
+# (pickPrimaryRepresentative, Protect 7.3.74).
+_MAIN_OBJECT_RANK = ("person", "face", "vehicle", "animal")
+
+
+def _describe_main_object(payload):
+    """The family Protect ranks first among the describe request's objects (videos[].objects[],
+    images[]), or None when none carries an objectType."""
+    entries = [o for video in _dict_entries(payload.get("videos"))
+               for o in _dict_entries(video.get("objects"))]
+    entries += _dict_entries(payload.get("images"))
+    types = {ram_tagger.normalise_object_type(o.get("objectType")) for o in entries}
+    return next((t for t in _MAIN_OBJECT_RANK if t in types), None)
+
+
+def _describe_labels(img, main_object=None, box=None):
     """Protect key:value attribute labels (gender:male, upperClothingColor:red,
     vehicleType:car, species:dog, ...) from the frame's ram_tagger tags when DIYKEY_RAM_MODEL
     loads, else None. Bare tags are not sent: sanitizeSessionLabels drops any label without
-    a known "key:" (M/594367:333; see ram_tagger.describe_labels)."""
+    a known "key:" (see ram_tagger.describe_labels).
+
+    main_object: _describe_main_object of the request. When given, only labels of its family
+    are kept (ram_tagger.main_family_labels). A color: label (from the vehicle's own crop) is
+    added only when that is a vehicle; with None, when the frame's tags have a vehicle and no
+    person. box: the vehicle's pixel box from the request, the same crop the attribute prompt
+    gets; else the largest detector box."""
     tagger = _get_tagger()
     if not tagger:
         return None
@@ -1911,63 +2262,166 @@ def _describe_labels(img):
         families = {ram_tagger.normalise_object_type(t) for t in tags}
         families |= {fam for fam, members in ram_tagger.FAMILY.items()
                      if any(t in members for t in tags)}
-        labels = ram_tagger.describe_labels(tags, families)
+        requested = main_object
+        if main_object is None:
+            main_object = next((f for f in _MAIN_OBJECT_RANK if f in families), None)
+        # [] rather than None: the frame's tags must not give the colour either.
+        objects = (ram_tagger.vehicle_crop_objects(tagger, img, box)
+                   if main_object == "vehicle" else [])
+        labels = ram_tagger.main_family_labels(
+            ram_tagger.describe_labels(tags, families, objects), requested)
     except Exception as e:  # noqa: BLE001 -- labels are optional
         log.warning("describe: tagging failed: %r", e)
         return None
     return labels or None
 
 
-def _handle_describe(console_host, mac_nosep, task_body):
+# Namespaces with one value per object. The VLM answers them from the main object's crop, the
+# tagger from the whole frame, so the VLM's value wins. Lower-case: keys are compared so.
+_SINGLE_VALUED_NAMESPACES = {"gender", "vehicletype", "species"}
+
+
+def _merge_describe_labels(tag_labels, attrs, main_object=None):
+    """The VLM's attribute labels first, then the tagger's not already there. A tagger color:
+    comes from the vehicle's own crop and replaces every VLM color:, so the session keeps one
+    colour. With the request's main_object, a VLM value for a _SINGLE_VALUED_NAMESPACES key
+    drops the tagger's other values of it."""
+    def key(label):
+        return label.partition(":")[0].strip().lower()
+
+    tag_labels, attrs = tag_labels or [], attrs or []
+    if any(key(x) == "color" for x in tag_labels):
+        attrs = [x for x in attrs if key(x) != "color"]
+    if main_object:
+        answered = {key(x) for x in attrs} & _SINGLE_VALUED_NAMESPACES
+        tag_labels = [x for x in tag_labels if key(x) not in answered]
+    return attrs + [x for x in tag_labels if x not in attrs]
+
+
+def _describe_failed(payload, reason):
+    ids = [im.get("objectId") for im in payload.get("images") or []
+           if isinstance(im, dict) and im.get("objectId") is not None]
+    return [{"objectId": oid, "reason": reason} for oid in ids] or [{"reason": reason}]
+
+
+def _desc_embedding(text):
+    """The description's e5 vector for descEmbedding, or None when e5 is off or fails."""
+    if not e5_embed.enabled():
+        if _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
+            log.warning("DIYKEY_DESC_EMBED needs DIYKEY_E5_MODEL (multilingual-e5-small); "
+                        "descEmbedding omitted")
+        return None
+    if not _enabled(os.environ, "DIYKEY_DESC_EMBED"):
+        return None
+    try:
+        vec = e5_embed.passage_embed(text)
+    except Exception as e:  # noqa: BLE001 -- the description still goes out
+        log.warning("describe: e5 embedding failed: %r", e)
+        return None
+    return vec if vec and len(vec) == e5_embed.DIM else None
+
+
+# Just under the 3 minutes after which Protect fails a describe task (resolveTaskTimeoutMs,
+# Protect 7.3.74); it does not enforce the request's own timeoutMs.
+DESCRIBE_DEADLINE_S = 170.0
+DESCRIBE_DEADLINE_BOUNDS_S = (10.0, 1800.0)
+# With less time left than this, a VLM call would only time out.
+DESCRIBE_MIN_CALL_S = 3.0
+_describe_deadline_warned = set()
+
+
+def _describe_deadline_s(env=None):
+    """Seconds from a describe task's arrival by which its VLM calls must finish
+    (DIYKEY_DESCRIBE_DEADLINE_S), or DESCRIBE_DEADLINE_S with one warning when the setting is
+    not a number within DESCRIBE_DEADLINE_BOUNDS_S."""
+    env = os.environ if env is None else env
+    raw = (env.get("DIYKEY_DESCRIBE_DEADLINE_S") or "").strip()
+    if not raw:
+        return DESCRIBE_DEADLINE_S
+    lo, hi = DESCRIBE_DEADLINE_BOUNDS_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = None
+    if value is not None and lo <= value <= hi:
+        return value
+    if raw not in _describe_deadline_warned:
+        _describe_deadline_warned.add(raw)
+        log.warning("DIYKEY_DESCRIBE_DEADLINE_S=%r is not a number of seconds from %g to %g; "
+                    "using %g", raw, lo, hi, DESCRIBE_DEADLINE_S)
+    return DESCRIBE_DEADLINE_S
+
+
+def _handle_describe(console_host, mac_nosep, task_body, version=None, received=None):
     """RequestAI :7968/describe (deep mode): describe one representative frame and POST
-    {camera, event, pass, description, labels?, descEmbedding?, model} to resUrl
+    {camera, event, pass, description, labels?, descEmbedding?, model, version?} to resUrl
     (/internal/aiprocessors/descriptions/<taskId>, schema M/761379:420-466). An empty
     description is how a failure is reported: saveDescriptions then logs "leaving session for
-    retry" and completes the task instead of waiting out the 30 s timeout (M/402297:42-52).
-    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384) (protocol.md §6),
-    so it is sent only when the embedder returns 384 values: e5 (DIYKEY_E5=1), which session
-    search's query encoder also uses; CLIP is 768-d and is omitted."""
+    retry" and completes the task instead of waiting out Protect's task timeout.
+    descEmbedding fills smartDetectSessionsSearch.descEmbedding vector(384), the column session
+    search ranks by (readRankedSessionIds): e5_embed's passage vector, sent
+    when DIYKEY_E5_MODEL is set unless DIYKEY_DESC_EMBED=0. Without it no session is ever found.
+
+    version: Protect only checks it is a string; a real key's value is unknown, so the firmware
+    version stands in. received: time.monotonic() when the task arrived (default: now); the
+    VLM calls must finish _describe_deadline_s() after it, else it posts failed "out of time"."""
+    deadline = (time.monotonic() if received is None else received) + _describe_deadline_s()
     payload = (task_body or {}).get("payload") or {}
     res_url = (task_body or {}).get("resUrl")
     body = {"camera": payload.get("camera"), "event": payload.get("event"),
             "pass": payload.get("pass"), "description": "", "model": DESCRIBE_MODEL}
+    if version:
+        body["version"] = str(version)
     if not res_url or not STATE_DIR:
         log.warning("describe without resUrl (or state dir): %s", task_body)
         return
     if not vlm_describe.enabled():
-        body["failed"] = [{"reason": "AI summary is not enabled on this processor"}]
+        body["failed"] = _describe_failed(payload,
+                                          "AI summary is not enabled on this processor")
     else:
-        img = _describe_frame(console_host, mac_nosep, payload)
-        text = vlm_describe.describe(img) if img is not None else None
+        main = _describe_main_object(payload)
+        try:
+            img, coord = _describe_frame(console_host, mac_nosep, payload, main)
+        except Exception as e:  # noqa: BLE001 -- Protect must still get its failure POST
+            log.warning("describe %s: no frame: %r", payload.get("event"), e)
+            img, coord = None, None
+        text, reason = None, "no frame"
+        if img is not None:
+            left = deadline - time.monotonic()
+            if left < DESCRIBE_MIN_CALL_S:
+                reason = "out of time"
+                log.warning("describe %s: %.1f s left of Protect's limit; not described",
+                            payload.get("event"), left)
+            else:
+                text = vlm_describe.describe(img, timeout=min(vlm_describe.summary_timeout(),
+                                                              left))
+                reason = "no description"
         if not text:
-            body["failed"] = [{"reason": "no frame" if img is None else "no description"}]
+            body["failed"] = _describe_failed(payload, reason)
         else:
             body["description"] = text
-            labels = _describe_labels(img)
-            attrs = _attribute_labels(_get_tagger(), img)
-            if attrs:
-                labels = attrs + [x for x in labels or [] if x not in attrs]
+            box = _request_box(coord, img)
+            try:
+                labels = _merge_describe_labels(
+                    _describe_labels(img, main, box),
+                    _attribute_labels(_get_tagger(), img, main, box, deadline=deadline), main)
+            except Exception as e:  # noqa: BLE001 -- the description still goes out
+                log.warning("describe %s: labels failed: %r", payload.get("event"), e)
+                labels = None
             if labels:
                 body["labels"] = labels
-            vec = e5_embed.passage_embed(text)
+            vec = _desc_embedding(text)
             if vec:
                 body["descEmbedding"] = vec
-            elif clip_embed.enabled() and _truthy(os.environ.get("DIYKEY_DESC_EMBED")):
-                vec = clip_embed.text_embed(text)
-                if vec and len(vec) == 384:
-                    body["descEmbedding"] = vec
-                elif vec:
-                    log.warning("DIYKEY_DESC_EMBED: %d-d vector cannot fill "
-                                "smartDetectSessionsSearch.descEmbedding (384); omitting",
-                                len(vec))
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), json=body,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("describe %s/%s: POST %s -> %s: %s", body["event"], body["pass"], url,
-                 resp.status_code, resp.text[:300])
+        log.info("describe %s pass=%s: POST %s -> %s: %s", _result_ids(res_url, body["event"]),
+                 body["pass"], url, resp.status_code, resp.text[:300])
     except requests.RequestException as e:
-        log.warning("describe POST %s failed: %r", url, e)
+        log.warning("describe %s: POST %s failed: %r", _result_ids(res_url, body["event"]), url,
+                    e)
 
 
 def _handle_generate_embeddings(console_host, mac_nosep, task_body):
@@ -2012,10 +2466,12 @@ def _handle_generate_embeddings(console_host, mac_nosep, task_body):
     url = _abs_url(console_host, res_url)
     try:
         resp = requests.post(url, headers=hdr, json=body, cert=cert, verify=False, timeout=15)
-        log.info("generateEmbeddings: %d embedded, %d failed: POST %s -> %s",
-                 len(embeddings), len(failed), url, resp.status_code)
+        log.info("generateEmbeddings %s: %d embedded, %d failed: POST %s -> %s",
+                 _result_ids(res_url, body["event"]), len(embeddings), len(failed), url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("generateEmbeddings POST %s failed: %r", url, e)
+        log.warning("generateEmbeddings %s: POST %s failed: %r",
+                    _result_ids(res_url, body["event"]), url, e)
 
 
 SEGMENT_MIN_CONF = 0.5  # trt_engine.py segment(conf_threshold=0.5)
@@ -2081,13 +2537,14 @@ def _segment_video(console_host, mac_nosep, task_body):
                 except OSError:
                     pass
             shutil.rmtree(os.path.splitext(clip)[0], ignore_errors=True)
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url), headers=hdr, json=out, cert=cert,
-                             verify=False, timeout=15)
-        log.info("segment-video: %s -> %s", len(out.get("results", [])) if "results" in out
-                 else out["error"], resp.status_code)
+        resp = requests.post(url, headers=hdr, json=out, cert=cert, verify=False, timeout=15)
+        log.info("segment-video %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
+                 resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-video POST failed: %r", e)
+        log.warning("segment-video %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 def _segment_image(console_host, mac_nosep, task_body):
@@ -2123,15 +2580,15 @@ def _segment_image(console_host, mac_nosep, task_body):
                 os.remove(path)
             except OSError:
                 pass
+    url = _abs_url(console_host, res_url)
     try:
-        resp = requests.post(_abs_url(console_host, res_url),
-                             headers=_callback_headers(mac_nosep), json=out,
+        resp = requests.post(url, headers=_callback_headers(mac_nosep), json=out,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("segment-image: %s -> %s",
-                 len(out.get("results", [])) if "results" in out else out["error"],
+        log.info("segment-image %s: %s: POST %s -> %s", _result_ids(res_url),
+                 f"{len(out['results'])} results" if "results" in out else out["error"], url,
                  resp.status_code)
     except requests.RequestException as e:
-        log.warning("segment-image POST failed: %r", e)
+        log.warning("segment-image %s: POST %s failed: %r", _result_ids(res_url), url, e)
 
 
 # requestAi's visionToLanguage target (Protect M/490990:11).
@@ -2202,9 +2659,12 @@ def _on_demand_summary(console_host, mac_nosep, task_body):
                              headers={**_callback_headers(mac_nosep),
                                       "Content-Type": "application/json"},
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s -> %s: %s", url, resp.status_code, resp.text[:300])
+        log.info("on-demand summary %s: POST %s -> %s: %s",
+                 _result_ids(res_url, payload.get("eventId")), url, resp.status_code,
+                 resp.text[:300])
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("on-demand summary %s: POST %s failed: %r",
+                    _result_ids(res_url, payload.get("eventId")), url, e)
 
 
 def _video_objects(body, frames):
@@ -2287,10 +2747,12 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     instead (M/618986:51). With no JSON part at all nothing is POSTed: an empty upload has
     no eventId, so Protect's save returns before touching the task (M/618986:46-55) -- the
     POST would change nothing, and the task simply times out on Protect's side as before.
+
+    Returns True when Protect answered 2xx.
     """
     if not res_url:
         log.warning("recognizeKeyFrames task had no resUrl, nothing to post")
-        return
+        return False
     json_parts = {}
     for name, part in (("ram", result), *((parts or {}).items())):
         if not part:
@@ -2303,7 +2765,7 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
         json_parts[name] = part
     if not json_parts:
         log.info("event %s: no ram/face/lpr result; nothing to POST to %s", event_id, res_url)
-        return
+        return False
     url = res_url if res_url.startswith("http") else \
         f"https://{console_host}:{CONSOLE_INTERNAL_API_PORT}{res_url}"
     files = {name: (f"{name}.json", json.dumps(part), "application/json")
@@ -2314,10 +2776,14 @@ def _post_recognize_result(console_host, mac_nosep, res_url, camera_id, event_id
     try:
         resp = requests.post(url, headers=_callback_headers(mac_nosep), files=files,
                              cert=(CERT_PATH, KEY_PATH), verify=False, timeout=15)
-        log.info("POST %s [%s] -> %s: %s", url, ", ".join(files), resp.status_code,
+        log.info("recognizeKeyFrames %s: POST %s [%s] -> %s: %s",
+                 _result_ids(res_url, event_id), url, ", ".join(files), resp.status_code,
                  resp.text[:2000])
+        return 200 <= resp.status_code < 300
     except requests.RequestException as e:
-        log.warning("POST %s failed: %r", url, e)
+        log.warning("recognizeKeyFrames %s: POST %s failed: %r", _result_ids(res_url, event_id),
+                    url, e)
+        return False
 
 
 def _watch_for_reconnect(ws, this_connection_token, stop_event, poll_interval=2.0):
@@ -2350,8 +2816,9 @@ def run(host: str, port: int, token: str, send_token_header: bool, device_info: 
         "X-Ip": device_info["ip"],
         "X-Device-Id": device_info["device_id"],
         "X-Version": _fw_version(device_info),
-        "X-Guid": device_info["guid"],
     }
+    # No X-Guid: Protect stores any it gets (verifyUcpClientHttp, Protect 7.3.74); without
+    # one it looks up the AI Key's product guid by sysid (updateDeviceFromDiscoveryPacket).
     if send_token_header:
         headers["X-Token"] = token
 
@@ -2480,8 +2947,10 @@ def _consume(ws, device_info):
                 reply_head.update(errorCode=error.code, error=error.message)
             reply = pack_message(reply_head, reply_body)
             ws.send(reply)
-            log.info(">>> replied to action=%s id=%s body=%s",
-                     head.get("action"), head["id"], reply_body)
+            log.info(">>> replied to action=%s id=%s errorCode=%s body=%s",
+                     head.get("action"), head["id"], reply_head["errorCode"],
+                     f"<{len(reply_body)} bytes>" if isinstance(reply_body, (bytes, bytearray))
+                     else reply_body)
         if _reset_pending.is_set():
             _reset_pending.clear()
             log.info("closing ucp4 connection after %s", head.get("action"))
@@ -2509,7 +2978,7 @@ def advanced_alarm_gaps(env=None):
     built-in list is a safe subset) and the nl-search socket (NL_PARSE)."""
     env = os.environ if env is None else env
     missing = []
-    if not _truthy(env.get("DIYKEY_CLIP")):
+    if not clip_embed.enabled(env):
         missing.append("DIYKEY_CLIP=1")
     if not (env.get("DIYKEY_RAM_MODEL") or "").strip():
         missing.append("DIYKEY_RAM_MODEL")
@@ -2535,7 +3004,7 @@ def main():
                     help="catalog model string (ucp4 X-Type)")
     ap.add_argument("--version", default=cfg["fw_version"])
     ap.add_argument("--device-id", default=cfg["device_id"])
-    ap.add_argument("--guid", default=cfg["guid"])
+    ap.add_argument("--guid", help=argparse.SUPPRESS)  # accepted from older units, unused
     ap.add_argument("--fallback-host-port", default=None,
                     help="host:port to reconnect to (tokenless) if no fresh adopt POST "
                          "shows up within --fallback-after seconds")
@@ -2551,13 +3020,14 @@ def main():
     paths = config.state_paths(STATE_DIR)
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
         paths["adopt_state"], paths["cert"], paths["key"])
+    clip_embed.CACHE_DIR = os.path.join(STATE_DIR, "openvino-cache")
+    package_detect.set_state_dir(STATE_DIR)
 
     device_info = {
         "mac_nosep": config.resolve_mac(args.iface, args.mac, cfg).lower(),
         "type": args.type,
         "version": args.version,
         "device_id": args.device_id,
-        "guid": args.guid,
         "ip": config.advertised_ip(config.resolve_ip(args.iface, cfg, args.bind_ip)),
         "bind_ip": args.bind_ip,
         "sysid": f"0x{config.sysid_int(cfg):04x}",
@@ -2567,12 +3037,17 @@ def main():
     if missing:
         log.warning("AI Key Advanced alarms (natural-language Alarm Manager rules) won't fire "
                     "reliably -- missing: %s", ", ".join(missing))
+    e5_embed.warn_legacy_switch()
+    vlm_describe.warn_attributes_unavailable()
     threading.Thread(target=_warm_models, daemon=True, name="diykey-warm").start()
+    # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
+    rerank_server.start()
     idle_unload.start([("VLM", vlm_describe.unload_if_idle),
                        ("face enhance", face_enhance.unload_if_idle)], footprint=_footprint_mb)
     # Keep the 1 s samples running from process start so Protect's 5-minute poll always
     # gets a block average instead of a value sampled inside the RPC.
     start_system_metrics_sampler()
+    start_psql_usage_sampler()
     if os.environ.get("DIYKEY_NL_SEARCH", "1") != "0":
         threading.Thread(target=_nl_search_loop, args=(args.fallback_host_port, device_info),
                          daemon=True).start()

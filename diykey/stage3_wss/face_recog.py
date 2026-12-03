@@ -43,10 +43,10 @@ FACE_TRACKER_OFFSET = 100000
 # YuNet score floor; pi-port's AIPORT_FACE_THRESH default.
 FACE_SCORE_THRESH = float(os.environ.get("DIYKEY_FACE_THRESH") or 0.8)
 # SFace vectors shorter than this are poor faces (backs of heads 3.3-4.3, turned away 5.9,
-# real faces 6.7-8.8: pi-port live 12:36-12:40 on Camera A); don't send them, a weak
+# real faces 6.7-8.8 on a live pi-port camera); don't send them, a weak
 # embedding makes a bad cluster in Protect. 0 keeps them all.
 FACE_EMBED_MIN_NORM = float(os.environ.get("DIYKEY_FACE_EMBED_MIN_NORM") or 7.0)
-# Narrowest face (frame pixels) worth sending. Live 2026-11-08 17:07 on Camera B a 19-22 px face
+# Narrowest face (frame pixels) worth sending. Live, a 19-22 px face
 # scored 0.83, went up at 80% and Protect filed it as a new unmatched subject: SFace expects
 # 112 px, so that much enlargement leaves no identity. The firmware gates on model-based quality
 # instead (VerifyFaceQuality, EstimateFaceQuality); this approximates it. 0 keeps them all.
@@ -55,14 +55,22 @@ FACE_MIN_PX = int(os.environ.get("DIYKEY_FACE_MIN_PX") or 40)
 # SmartFace_nonface_verifier and a crop quality model and skips "small face"/"large pose"/
 # "miss align" before embedding. We do not ship those models, so gate on what YuNet already
 # gives us: crop sharpness and landmark reprojection error. 55 live face crops (2026-11-22)
-# measured Laplacian variance 14-1402 (p10 34, median 182). Landmark error, 39 YuNet faces from
-# live frames (2026-11-23, after fixing a mirrored landmark order that read 15-33 px for every
-# face): RMS median 3.3 px, p90 7.9; three-quarter views up to 10.6; full profiles (both eyes at
-# one x, the AI Key's "large pose") 16-21 RMS / 21-33 max. The defaults drop the profiles and
-# keep the three-quarter views. 0 disables a gate.
+# measured Laplacian variance 14-1402, so the sharpness floor only catches gross blur. Landmark
+# fit: frontal faces ~3 px RMS, three-quarter views up to ~11, full profiles (the AI Key's
+# "large pose") 16+ RMS / 21+ max, so the defaults drop profiles and keep three-quarter views.
+# 0 disables a gate.
 FACE_MIN_SHARPNESS = float(os.environ.get("DIYKEY_FACE_MIN_SHARPNESS") or 20.0)
 FACE_MAX_ALIGN_RMS = float(os.environ.get("DIYKEY_FACE_MAX_ALIGN_RMS") or 12.0)
 FACE_MAX_LANDMARK_ERR = float(os.environ.get("DIYKEY_FACE_MAX_LANDMARK_ERR") or 20.0)
+def passes_gates(rms, max_err, sharp):
+    """True when a face clears the quality gates; a limit of 0 turns that gate off."""
+    if FACE_MAX_ALIGN_RMS > 0 and (rms is None or rms > FACE_MAX_ALIGN_RMS):
+        return False
+    if FACE_MAX_LANDMARK_ERR > 0 and (max_err is None or max_err > FACE_MAX_LANDMARK_ERR):
+        return False
+    return sharp >= FACE_MIN_SHARPNESS
+
+
 # An unaligned embedding (a plain resize when YuNet finds nothing in Protect's face box) is
 # the kind of noise that makes a bad Protect cluster. Off by default; DIYKEY_FACE_UNALIGNED=1
 # restores the old path for comparison.
@@ -109,11 +117,10 @@ def alignment_quality(landmarks):
     """YuNet's 5 landmarks -> (rms_px, max_px) against ARCFACE_DST, or (None, None).
 
     YuNet's row order is right eye, left eye, nose, right mouth, left mouth, the subject's
-    right being the image's left (on live crops "right eye" x is always the smaller). That is
-    ARCFACE_DST's order too (image-left eye first), so no reorder; OpenCV's alignCrop maps them
-    the same way. Reordering mirrors the face, which a rotation+scale fit can't undo: every
-    face then read 15-33 px. Not a pose model, but a full profile scores well above a
-    frontal face, so the gate doubles as a "large pose" check."""
+    right being the image's left: ARCFACE_DST's order too (image-left eye first), so no
+    reorder, as in OpenCV's alignCrop. Reordering mirrors the face, which a rotation+scale fit
+    can't undo. Not a pose model, but a full profile scores well above a frontal face, so the
+    gate doubles as a "large pose" check."""
     try:
         import cv2
     except Exception:
@@ -146,9 +153,9 @@ def weak_embedding(embedding):
 def _embedding_list(emb):
     """SFace feature (1x128 float32) -> JSON-safe, L2-normalised list for faceEmbed.
 
-    A real AI Port's faceEmbed has length 1.000 (live, 2026-11-21); raw SFace is about 7-9.
-    Protect's face service compares by dot product, so raw vectors scored far past its
-    threshold. The weak-face gate (weak_embedding) runs on the raw vector before this."""
+    Protect's face service compares faceEmbed by dot product, with a threshold for unit
+    vectors as a real AI Port sends; raw SFace vectors (norm ~7-9) score far past it. The
+    weak-face gate (weak_embedding) runs on the raw vector before this."""
     v = np.asarray(emb, dtype=np.float64).ravel()
     n = float(np.linalg.norm(v))
     if n > 0 and np.isfinite(n):
@@ -262,9 +269,7 @@ class _Models:
                 emb = self._sface.feature(aligned)
                 sharp = float(cv2.Laplacian(aligned, cv2.CV_64F).var())
                 rms, max_err = alignment_quality(f[4:14])
-                if (rms is None or rms > FACE_MAX_ALIGN_RMS
-                        or max_err > FACE_MAX_LANDMARK_ERR
-                        or sharp < FACE_MIN_SHARPNESS):
+                if not passes_gates(rms, max_err, sharp):
                     log.debug("face dropped: %d px, score %.2f, sharp %.1f, align %.1f/%.1f",
                               int(min(f[2], f[3])), float(f[14]), sharp,
                               -1.0 if rms is None else rms,
