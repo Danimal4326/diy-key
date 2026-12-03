@@ -47,6 +47,7 @@ if _PROJECT_DIR not in sys.path:
 
 from core import config  # noqa: E402
 from system_stats import collect_system_metrics, start_system_metrics_sampler  # noqa: E402
+import runtime_snapshot  # noqa: E402
 import clip_fetch  # noqa: E402
 import firmware  # noqa: E402
 import ram_tagger  # noqa: E402
@@ -82,6 +83,10 @@ log = logging.getLogger("ucp4-client")
 # main(); kept as plain paths here so importing this module has no side effects.
 STATE_DIR = None
 PROCESS_START = time.time()  # getInfo "uptime" counts from here
+
+# Read by the runtime snapshot thread; assigned around the connection loop.
+_runtime_connected = None
+_runtime_console_host = ""
 
 # What a real AI Key advertises in getInfo featureFlags (Protect's aiprocessor model lists
 # them); the UI enables features, e.g. person second-stage verification, from these. Built
@@ -673,6 +678,41 @@ def _fast_lane_run(fn, *args):
 def task_queue_stats():
     with _task_lock:
         return dict(_task_stats)
+
+
+def _queue_snapshot():
+    """The queue counters the reporter renders; only non-empty groups are listed."""
+    stats = task_queue_stats()
+    out = {
+        "all": {
+            "queued": stats.get("queued", 0),
+            "running": stats.get("running", 0),
+            "dropped": stats.get("dropped", 0),
+        }
+    }
+    for group in ("ram", "face", "lpr", "enhance"):
+        queued = stats.get(f"queued_{group}", 0)
+        running = stats.get(f"running_{group}", 0)
+        if queued or running:
+            out[group] = {"queued": queued, "running": running, "dropped": 0}
+    return out
+
+
+def _runtime_snapshot_loop(state_dir):
+    """Write the cross-process snapshot the orchestrator reporter reads."""
+    while True:
+        try:
+            runtime_snapshot.write(
+                state_dir,
+                connected=bool(_runtime_connected and _runtime_connected.is_set()),
+                console_host=_runtime_console_host,
+                ai_mode=_ai_mode,
+                queues=_queue_snapshot(),
+                models=sorted(_ai_feature_metrics()),
+            )
+        except Exception:
+            log.exception("runtime snapshot write failed")
+        time.sleep(5)
 
 
 class ActionError(Exception):
@@ -3016,6 +3056,7 @@ def main():
     args.iface = config.resolve_iface(args.iface, cfg)
 
     global STATE_DIR, ADOPT_STATE_FILE, CERT_PATH, KEY_PATH
+    global _runtime_connected, _runtime_console_host
     STATE_DIR = config.resolve_state_dir(args.state_dir)
     paths = config.state_paths(STATE_DIR)
     ADOPT_STATE_FILE, CERT_PATH, KEY_PATH = (
@@ -3048,6 +3089,8 @@ def main():
     # gets a block average instead of a value sampled inside the RPC.
     start_system_metrics_sampler()
     start_psql_usage_sampler()
+    threading.Thread(target=_runtime_snapshot_loop, args=(STATE_DIR,), daemon=True,
+                     name="diykey-runtime").start()
     if os.environ.get("DIYKEY_NL_SEARCH", "1") != "0":
         threading.Thread(target=_nl_search_loop, args=(args.fallback_host_port, device_info),
                          daemon=True).start()
@@ -3082,6 +3125,8 @@ def main():
         pg_access.ensure_console(host, bind_ip=device_info["ip"])
         _reset_pending.clear()
         connected = threading.Event()
+        _runtime_console_host = host
+        _runtime_connected = connected
         try:
             run(host, port, token, send_token, device_info, adopted=adopted,
                 connected=connected)
@@ -3099,6 +3144,7 @@ def main():
             time.sleep(backoff)
             backoff = min(backoff * 2, 30)
         finally:
+            _runtime_connected = None
             # Burn the token only after the console accepted the connection; a failed
             # first connect must retry with the same token (protocol.md §3).
             if token is not None and connected.is_set():

@@ -47,6 +47,8 @@ only: no vendor code or binaries in the repo, no console modification.
 | `stage3_wss/lpr.py` | Licence-plate reads for the LPR result |
 | `stage3_wss/reid_model.py` | Person re-ID vectors (OSNet-AIN) |
 | `stage3_wss/system_stats.py` | Hardware stats for the `systemMetrics` RPC |
+| `stage3_wss/runtime_snapshot.py` | Cross-process `runtime.json` for the orchestrator reporter |
+| `stage6_orchestrator/reporter.py` | diy-orchestrator report and control child (started when `DIY_ORCHESTRATOR_KEY` is set) |
 | `stage3_wss/clip_fetch.py` | Fetch task clips (as MP4) / images from the console, grab frames |
 | `stage3_wss/ram_tagger.py` | COCO ONNX detector → Protect RAM tags, descriptions, per-object `thumbnailTags` |
 | `stage3_wss/second_verifier.py` | Second Stage Verification (`RequestAI` → `second_verifier_mlabel`) |

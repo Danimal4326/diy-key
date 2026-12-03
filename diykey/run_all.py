@@ -10,7 +10,7 @@ and passed to every stage so they cannot disagree.
 
 Usage:
   sudo python3 run_all.py --iface eth0
-  sudo python3 run_all.py --state-dir instances/main --mac FC:EC:DA:00:00:01
+  sudo python3 run_all.py --state-dir instances/main --mac <mac>
 """
 import argparse
 import os
@@ -144,6 +144,16 @@ def main():
         else:
             procs.append(subprocess.Popen(stage(
                 "stage2_grpc/server.py", *net_identity, "--hostname", args.hostname)))
+
+    if (os.environ.get("DIY_ORCHESTRATOR_KEY") or "").strip():
+        procs.append(subprocess.Popen(stage(
+            "stage6_orchestrator/reporter.py",
+            "--state-dir", args.state_dir,
+            "--bind-ip", args.bind_ip,
+            "--hostname", args.hostname,
+            "--device-id", args.device_id)))
+    else:
+        print("Orchestrator reporter disabled (DIY_ORCHESTRATOR_KEY is not set)")
 
     print(f"Started {len(procs)} components. Ctrl-C to stop all.")
 

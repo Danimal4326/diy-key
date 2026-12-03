@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 hutchx86
+"""Unit tests for the diy-key orchestrator reporter, payload and control loop."""
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+from urllib import error
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+for _path in (_ROOT, os.path.join(_ROOT, "stage6_orchestrator"), os.path.join(_ROOT, "stage3_wss")):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+import client  # noqa: E402
+import control  # noqa: E402
+import payload  # noqa: E402
+
+for _key in [k for k in os.environ if k.startswith("DIY_ORCHESTRATOR_")]:
+    os.environ.pop(_key, None)
+
+
+def runtime(now, connected=True, dropped=0):
+    return {
+        "written_at": now.isoformat().replace("+00:00", "Z"),
+        "connected": connected,
+        "console_host": "console.example",
+        "ai_mode": "second_verifier",
+        "queues": {
+            "all": {"queued": 2, "running": 1, "dropped": dropped},
+            "ram": {"queued": 2, "running": 1, "dropped": 0},
+        },
+        "models": ["second_verifier_mlabel"],
+    }
+
+
+def metrics():
+    return {
+        "cpu": {"load": 33.3, "temperature": 61.2},
+        "gpu": {"load": 12.0, "temperature": 58.0},
+        "npu": {"load": None, "temperature": None},
+        "ram": {"totalKilobytes": 1600000, "usedFraction": 0.5},
+        "storage": {"totalBytes": 64000000000, "usedBytes": 21000000000},
+    }
+
+
+def identity():
+    return {"id": "dev-1", "name": "diy-key-1", "address": "192.0.2.10", "version": "2.2.8"}
+
+
+class TestPayload(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.now(timezone.utc)
+
+    def build(self, rt=None, adopted=True, caps=("host.reboot",)):
+        return payload.build_report(
+            runtime=rt, metrics=metrics(), identity=identity(), adopted=adopted,
+            console_host="console.example", capabilities=list(caps),
+            started_epoch=self.now.timestamp() - 60, now=self.now)
+
+    def test_ok_report(self):
+        report = self.build(runtime(self.now))
+        self.assertEqual(report["schema"], "diy.info/v1")
+        self.assertEqual(report["kind"], "diy-key")
+        self.assertEqual(report["instance"]["model"], "UP-AI-KEY")
+        self.assertEqual(report["instance"]["health"], "ok")
+        self.assertAlmostEqual(report["instance"]["uptime_seconds"], 60, delta=2)
+        self.assertEqual(report["capabilities"], ["host.reboot"])
+        keys = {m["key"]: m for m in report["metrics"]}
+        for key in ("cpu.percent", "gpu.percent", "mem.used_bytes", "mem.total_bytes",
+                    "temp.celsius", "storage.used_bytes", "storage.total_bytes",
+                    "queue.running", "queue.queued", "queue.dropped"):
+            self.assertIn(key, keys)
+        self.assertNotIn("npu.percent", keys)
+        self.assertEqual(keys["queue.running"]["value"], 1)
+        self.assertEqual(keys["queue.queued"]["value"], 2)
+        entities = {e["kind"]: e for e in report["entities"]}
+        self.assertIn("queue", entities)
+        self.assertEqual(
+            {e["id"] for e in report["entities"] if e["kind"] == "queue"},
+            {"queue-all", "queue-ram"})
+        self.assertEqual(
+            {e["id"] for e in report["entities"] if e["kind"] == "model"},
+            {"model-second_verifier_mlabel"})
+
+    def test_missing_runtime_is_error_when_not_adopted(self):
+        report = self.build(rt=None, adopted=False)
+        self.assertEqual(report["instance"]["health"], "error")
+        self.assertEqual(report["entities"], [])
+        states = {s["key"]: s for s in report["states"]}
+        self.assertEqual(states["runtime"]["value"], "missing")
+
+    def test_adopted_but_disconnected_is_degraded(self):
+        report = self.build(runtime(self.now, connected=False))
+        self.assertEqual(report["instance"]["health"], "degraded")
+        states = {s["key"]: s for s in report["states"]}
+        self.assertEqual(states["console"]["severity"], "warn")
+
+    def test_stale_runtime_is_degraded(self):
+        old = self.now - timedelta(seconds=60)
+        report = self.build(runtime(old))
+        self.assertEqual(report["instance"]["health"], "degraded")
+        states = {s["key"]: s for s in report["states"]}
+        self.assertEqual(states["runtime"]["value"], "stale")
+        self.assertEqual([e for e in report["entities"] if e["kind"] == "queue"], [])
+        self.assertNotIn("queue.running", {m["key"] for m in report["metrics"]})
+
+    def test_dropped_work_is_degraded(self):
+        report = self.build(runtime(self.now, dropped=2))
+        self.assertEqual(report["instance"]["health"], "degraded")
+
+    def test_queue_totals_fall_back_to_groups(self):
+        totals = payload.queue_totals({
+            "ram": {"queued": 2, "running": 1},
+            "face": {"queued": 1, "running": 0, "dropped": 3},
+        })
+        self.assertEqual(totals, {"queued": 3, "running": 1, "dropped": 3})
+
+
+class TestClientConfig(unittest.TestCase):
+    def test_commands_url_from_report(self):
+        url = client.commands_url_from_env("https://orch.example/api/v1/report")
+        self.assertEqual(url, "https://orch.example/api/v1/commands")
+
+    def test_explicit_commands_url_wins(self):
+        with mock.patch.dict(os.environ, {
+                "DIY_ORCHESTRATOR_COMMANDS_ENDPOINT": "https://orch.example/custom/commands"}):
+            self.assertEqual(
+                client.commands_url_from_env("https://orch.example/api/v1/report"),
+                "https://orch.example/custom/commands")
+
+    def test_both_keys_required(self):
+        with mock.patch.dict(os.environ, {
+                "DIY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIY_ORCHESTRATOR_KEY": ""}):
+            with self.assertRaises(ValueError):
+                client.report_config_from_env()
+
+    def test_disabled_when_neither_set(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(client.report_config_from_env())
+
+    def test_control_key_must_look_like_a_key(self):
+        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_CONTROL_KEY": "nope"}):
+            with self.assertRaises(ValueError):
+                client.control_key_from_env()
+
+    def test_interval_validation(self):
+        with mock.patch.dict(os.environ, {
+                "DIY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIY_ORCHESTRATOR_KEY": "diyo_x",
+                "DIY_ORCHESTRATOR_INTERVAL": "0"}):
+            with self.assertRaises(ValueError):
+                client.report_config_from_env()
+
+
+class FakeResponse:
+    def __init__(self, status=200, body=b"{}", headers=None):
+        self.status = status
+        self._body = body
+        self.headers = headers or {}
+
+    def read(self, _n=-1):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class TestClientRequests(unittest.TestCase):
+    def test_post_report_headers_and_body(self):
+        seen = {}
+
+        def fake(req, timeout, context):
+            seen["url"] = req.full_url
+            seen["auth"] = req.get_header("Authorization")
+            seen["type"] = req.get_header("Content-type")
+            seen["body"] = json.loads(req.data)
+            return FakeResponse(202, b'{"accepted":true}')
+
+        cfg = {"endpoint": "https://orch.example/api/v1/report", "key": "diyo_x",
+               "interval": 30, "ca": None}
+        client.post_report(cfg, {"a": 1}, urlopen=fake)
+        self.assertEqual(seen["url"], "https://orch.example/api/v1/report")
+        self.assertEqual(seen["auth"], "Bearer diyo_x")
+        self.assertEqual(seen["type"], "application/json")
+        self.assertEqual(seen["body"], {"a": 1})
+
+    def test_401_is_auth_error(self):
+        def fake(req, timeout, context):
+            raise error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
+
+        with self.assertRaises(client.Unauthorized):
+            client.post_report({"endpoint": "https://o/api/v1/report", "key": "k",
+                                "interval": 30, "ca": None}, {}, urlopen=fake)
+
+    def test_204_command_is_none(self):
+        def fake(req, timeout, context):
+            return FakeResponse(204, b"")
+
+        self.assertIsNone(client.get_command("https://o/api/v1/commands", "k", urlopen=fake))
+
+    def test_result_url_encodes_command_id(self):
+        seen = {}
+
+        def fake(req, timeout, context):
+            seen["url"] = req.full_url
+            seen["body"] = json.loads(req.data)
+            return FakeResponse(200, b"{}")
+
+        client.post_result("https://o/api/v1/commands", "k", "cmd/1", "succeeded",
+                           {"reboot_scheduled": True}, urlopen=fake)
+        self.assertTrue(seen["url"].endswith("/commands/cmd%2F1/result"))
+        self.assertEqual(seen["body"]["status"], "succeeded")
+
+
+class TestRunner(unittest.TestCase):
+    def test_reboot_once_and_duplicate_result(self):
+        calls = []
+        posts = []
+
+        def reboot():
+            calls.append("reboot")
+
+        def post(cid, status, result=None, error_text=None):
+            posts.append((cid, status, result))
+
+        runner = control.Runner(reboot=reboot)
+        cmd = {"id": "cmd-1", "action": "host.reboot"}
+        runner.handle(cmd, post)
+        runner.handle(cmd, post)
+        self.assertEqual(calls, ["reboot"])
+        self.assertEqual([p[1] for p in posts], ["succeeded", "succeeded"])
+        self.assertTrue(posts[1][2]["duplicate"])
+
+    def test_result_is_posted_before_reboot(self):
+        order = []
+        runner = control.Runner(reboot=lambda: order.append("reboot"))
+        runner.handle({"id": "cmd-1", "action": "host.reboot"},
+                      lambda *a, **k: order.append("post"))
+        self.assertEqual(order, ["post", "reboot"])
+
+    def test_unknown_action_fails_without_reboot(self):
+        calls = []
+        posts = []
+        runner = control.Runner(reboot=lambda: calls.append("reboot"))
+        runner.handle({"id": "cmd-2", "action": "exec"},
+                      lambda cid, status, result=None, error_text=None:
+                      posts.append((cid, status, error_text)))
+        self.assertEqual(calls, [])
+        self.assertEqual(posts[0][1], "failed")
+        self.assertIn("unsupported_action", posts[0][2])
+
+
+if __name__ == "__main__":
+    unittest.main()

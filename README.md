@@ -203,13 +203,38 @@ There is no guid setting: Protect looks up the AI Key's product guid by sysid
 and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` or
 `--guid` is ignored. An AI Key that Protect already holds another guid for keeps
 it until you remove the device from Protect and adopt it again.
+## diy-orchestrator
+
+The instance can report to a diy-orchestrator and accept its control commands.
+The reporter is a separate `stage6_orchestrator` child, started by `run_all.py`
+only when the report key is present, so a slow HTTP call never stalls the
+emulated device stages.
+
+Put these in the instance environment, normally
+`diykey/instances/<name>/diykey.env` (mode `0600`), which the generated systemd
+unit loads:
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `DIY_ORCHESTRATOR_ENDPOINT` | yes | Full report URL, `https://orch.example/api/v1/report` |
+| `DIY_ORCHESTRATOR_KEY` | yes | Report key, `diyo_<id>_<secret>` |
+| `DIY_ORCHESTRATOR_CONTROL_KEY` | no | Control key; enables the poll loop and `host.reboot` |
+| `DIY_ORCHESTRATOR_INTERVAL` | no | Report period in seconds, default 30 |
+| `DIY_ORCHESTRATOR_CA` | no | CA bundle for a private orchestrator certificate |
+
+The report carries host CPU/GPU/memory/temperature/storage, adoption and console
+state, AI mode, and the queue and model state from the ucp4 stage. The ucp4
+client writes `runtime.json` in the instance state directory every 5 seconds;
+the reporter treats a missing or older-than-30-second snapshot as stale. The
+control loop polls every 5 seconds and implements `host.reboot`; it posts the
+success result before scheduling `shutdown -r now`. Keys are never logged.
 
 ## Verification
 
 No hardware needed:
 
 ```bash
-cd diykey && python3 -m unittest discover -s tests -v   # 482 tests
+cd diykey && python3 -m unittest discover -s tests -v   # 642 tests
 ```
 
 Verified live on an Orange Pi 5 Plus against a real UNVR (2026-09-07): discovery,

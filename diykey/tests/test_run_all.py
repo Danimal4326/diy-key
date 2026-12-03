@@ -20,7 +20,7 @@ class TestStageWiring(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.d, True))
 
-    def _run(self, argv):
+    def _run(self, argv, report_key=None):
         proc = mock.MagicMock()
         proc.pid = 1234
         proc.poll.return_value = 1  # triggers one supervised-exit pass
@@ -28,10 +28,12 @@ class TestStageWiring(unittest.TestCase):
         # Tests without --mac derive one from the interface. On macOS that runs networksetup
         # through subprocess.run, which would hit the patched Popen below and crash
         # unpacking its MagicMock communicate(); stub the interface MAC instead.
-        with mock.patch.object(run_all.os, "geteuid", return_value=0), \
+        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_KEY": report_key or ""},
+                             clear=False), \
+                mock.patch.object(run_all.os, "geteuid", return_value=0), \
                 mock.patch.object(run_all.config, "load_config_and_logging",
                                   return_value=dict(run_all.config.DEFAULTS)), \
-                mock.patch.object(run_all.config, "resolve_ip", return_value="10.9.9.9"), \
+                mock.patch.object(run_all.config, "resolve_ip", return_value="192.0.2.10"), \
                 mock.patch.object(run_all.config, "_iface_mac", return_value="AABBCCDDEEFF"), \
                 mock.patch.object(run_all.fw_release, "settle_fw_version") as settle, \
                 mock.patch.object(run_all.subprocess, "Popen", return_value=proc) as popen, \
@@ -49,7 +51,7 @@ class TestStageWiring(unittest.TestCase):
 
     def test_all_stages_share_identity_and_state(self):
         rc, cmds = self._run(["--iface", "eth0",
-                             "--mac", "FC:EC:DA:00:00:01", "--device-id", "dev-1",
+                             "--mac", "fixture-mac", "--device-id", "dev-1",
                              "--hostname", "diy-key-test"])
         self.assertEqual(rc, 1)  # the fake child "exits", so supervision stops
         names = [os.path.basename(c[1]) for c in cmds]
@@ -60,7 +62,7 @@ class TestStageWiring(unittest.TestCase):
             args = by_name[stage]
             self.assertIn("--state-dir", args)
             self.assertEqual(args[args.index("--state-dir") + 1], self.d)
-            self.assertEqual(args[args.index("--mac") + 1], "FC:EC:DA:00:00:01")
+            self.assertEqual(args[args.index("--mac") + 1], "fixture-mac")
             self.assertIn("--iface", args)
 
         # gRPC and the model server do not take --state-dir.
@@ -78,6 +80,20 @@ class TestStageWiring(unittest.TestCase):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc"])
         names = [os.path.basename(c[1]) for c in cmds]
         self.assertNotIn("server.py", names)
+        self.assertNotIn("reporter.py", names)
+
+    def test_reporter_starts_with_key(self):
+        _, cmds = self._run(["--iface", "eth0", "--skip-grpc",
+                             "--device-id", "dev-1", "--hostname", "diy-key-test"],
+                            report_key="diyo_test")
+        by_name = {os.path.basename(c[1]): c for c in cmds}
+        self.assertIn("reporter.py", by_name)
+        args = by_name["reporter.py"]
+        self.assertEqual(args[args.index("--state-dir") + 1], self.d)
+        self.assertEqual(args[args.index("--device-id") + 1], "dev-1")
+        self.assertEqual(args[args.index("--hostname") + 1], "diy-key-test")
+        self.assertIn("--bind-ip", args)
+        self.assertNotIn("--mac", args)
 
     def test_fallback_from_cli(self):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc",
