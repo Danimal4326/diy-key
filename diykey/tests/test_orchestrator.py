@@ -152,6 +152,35 @@ class TestClientConfig(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.validate_url("https://orch.example/api/v1/report?x=1")
 
+    def test_http_allowed_on_loopback_and_private_hosts(self):
+        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": ""}):
+            for url in (
+                "http://127.0.0.1:8080/api/v1/report",
+                "http://[::1]:8080/api/v1/report",
+                "http://localhost:8080/api/v1/report",
+                "http://10.10.10.5:8080/api/v1/report",
+                "http://172.16.4.2:8080/api/v1/report",
+                "http://192.168.1.20:8080/api/v1/report",
+                "http://169.254.10.5:8080/api/v1/report",
+                "http://orchestrator.lan:8080/api/v1/report",
+                "http://diy-orchestrator:8080/api/v1/report",
+            ):
+                client.validate_url(url)
+
+    def test_http_rejected_on_public_hosts(self):
+        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": ""}):
+            for url in (
+                "http://8.8.8.8:8080/api/v1/report",
+                "http://orchestrator.example.com/api/v1/report",
+            ):
+                with self.assertRaises(ValueError):
+                    client.validate_url(url)
+
+    def test_http_override_allows_public_hosts(self):
+        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": "1"}):
+            client.validate_url("http://8.8.8.8:8080/api/v1/report")
+            client.validate_url("http://orchestrator.example.com/api/v1/report")
+
     def test_control_key_must_look_like_a_key(self):
         with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_CONTROL_KEY": "nope"}):
             with self.assertRaises(ValueError):

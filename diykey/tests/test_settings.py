@@ -87,9 +87,15 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(cfg["source"], "file")
         self.assertEqual(cfg["endpoint"], "https://orch.example/api/v1/report")
 
+    def test_private_http_endpoint_is_allowed(self):
+        cfg, err = self.save(endpoint="http://10.10.10.5:9000/api/v1/report")
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["commands_url"], "http://10.10.10.5:9000/api/v1/commands")
+
     def test_invalid_save_is_rejected(self):
         for kw in ({"endpoint": ""},
                    {"endpoint": "ftp://orch.example/api/v1/report"},
+                   {"endpoint": "http://8.8.8.8/api/v1/report"},
                    {"interval": 0},
                    {"report_key": "not-a-key"}):
             _, err = self.save(**kw)
