@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf" content="{{CSRF}}">
 <title>diy-key · {{HOSTNAME}}</title>
+<script>
+try {
+  var a = localStorage.getItem("diy-accent");
+  if (["indigo", "turquoise", "green", "yellow", "pink"].indexOf(a) >= 0) {
+    document.documentElement.dataset.accent = a;
+  }
+} catch (e) {}
+</script>
 <style>
 :root {
   --bg: #0a0e13;
