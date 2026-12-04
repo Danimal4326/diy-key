@@ -71,6 +71,37 @@ def queue_totals(queues):
     return totals
 
 
+def task_totals(queues):
+    """Return completed/failed lifetime totals from the 'all' queue or by summing."""
+    totals = {"completed": 0, "failed": 0}
+    if not isinstance(queues, dict):
+        return totals
+    allq = queues.get("all")
+    if isinstance(allq, dict):
+        for key in totals:
+            value = _num(allq.get(key))
+            if value is not None:
+                totals[key] = int(value)
+        return totals
+    for item in queues.values():
+        if not isinstance(item, dict):
+            continue
+        for key in totals:
+            value = _num(item.get(key))
+            if value is not None:
+                totals[key] += int(value)
+    return totals
+
+
+TASK_GROUP_LABELS = {
+    "ram": "RAM",
+    "face": "Face",
+    "lpr": "LPR",
+    "enhance": "Enhance",
+    "stt": "STT",
+}
+
+
 def _metric_list(metrics):
     out = []
     cpu = metrics.get("cpu") if isinstance(metrics.get("cpu"), dict) else {}
@@ -174,6 +205,34 @@ def build_report(*, runtime, metrics, identity, adopted, console_host,
         health = "ok"
 
     metrics_out = _metric_list(metrics or {})
+    if fresh:
+        task_tot = task_totals(queues)
+        metrics_out.extend([
+            _metric("tasks.completed", "Tasks completed (since start)", "count",
+                    task_tot["completed"]),
+            _metric("tasks.failed", "Tasks failed (since start)", "count",
+                    task_tot["failed"]),
+            _metric("tasks.dropped", "Tasks dropped (since start)", "count", dropped),
+        ])
+        if isinstance(queues, dict):
+            for name in sorted(queues):
+                if name == "all":
+                    continue
+                item = queues[name]
+                if not isinstance(item, dict):
+                    continue
+                completed = _num(item.get("completed"))
+                failed = _num(item.get("failed"))
+                if completed is None and failed is None:
+                    continue
+                label = TASK_GROUP_LABELS.get(name, name.capitalize())
+                metrics_out.append(_metric(
+                    f"tasks.{name}.completed", f"{label} tasks completed", "count",
+                    int(completed or 0)))
+                metrics_out.append(_metric(
+                    f"tasks.{name}.failed", f"{label} tasks failed", "count",
+                    int(failed or 0)))
+
     if fresh:
         metrics_out.extend([
             _metric("queue.running", "Running", "count", totals["running"]),

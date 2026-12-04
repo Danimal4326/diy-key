@@ -75,11 +75,16 @@ class TestPayload(unittest.TestCase):
         keys = {m["key"]: m for m in report["metrics"]}
         for key in ("cpu.percent", "gpu.percent", "mem.used_bytes", "mem.total_bytes",
                     "temp.celsius", "storage.used_bytes", "storage.total_bytes",
-                    "queue.running", "queue.queued", "queue.dropped"):
+                    "queue.running", "queue.queued", "queue.dropped",
+                    "tasks.completed", "tasks.failed", "tasks.dropped"):
             self.assertIn(key, keys)
         self.assertNotIn("npu.percent", keys)
         self.assertEqual(keys["queue.running"]["value"], 1)
         self.assertEqual(keys["queue.queued"]["value"], 2)
+        self.assertEqual(keys["tasks.completed"]["value"], 0)
+        self.assertEqual(keys["tasks.failed"]["value"], 0)
+        self.assertEqual(keys["tasks.dropped"]["value"], 0)
+        self.assertEqual(keys["tasks.completed"]["label"], "Tasks completed (since start)")
         entities = {e["kind"]: e for e in report["entities"]}
         self.assertIn("queue", entities)
         self.assertEqual(
@@ -116,6 +121,29 @@ class TestPayload(unittest.TestCase):
         self.assertEqual(states["runtime"]["value"], "stale")
         self.assertEqual([e for e in report["entities"] if e["kind"] == "queue"], [])
         self.assertNotIn("queue.running", {m["key"] for m in report["metrics"]})
+
+    def test_task_counters_and_group_metrics(self):
+        rt = runtime(self.now, dropped=4)
+        rt["queues"]["all"].update(completed=12, failed=3)
+        rt["queues"]["ram"].update(completed=5, failed=1)
+        rt["queues"]["stt"] = {"queued": 0, "running": 0, "dropped": 0,
+                               "completed": 2, "failed": 0}
+        report = self.build(rt)
+        keys = {m["key"]: m for m in report["metrics"]}
+        self.assertEqual(keys["tasks.completed"]["value"], 12)
+        self.assertEqual(keys["tasks.failed"]["value"], 3)
+        self.assertEqual(keys["tasks.dropped"]["value"], 4)
+        self.assertEqual(keys["tasks.ram.completed"]["value"], 5)
+        self.assertEqual(keys["tasks.ram.failed"]["value"], 1)
+        self.assertEqual(keys["tasks.ram.completed"]["label"], "RAM tasks completed")
+        self.assertEqual(keys["tasks.ram.failed"]["label"], "RAM tasks failed")
+        self.assertEqual(keys["tasks.stt.completed"]["value"], 2)
+        self.assertEqual(keys["tasks.stt.completed"]["label"], "STT tasks completed")
+        # The existing queue metrics and entities are still present.
+        self.assertEqual(keys["queue.running"]["value"], 1)
+        self.assertEqual(keys["queue.queued"]["value"], 2)
+        self.assertEqual(keys["queue.dropped"]["value"], 4)
+        self.assertIn("queue-all", {e["id"] for e in report["entities"]})
 
     def test_dropped_work_is_degraded(self):
         report = self.build(runtime(self.now, dropped=2))

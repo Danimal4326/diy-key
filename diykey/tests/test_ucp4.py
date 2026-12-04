@@ -554,6 +554,29 @@ class TestTaskQueue(unittest.TestCase):
         self.assertEqual(ran, [1])
         self.assertEqual(ucp4_client.task_queue_stats()["running"], 0)
 
+    def test_completion_and_failure_counted_once_per_task(self):
+        import queue
+        q = queue.Queue()
+        ucp4_client._task_stats.update(queued=3)
+        now = ucp4_client.time.monotonic()
+        q.put((now, "recognizeKeyFrames", lambda: None, (), ("ram", "face")))
+        q.put((now, "RequestAI", lambda: 1 / 0, (), False))
+        q.put((now, "speechToText", lambda: None, (), ("stt",)))
+        items = [q.get_nowait(), q.get_nowait(), q.get_nowait(), SystemExit]
+        stats = ucp4_client.task_queue_stats()
+        self.assertEqual((stats["completed"], stats["failed"]), (0, 0))
+        with mock.patch.object(q, "get", side_effect=items), \
+                self.assertLogs("ucp4-client", "ERROR"):
+            with self.assertRaises(SystemExit):
+                ucp4_client._task_worker(q)
+        stats = ucp4_client.task_queue_stats()
+        self.assertEqual((stats["completed"], stats["failed"]), (2, 1))
+        self.assertEqual((stats["completed_ram"], stats["completed_face"]), (1, 1))
+        self.assertEqual(stats["completed_stt"], 1)
+        for _ in range(3):
+            again = ucp4_client.task_queue_stats()
+        self.assertEqual((again["completed"], again["failed"]), (2, 1))
+
     def test_handle_action_queues_instead_of_threading(self):
         submit = mock.Mock(return_value=True)
         device = {"console_host": "192.0.2.5", "mac_nosep": "fcecdaaabbcc"}
