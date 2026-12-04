@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf" content="{{CSRF}}">
 <title>diy-key · {{HOSTNAME}}</title>
+<script>
+try {
+  var a = localStorage.getItem("diy-accent");
+  if (["indigo", "turquoise", "green", "yellow", "pink"].indexOf(a) >= 0) {
+    document.documentElement.dataset.accent = a;
+  }
+} catch (e) {}
+</script>
 <style>
 :root {
   --bg: #0a0e13;
@@ -25,6 +33,10 @@
   --bad-soft: rgba(248, 113, 113, .12);
   --cyan: #22d3ee;
 }
+html[data-accent="turquoise"] { --accent: #2dd4bf; --accent-soft: rgba(45, 212, 191, .14); }
+html[data-accent="green"] { --accent: #34d399; --accent-soft: rgba(52, 211, 153, .14); }
+html[data-accent="yellow"] { --accent: #fbbf24; --accent-soft: rgba(251, 191, 36, .14); }
+html[data-accent="pink"] { --accent: #f472b6; --accent-soft: rgba(244, 114, 182, .14); }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -44,7 +56,16 @@ header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 }
 .brand b { display: block; font-size: 16px; letter-spacing: -.01em; }
 .brand span { display: block; color: var(--muted); font-size: 12px; }
-.pills { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.pills { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.accents { display: flex; gap: 6px; align-items: center; margin-right: 4px; }
+.accent-dot { width: 15px; height: 15px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line); cursor: pointer; }
+.accent-dot[data-accent="indigo"] { background: #818cf8; }
+.accent-dot[data-accent="turquoise"] { background: #2dd4bf; }
+.accent-dot[data-accent="green"] { background: #34d399; }
+.accent-dot[data-accent="yellow"] { background: #fbbf24; }
+.accent-dot[data-accent="pink"] { background: #f472b6; }
+.accent-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.accent-dot:hover { filter: brightness(1.08); border-color: var(--ink); }
 .pill { font-size: 11px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .pill.ok { color: var(--ok); border-color: rgba(52, 211, 153, .35); background: var(--ok-soft); }
 .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, .35); background: var(--warn-soft); }
@@ -107,6 +128,13 @@ button:disabled { opacity: .4; cursor: not-allowed; }
     <div class="mark">dk</div>
     <div class="brand"><b>diy-key</b><span id="hostname">{{HOSTNAME}}</span></div>
     <div class="pills">
+      <div class="accents" role="group" aria-label="Accent colour">
+        <button type="button" class="accent-dot" data-accent="indigo" title="Indigo" aria-label="Indigo accent"></button>
+        <button type="button" class="accent-dot" data-accent="turquoise" title="Turquoise" aria-label="Turquoise accent"></button>
+        <button type="button" class="accent-dot" data-accent="green" title="Green" aria-label="Green accent"></button>
+        <button type="button" class="accent-dot" data-accent="yellow" title="Yellow" aria-label="Yellow accent"></button>
+        <button type="button" class="accent-dot" data-accent="pink" title="Pink" aria-label="Pink accent"></button>
+      </div>
       <span id="adopted-pill" class="pill">checking</span>
       <span id="runtime-pill" class="pill">checking</span>
     </div>
@@ -344,6 +372,26 @@ $("clear").addEventListener("click", async () => {
 
 load();
 setInterval(load, 5000);
+</script>
+<script>
+(function () {
+  const colors = ["indigo", "turquoise", "green", "yellow", "pink"];
+  const root = document.documentElement;
+  function apply(name) {
+    if (!colors.includes(name)) name = "indigo";
+    root.dataset.accent = name;
+    document.querySelectorAll(".accent-dot").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.accent === name ? "true" : "false");
+    });
+    try { localStorage.setItem("diy-accent", name); } catch (e) {}
+  }
+  let saved = "indigo";
+  try { saved = localStorage.getItem("diy-accent") || "indigo"; } catch (e) {}
+  apply(saved);
+  document.querySelectorAll(".accent-dot").forEach(function (b) {
+    b.addEventListener("click", function () { apply(b.dataset.accent); });
+  });
+})();
 </script>
 </body>
 </html>

@@ -543,8 +543,10 @@ _task_lock = threading.Lock()
 _task_q = None
 # queued/running count every task; queued_<group>/running_<group> also count the tasks of a
 # group getTaskQueueInfo reports on its own ("ram": recognizeKeyFrames, "enhance": enhanceImage).
+# completed/failed are process-lifetime totals, incremented once when the worker finishes a task.
 _task_stats = {"queued": 0, "queued_ram": 0, "queued_enhance": 0, "running": 0,
-               "running_ram": 0, "running_enhance": 0, "dropped": 0}
+               "running_ram": 0, "running_enhance": 0, "dropped": 0,
+               "completed": 0, "failed": 0}
 # A recognizeKeyFrames task also counts under "face"/"lpr" when it will run that model
 # (UI_AUTO_FACE_RECOGNITION / UI_AUTO_LPR_RECOGNITION in getTaskQueueInfo).
 
@@ -600,13 +602,20 @@ def _task_worker(q):
                     clip_fetch.prune(os.path.join(STATE_DIR, "clips"))
             continue
         _task_ctx.wait_ms = age * 1000
+        ok = True
         try:
             fn(*args)
         except Exception:  # noqa: BLE001 -- one bad task must not kill the worker
+            ok = False
             log.exception("%s task failed", kind)
         finally:
             with _task_lock:
                 _count("running", group, -1)
+                state = "completed" if ok else "failed"
+                _task_stats[state] += 1
+                for g in group:
+                    key = f"{state}_{g}"
+                    _task_stats[key] = _task_stats.get(key, 0) + 1
 
 
 def _task_queue():
@@ -683,20 +692,26 @@ def task_queue_stats():
 
 
 def _queue_snapshot():
-    """The queue counters the reporter renders; only non-empty groups are listed."""
+    """The queue counters the reporter renders; only non-empty groups are listed. A group
+    stays listed after its first task because the completed/failed totals are lifetime."""
     stats = task_queue_stats()
     out = {
         "all": {
             "queued": stats.get("queued", 0),
             "running": stats.get("running", 0),
             "dropped": stats.get("dropped", 0),
+            "completed": stats.get("completed", 0),
+            "failed": stats.get("failed", 0),
         }
     }
-    for group in ("ram", "face", "lpr", "enhance"):
+    for group in ("ram", "face", "lpr", "enhance", "stt"):
         queued = stats.get(f"queued_{group}", 0)
         running = stats.get(f"running_{group}", 0)
-        if queued or running:
-            out[group] = {"queued": queued, "running": running, "dropped": 0}
+        completed = stats.get(f"completed_{group}", 0)
+        failed = stats.get(f"failed_{group}", 0)
+        if queued or running or completed or failed:
+            out[group] = {"queued": queued, "running": running, "dropped": 0,
+                          "completed": completed, "failed": failed}
     return out
 
 

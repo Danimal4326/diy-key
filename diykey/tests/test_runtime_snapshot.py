@@ -35,11 +35,16 @@ class TestRuntimeSnapshot(unittest.TestCase):
     def test_write_is_private_json(self):
         with tempfile.TemporaryDirectory() as d:
             path = runtime_snapshot.write(
-                d, connected=False, console_host="", ai_mode="", queues={}, models=[])
+                d, connected=False, console_host="", ai_mode="",
+                queues={"all": {"queued": 0, "running": 0, "dropped": 0,
+                                "completed": 4, "failed": 1}},
+                models=[])
             self.assertEqual(path, os.path.join(d, "runtime.json"))
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             with open(path) as f:
-                self.assertEqual(json.load(f)["models"], [])
+                saved = json.load(f)
+            self.assertEqual(saved["queues"]["all"]["completed"], 4)
+            self.assertEqual(saved["queues"]["all"]["failed"], 1)
 
 
 class TestQueueSnapshot(unittest.TestCase):
@@ -53,12 +58,33 @@ class TestQueueSnapshot(unittest.TestCase):
         with mock.patch.object(ucp4_client, "task_queue_stats", return_value=stats):
             snapshot = ucp4_client._queue_snapshot()
         self.assertEqual(snapshot["all"],
-                         {"queued": 2, "running": 1, "dropped": 3})
+                         {"queued": 2, "running": 1, "dropped": 3,
+                          "completed": 0, "failed": 0})
         self.assertEqual(snapshot["ram"],
-                         {"queued": 2, "running": 1, "dropped": 0})
+                         {"queued": 2, "running": 1, "dropped": 0,
+                          "completed": 0, "failed": 0})
         self.assertEqual(snapshot["lpr"],
-                         {"queued": 1, "running": 0, "dropped": 0})
+                         {"queued": 1, "running": 0, "dropped": 0,
+                          "completed": 0, "failed": 0})
         self.assertNotIn("face", snapshot)
+
+    def test_completed_and_failed_groups_stay_visible(self):
+        stats = {
+            "queued": 0, "running": 0, "dropped": 0,
+            "completed": 3, "failed": 1,
+            "completed_face": 2, "failed_face": 1,
+            "completed_ram": 2, "failed_ram": 0,
+            "completed_stt": 1, "failed_stt": 0,
+        }
+        with mock.patch.object(ucp4_client, "task_queue_stats", return_value=stats):
+            snapshot = ucp4_client._queue_snapshot()
+        self.assertEqual(snapshot["all"]["completed"], 3)
+        self.assertEqual(snapshot["all"]["failed"], 1)
+        self.assertEqual(snapshot["face"], {"queued": 0, "running": 0, "dropped": 0,
+                                            "completed": 2, "failed": 1})
+        self.assertEqual(snapshot["ram"]["completed"], 2)
+        self.assertEqual(snapshot["stt"]["completed"], 1)
+        self.assertNotIn("lpr", snapshot)
 
 
 if __name__ == "__main__":

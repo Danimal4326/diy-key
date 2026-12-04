@@ -63,10 +63,49 @@ def _post_cfg(cfg):
     return {"endpoint": cfg["endpoint"], "key": cfg["report_key"], "ca": cfg.get("ca")}
 
 
+def _outage_summary(status, now):
+    if not status.get("outage_active"):
+        return None
+    return {
+        "start": status.get("outage_start") or now,
+        "end": now,
+        "failures": int(status.get("outage_failures") or 0),
+        "last_error": str(status.get("outage_last_error") or "")[:300],
+        "restarted": bool(status.get("outage_restarted")),
+    }
+
+
+def _record_outage_failure(state_dir, err):
+    status = settings.read_status(state_dir)
+    fields = {
+        "outage_active": True,
+        "outage_failures": int(status.get("outage_failures") or 0) + 1,
+        "outage_last_error": str(err)[:300],
+    }
+    if not status.get("outage_active"):
+        fields["outage_start"] = _now()
+        fields["outage_restarted"] = False
+    settings.write_status(state_dir, **fields)
+
+
+def _clear_outage(state_dir):
+    settings.write_status(
+        state_dir,
+        outage_active=False,
+        outage_start="",
+        outage_failures=0,
+        outage_last_error="",
+        outage_restarted=False,
+    )
+
+
 def report_loop(state_dir, identity, console_host, started_epoch, stop):
     """Reload settings each cycle; idle until the UI or environment configures them."""
     backoff = 30
     last_error = None
+    persisted = settings.read_status(state_dir)
+    if persisted.get("outage_active"):
+        settings.write_status(state_dir, outage_restarted=True)
     while not stop.is_set():
         cfg, err = settings.load(state_dir)
         if err:
@@ -86,7 +125,8 @@ def report_loop(state_dir, identity, console_host, started_epoch, stop):
         except Exception as e:  # noqa: BLE001 - a metrics failure must not stop reports
             log.warning("host metrics unavailable: %s", e)
             metrics = {}
-        capabilities = ["host.reboot"] if cfg.get("control_key") else []
+        capabilities = control.CAPABILITIES if cfg.get("control_key") else []
+        status = settings.read_status(state_dir)
         report = payload.build_report(
             runtime=runtime,
             metrics=metrics,
@@ -95,6 +135,7 @@ def report_loop(state_dir, identity, console_host, started_epoch, stop):
             console_host=console_host,
             capabilities=capabilities,
             started_epoch=started_epoch,
+            outage=_outage_summary(status, _now()),
         )
         at = _now()
         settings.write_status(state_dir, last_attempt=at, target=cfg["endpoint"])
@@ -116,6 +157,7 @@ def report_loop(state_dir, identity, console_host, started_epoch, stop):
             continue
         except Exception as e:  # noqa: BLE001 - network/TLS errors
             log.warning("report: post failed: %s", e)
+            _record_outage_failure(state_dir, e)
             settings.write_status(state_dir, last_status=0, last_error=str(e))
             stop.wait(max(30, min(300, backoff)))
             backoff = min(backoff * 2, 300)
@@ -123,6 +165,8 @@ def report_loop(state_dir, identity, console_host, started_epoch, stop):
 
         backoff = 30
         settings.write_status(state_dir, last_success=_now(), last_status=202, last_error="")
+        if status.get("outage_active"):
+            _clear_outage(state_dir)
         stop.wait(cfg["interval"])
 
 
@@ -160,7 +204,7 @@ def main():
                          args=(state_dir, identity, console_host, started_epoch, stop),
                          name="orchestrator-report", daemon=True),
         threading.Thread(target=control.run_loop,
-                         args=(lambda: settings.load(state_dir), control.Runner(), stop),
+                         args=(lambda: settings.load(state_dir), control.Runner(state_dir), stop),
                          name="orchestrator-control", daemon=True),
     ]
     for thread in threads:
