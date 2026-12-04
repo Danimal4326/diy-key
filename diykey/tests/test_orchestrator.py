@@ -58,11 +58,11 @@ class TestPayload(unittest.TestCase):
     def setUp(self):
         self.now = datetime.now(timezone.utc)
 
-    def build(self, rt=None, adopted=True, caps=("host.reboot",)):
+    def build(self, rt=None, adopted=True, caps=("host.reboot",), outage=None):
         return payload.build_report(
             runtime=rt, metrics=metrics(), identity=identity(), adopted=adopted,
             console_host="console.example", capabilities=list(caps),
-            started_epoch=self.now.timestamp() - 60, now=self.now)
+            started_epoch=self.now.timestamp() - 60, now=self.now, outage=outage)
 
     def test_ok_report(self):
         report = self.build(runtime(self.now))
@@ -88,6 +88,12 @@ class TestPayload(unittest.TestCase):
         self.assertEqual(
             {e["id"] for e in report["entities"] if e["kind"] == "model"},
             {"model-second_verifier_mlabel"})
+
+    def test_outage_summary_is_included(self):
+        outage = {"start": "2026-12-04T06:00:00Z", "end": "2026-12-04T10:00:00Z",
+                  "failures": 12, "last_error": "connection refused", "restarted": True}
+        report = self.build(runtime(self.now), outage=outage)
+        self.assertEqual(report["outage"], outage)
 
     def test_missing_runtime_is_error_when_not_adopted(self):
         report = self.build(rt=None, adopted=False)

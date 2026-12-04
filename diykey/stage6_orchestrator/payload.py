@@ -155,7 +155,7 @@ def _model_entities(models):
 
 
 def build_report(*, runtime, metrics, identity, adopted, console_host,
-                 capabilities, started_epoch, now=None):
+                 capabilities, started_epoch, now=None, outage=None):
     """Build one report. Uptime is the reporter process uptime."""
     now = now or datetime.now(timezone.utc)
     fresh = runtime_fresh(runtime, now)
@@ -197,7 +197,7 @@ def build_report(*, runtime, metrics, identity, adopted, console_host,
     if started_epoch:
         uptime = max(0, int(now.timestamp() - started_epoch))
 
-    return {
+    report = {
         "schema": SCHEMA,
         "collected_at": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "kind": KIND,
@@ -222,3 +222,6 @@ def build_report(*, runtime, metrics, identity, adopted, console_host,
         "entities": entities,
         "capabilities": list(capabilities or []),
     }
+    if outage:
+        report["outage"] = outage
+    return report
