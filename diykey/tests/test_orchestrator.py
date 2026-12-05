@@ -412,7 +412,9 @@ class TestRunner(unittest.TestCase):
                              0o600)
 
     def test_capabilities_is_defined_for_reports(self):
-        self.assertEqual(control.CAPABILITIES, ["host.reboot"])
+        self.assertEqual(control.CAPABILITIES, [
+            "host.reboot", "settings.get", "settings.set", "settings.restart",
+        ])
 
     def test_failed_state_write_does_not_look_scheduled(self):
         with tempfile.TemporaryDirectory() as d:
@@ -489,6 +491,102 @@ class TestRunner(unittest.TestCase):
             thread_cls.return_value.is_alive.return_value = False
             reporter.main()
         runner_cls.assert_called_once_with(state_dir="/sd")
+
+
+class TestSettings(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = self.tmp.name
+        for key in ("DIYKEY_FACE", "DIYKEY_FACE_THRESH", "DIYKEY_DEBUG",
+                    "DIYKEY_VLM_API_KEY"):
+            os.environ.pop(key, None)
+        self.runner = control.Runner(state_dir=self.d)
+
+    @staticmethod
+    def _post(posts):
+        def post(cid, status, result=None, error_text=None):
+            posts.append((cid, status, result, error_text))
+        return post
+
+    def test_get_returns_the_catalog(self):
+        with open(os.path.join(self.d, "diykey.env"), "w") as f:
+            f.write("DIYKEY_FACE_THRESH=0.7\n")
+        posts = []
+        self.runner.handle({"id": "g1", "action": "settings.get"}, self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        snap = posts[0][2]["settings"]
+        modules = {m["id"]: m for m in snap["modules"]}
+        self.assertIn("face", modules)
+        self.assertEqual(modules["face"]["enable"]["key"], "DIYKEY_FACE")
+        system = {row["key"]: row for row in snap["system"]}
+        self.assertIn("DIYKEY_TASK_WORKERS", system)
+        self.assertTrue(snap["target"]["env_file"].endswith("diykey.env"))
+
+    def test_set_writes_and_returns_a_fresh_snapshot(self):
+        posts = []
+        self.runner.handle(
+            {"id": "g2", "action": "settings.set",
+             "params": {"values": json.dumps({"DIYKEY_FACE_THRESH": "0.9"})}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        self.assertEqual(posts[0][2]["changed"], ["DIYKEY_FACE_THRESH"])
+        with open(os.path.join(self.d, "diykey.env")) as f:
+            self.assertIn("DIYKEY_FACE_THRESH=0.9", f.read())
+        face = next(m for m in posts[0][2]["settings"]["modules"] if m["id"] == "face")
+        row = next(s for s in face["settings"] if s["key"] == "DIYKEY_FACE_THRESH")
+        self.assertEqual(row["value"], "0.9")
+
+    def test_set_keeps_a_blank_secret(self):
+        with open(os.path.join(self.d, "diykey.env"), "w") as f:
+            f.write("DIYKEY_VLM_API_KEY=secret\n")
+        posts = []
+        self.runner.handle(
+            {"id": "g3", "action": "settings.set",
+             "params": {"values": {"DIYKEY_VLM_API_KEY": ""}}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        with open(os.path.join(self.d, "diykey.env")) as f:
+            self.assertIn("DIYKEY_VLM_API_KEY=secret", f.read())
+
+    def test_set_rejects_an_unknown_key(self):
+        posts = []
+        self.runner.handle(
+            {"id": "g4", "action": "settings.set",
+             "params": {"values": {"NOPE": "1"}}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "failed")
+        self.assertIn("unknown setting", posts[0][3])
+
+    def test_restart_posts_before_restarting(self):
+        order = []
+        with mock.patch.object(control.targets, "restart",
+                               side_effect=lambda *a, **k: order.append("restart")):
+            self.runner.handle(
+                {"id": "g5", "action": "settings.restart"},
+                lambda cid, status, result=None, error_text=None:
+                order.append("post"))
+        self.assertEqual(order, ["post", "restart"])
+
+    def test_save_and_restart_posts_before_restarting(self):
+        order = []
+        with mock.patch.object(control.targets, "restart",
+                               side_effect=lambda *a, **k: order.append("restart")):
+            self.runner.handle(
+                {"id": "g6", "action": "settings.set",
+                 "params": {"values": {"DIYKEY_FACE_THRESH": "0.9"}, "restart": True}},
+                lambda cid, status, result=None, error_text=None:
+                order.append("post"))
+        self.assertEqual(order, ["post", "restart"])
+
+    def test_terminal_state_survives_a_restart(self):
+        posts = []
+        self.runner.handle({"id": "g7", "action": "settings.get"}, self._post(posts))
+        again = []
+        control.Runner(state_dir=self.d).handle(
+            {"id": "g7", "action": "settings.get"}, self._post(again))
+        self.assertEqual(again[0][1], "succeeded")
+        self.assertIsNone(again[0][2])
 
 
 class TestLoops(unittest.TestCase):
