@@ -2,18 +2,23 @@
 # Copyright (C) 2026 hutchx86
 """Execute orchestrator commands for diy-key and post the result.
 
-Only host.reboot exists. The command is marked seen before the reboot is
-scheduled, so a redelivery after the lease posts the same success result and
-does not schedule a second reboot.
+Only host.reboot exists. The command is marked seen, and that is written to
+<state-dir>/orchestrator-commands.json, before the reboot is scheduled. A
+redelivery after the lease (also one after the reboot itself, when the result
+post failed) posts the same result again and does not reboot a second time.
 """
+import json
 import logging
+import os
 import random
 import subprocess
-import time
 
 import client
+from core import config
 
 log = logging.getLogger("orchestrator")
+
+CAPABILITIES = ["host.reboot"]
 
 
 def _jitter(seconds):
@@ -24,35 +29,99 @@ def system_reboot():
     subprocess.run(["shutdown", "-r", "now"], check=False)
 
 
-class Runner:
-    """Dispatch one command at a time; injectable reboot and post for tests."""
+SEEN_FILE = "orchestrator-commands.json"
+SEEN_MAX = 200
 
-    def __init__(self, reboot=None):
+
+class Runner:
+    """Dispatch one command at a time; injectable reboot and post for tests.
+
+    With a state_dir the seen command IDs survive a restart or reboot (the last
+    SEEN_MAX of them); without one they live in memory only.
+    """
+
+    def __init__(self, state_dir=None, reboot=None):
         self.reboot = reboot or system_reboot
-        self.seen = {}
+        self.path = os.path.join(state_dir, SEEN_FILE) if state_dir else None
+        self.load_error = ""
+        self.seen = self._load()
+
+    def _load(self):
+        if not self.path:
+            return {}
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            self.load_error = str(e)
+            log.warning("control: seen-command file unreadable: %s", e)
+            return {}
+        seen = data.get("seen") if isinstance(data, dict) else None
+        if not isinstance(seen, dict):
+            self.load_error = "seen-command file has no seen map"
+            log.warning("control: %s", self.load_error)
+            return {}
+        return {str(k): str(v) for k, v in seen.items()}
+
+    def _mark(self, cid, state):
+        updated = dict(self.seen)
+        updated.pop(cid, None)
+        updated[cid] = state
+        while len(updated) > SEEN_MAX:
+            updated.pop(next(iter(updated)))
+        if self.path:
+            try:
+                config.atomic_write_json(self.path, {"seen": updated})
+            except OSError as e:
+                log.error("control: cannot persist seen commands: %s", e)
+                raise
+        self.seen = updated
 
     def handle(self, command, post):
-        cid = str((command or {}).get("id") or "")
-        action = (command or {}).get("action")
+        if not isinstance(command, dict):
+            log.warning("control: command is not an object; ignoring")
+            return
+        cid = str(command.get("id") or "")
+        action = command.get("action")
         if not cid:
             log.warning("control: command without an id; ignoring")
             return
-        if cid in self.seen:
-            if action == "host.reboot":
-                try:
-                    post(cid, "succeeded", {"reboot_scheduled": True, "duplicate": True})
-                except Exception as e:  # noqa: BLE001 - the command is already applied
-                    log.warning("control: duplicate result for %s failed: %s", cid, e)
+        if self.load_error:
+            try:
+                post(cid, "failed", None, f"state_unreadable: {self.load_error}")
+            except Exception as e:  # noqa: BLE001
+                log.warning("control: failure result for %s failed: %s", cid, e)
             return
-        if action != "host.reboot":
-            self.seen[cid] = "rejected"
+        state = self.seen.get(cid)
+        if state == "scheduled":
+            try:
+                post(cid, "succeeded", {"reboot_scheduled": True, "duplicate": True})
+            except Exception as e:  # noqa: BLE001 - the command is already applied
+                log.warning("control: duplicate result for %s failed: %s", cid, e)
+            return
+        if state == "rejected" or action != "host.reboot":
+            if state is None:
+                try:
+                    self._mark(cid, "rejected")
+                except OSError as e:
+                    log.warning("control: cannot persist rejection for %s: %s", cid, e)
             try:
                 post(cid, "failed", None, f"unsupported_action: {action}")
             except Exception as e:  # noqa: BLE001
                 log.warning("control: failure result for %s failed: %s", cid, e)
             return
 
-        self.seen[cid] = "scheduled"
+        try:
+            self._mark(cid, "scheduled")
+        except OSError as e:
+            # Without a durable record a redelivery after the reboot would reboot again.
+            try:
+                post(cid, "failed", None, f"state_not_writable: {e}")
+            except Exception as pe:  # noqa: BLE001
+                log.warning("control: failure result for %s failed: %s", cid, pe)
+            return
         try:
             post(cid, "succeeded", {"reboot_scheduled": True})
         except Exception as e:  # noqa: BLE001 - the reboot still needs to happen
@@ -70,7 +139,7 @@ def run_loop(load_config, runner, stop, interval=5,
     load_config returns (config, error). A missing control key idles the loop;
     a malformed saved config logs its error until it is fixed in the web UI.
     """
-    urlopen = urlopen or client.request.urlopen
+    urlopen = urlopen or client.open_no_redirect
     backoff = interval
 
     while not stop.is_set():
@@ -99,11 +168,6 @@ def run_loop(load_config, runner, stop, interval=5,
         except client.RateLimited as e:
             stop.wait(e.retry_after or interval)
             continue
-        except client.OrchestratorError as e:
-            log.warning("control: poll: %s", e)
-            stop.wait(_jitter(backoff))
-            backoff = min(backoff * 2, 60)
-            continue
         except Exception as e:  # noqa: BLE001 - network/TLS errors
             log.warning("control: poll: %s", e)
             stop.wait(_jitter(backoff))
@@ -114,5 +178,8 @@ def run_loop(load_config, runner, stop, interval=5,
         if command is None:
             stop.wait(interval)
             continue
-        runner.handle(command, post)
+        try:
+            runner.handle(command, post)
+        except Exception:  # noqa: BLE001 - one bad command must not end the control loop
+            log.exception("control: command handling failed")
         stop.wait(1)

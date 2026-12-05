@@ -88,9 +88,9 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(cfg["endpoint"], "https://orch.example/api/v1/report")
 
     def test_private_http_endpoint_is_allowed(self):
-        cfg, err = self.save(endpoint="http://10.10.10.5:9000/api/v1/report")
+        cfg, err = self.save(endpoint="http://10.0.0.5:9000/api/v1/report")
         self.assertEqual(err, "")
-        self.assertEqual(cfg["commands_url"], "http://10.10.10.5:9000/api/v1/commands")
+        self.assertEqual(cfg["commands_url"], "http://10.0.0.5:9000/api/v1/commands")
 
     def test_invalid_save_is_rejected(self):
         for kw in ({"endpoint": ""},
@@ -104,6 +104,52 @@ class TestSettings(unittest.TestCase):
     def test_missing_ca_is_rejected(self):
         _, err = self.save(ca="/does/not/exist/ca.pem")
         self.assertIn("CA bundle", err)
+
+    def test_unloadable_ca_is_rejected(self):
+        bogus = os.path.join(self.d, "ca.pem")
+        with open(bogus, "w") as f:
+            f.write("not a certificate")
+        _, err = self.save(ca=bogus)
+        self.assertEqual(err, "CA bundle cannot be loaded")
+
+    def test_new_endpoint_needs_the_report_key_again(self):
+        self.save()
+        _, err = self.save(endpoint="https://other.example/api/v1/report", report_key="")
+        self.assertIn("report key again", err)
+        cfg, _ = settings.load(self.d)
+        self.assertEqual(cfg["endpoint"], "https://orch.example/api/v1/report")
+
+    def test_new_endpoint_needs_the_control_key_again(self):
+        self.save(control_key="diyo_b")
+        _, err = self.save(endpoint="https://other.example/api/v1/report")
+        self.assertIn("control key again", err)
+        cfg, err = self.save(endpoint="https://other.example/api/v1/report",
+                             clear_control_key=True)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["control_key"], "")
+
+    def test_bad_environment_is_an_error_not_an_exception(self):
+        env = {"DIY_ORCHESTRATOR_ENDPOINT": "https://o.example/report",
+               "DIY_ORCHESTRATOR_KEY": "diyo_x"}
+        with mock.patch.dict(os.environ, env):
+            cfg, err = settings.load(self.d)
+        self.assertIsNone(cfg)
+        self.assertIn("/api/v1/report", err)
+        with mock.patch.dict(os.environ, {**env, "DIY_ORCHESTRATOR_KEY": "nope",
+                                          "DIY_ORCHESTRATOR_ENDPOINT":
+                                          "https://o.example/api/v1/report"}):
+            cfg, err = settings.load(self.d)
+        self.assertIsNone(cfg)
+        self.assertIn("diyo_", err)
+
+    def test_environment_commands_endpoint_is_used(self):
+        env = {"DIY_ORCHESTRATOR_ENDPOINT": "https://o.example/api/v1/report",
+               "DIY_ORCHESTRATOR_KEY": "diyo_x",
+               "DIY_ORCHESTRATOR_COMMANDS_ENDPOINT": "https://c.example/cmds"}
+        with mock.patch.dict(os.environ, env):
+            cfg, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["commands_url"], "https://c.example/cmds")
 
     def test_status_roundtrip(self):
         settings.write_status(self.d, last_status=202, last_error="")

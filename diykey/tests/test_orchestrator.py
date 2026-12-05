@@ -192,19 +192,22 @@ class TestClientConfig(unittest.TestCase):
                 "http://127.0.0.1:8080/api/v1/report",
                 "http://[::1]:8080/api/v1/report",
                 "http://localhost:8080/api/v1/report",
-                "http://10.10.10.5:8080/api/v1/report",
+                "http://10.0.0.5:8080/api/v1/report",
                 "http://172.16.4.2:8080/api/v1/report",
                 "http://192.168.1.20:8080/api/v1/report",
-                "http://169.254.10.5:8080/api/v1/report",
-                "http://orchestrator.lan:8080/api/v1/report",
-                "http://diy-orchestrator:8080/api/v1/report",
+                "http://100.64.1.2:8080/api/v1/report",
+                "http://[fd00::1]:8080/api/v1/report",
             ):
                 client.validate_url(url)
 
-    def test_http_rejected_on_public_hosts(self):
+    def test_http_rejected_on_public_and_link_local_hosts(self):
         with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": ""}):
             for url in (
                 "http://8.8.8.8:8080/api/v1/report",
+                "http://192.0.2.10:8080/api/v1/report",
+                "http://169.254.10.5:8080/api/v1/report",
+                "http://orchestrator.lan:8080/api/v1/report",
+                "http://diy-orchestrator:8080/api/v1/report",
                 "http://orchestrator.example.com/api/v1/report",
             ):
                 with self.assertRaises(ValueError):
@@ -292,6 +295,58 @@ class TestClientRequests(unittest.TestCase):
         self.assertEqual(seen["body"]["status"], "succeeded")
 
 
+class TestClientHardening(unittest.TestCase):
+    def test_redirect_is_not_followed_with_the_key(self):
+        from urllib import request as urequest
+        handler = client._NoRedirect()
+        req = urequest.Request("https://o.example/api/v1/report", data=b"{}",
+                               headers={"Authorization": "Bearer diyo_x"})
+        self.assertIsNone(handler.redirect_request(req, None, 302, "Found", {},
+                                                   "http://evil.example/"))
+
+        def fake(req, timeout, context):
+            raise error.HTTPError(req.full_url, 302, "Found",
+                                  {"Location": "http://evil.example/"}, io.BytesIO(b""))
+
+        with self.assertRaises(client.OrchestratorError) as ctx:
+            client.post_report({"endpoint": "https://o/api/v1/report", "key": "k"}, {},
+                               urlopen=fake)
+        self.assertEqual(ctx.exception.status, 302)
+
+    def test_retry_after_is_capped(self):
+        def fake(req, timeout, context):
+            raise error.HTTPError(req.full_url, 429, "slow down",
+                                  {"Retry-After": "999999"}, io.BytesIO(b""))
+
+        with self.assertRaises(client.RateLimited) as ctx:
+            client.post_report({"endpoint": "https://o/api/v1/report", "key": "k"}, {},
+                               urlopen=fake)
+        self.assertEqual(ctx.exception.retry_after, client.MAX_RETRY_AFTER)
+
+    def test_post_report_returns_the_status(self):
+        code = client.post_report({"endpoint": "https://o/api/v1/report", "key": "k"}, {},
+                                  urlopen=lambda req, timeout, context: FakeResponse(200))
+        self.assertEqual(code, 200)
+
+    def test_non_object_command_is_invalid(self):
+        for body in (b"[1]", b'"x"', b'{"command": [1]}'):
+            with self.assertRaises(client.Invalid):
+                client.get_command("https://o/api/v1/commands", "k",
+                                   urlopen=lambda req, timeout, context, b=body:
+                                   FakeResponse(200, b))
+
+    def test_wrapped_and_bare_commands(self):
+        for body in (b'{"command": {"id": "1", "action": "host.reboot"}}',
+                     b'{"id": "1", "action": "host.reboot"}'):
+            cmd = client.get_command("https://o/api/v1/commands", "k",
+                                     urlopen=lambda req, timeout, context, b=body:
+                                     FakeResponse(200, b))
+            self.assertEqual(cmd["id"], "1")
+        self.assertIsNone(client.get_command(
+            "https://o/api/v1/commands", "k",
+            urlopen=lambda req, timeout, context: FakeResponse(200, b'{"command": null}')))
+
+
 class TestRunner(unittest.TestCase):
     def test_reboot_once_and_duplicate_result(self):
         calls = []
@@ -328,6 +383,155 @@ class TestRunner(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(posts[0][1], "failed")
         self.assertIn("unsupported_action", posts[0][2])
+
+    def test_rejected_redelivery_posts_the_failure_again(self):
+        posts = []
+        runner = control.Runner(reboot=lambda: None)
+        post = lambda cid, status, result=None, error_text=None: posts.append(status)  # noqa: E731
+        runner.handle({"id": "cmd-2", "action": "exec"}, post)
+        runner.handle({"id": "cmd-2", "action": "exec"}, post)
+        self.assertEqual(posts, ["failed", "failed"])
+
+    def test_seen_survives_a_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+            cmd = {"id": "cmd-1", "action": "host.reboot"}
+
+            def failing_post(*_a, **_k):
+                raise OSError("network down")
+
+            control.Runner(state_dir=d, reboot=lambda: calls.append("reboot")).handle(
+                cmd, failing_post)
+            posts = []
+            control.Runner(state_dir=d, reboot=lambda: calls.append("reboot")).handle(
+                cmd, lambda cid, status, result=None, error_text=None:
+                posts.append(result))
+            self.assertEqual(calls, ["reboot"])
+            self.assertTrue(posts[0]["duplicate"])
+            self.assertEqual(os.stat(os.path.join(d, control.SEEN_FILE)).st_mode & 0o777,
+                             0o600)
+
+    def test_capabilities_is_defined_for_reports(self):
+        self.assertEqual(control.CAPABILITIES, ["host.reboot"])
+
+    def test_failed_state_write_does_not_look_scheduled(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, posts = [], []
+            runner = control.Runner(state_dir=d, reboot=lambda: calls.append("reboot"))
+            cmd = {"id": "cmd-1", "action": "host.reboot"}
+            post = lambda cid, status, result=None, error_text=None: posts.append(status)  # noqa: E731
+            with mock.patch.object(control.config, "atomic_write_json",
+                                   side_effect=[OSError("read-only"), None]):
+                runner.handle(cmd, post)
+                runner.handle(cmd, post)
+            self.assertEqual(calls, ["reboot"])
+            self.assertEqual(posts, ["failed", "succeeded"])
+
+    def test_corrupt_seen_file_refuses_the_reboot(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, control.SEEN_FILE), "w") as f:
+                f.write("{not json")
+            calls, posts = [], []
+            runner = control.Runner(state_dir=d, reboot=lambda: calls.append("reboot"))
+            runner.handle({"id": "cmd-1", "action": "host.reboot"},
+                          lambda cid, status, result=None, error_text=None:
+                          posts.append((status, error_text)))
+            self.assertEqual(calls, [])
+            self.assertEqual(posts[0][0], "failed")
+            self.assertIn("state_unreadable", posts[0][1])
+
+    def test_rejected_command_posts_failure_when_state_is_unwritable(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, posts = [], []
+            runner = control.Runner(state_dir=d, reboot=lambda: calls.append("reboot"))
+            with mock.patch.object(control.config, "atomic_write_json",
+                                   side_effect=OSError("read-only")):
+                runner.handle({"id": "cmd-2", "action": "exec"},
+                              lambda cid, status, result=None, error_text=None:
+                              posts.append((status, error_text)))
+            self.assertEqual(calls, [])
+            self.assertEqual(posts[0][0], "failed")
+            self.assertIn("unsupported_action", posts[0][1])
+
+    def test_unwritable_state_refuses_the_reboot(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls, posts = [], []
+            runner = control.Runner(state_dir=d, reboot=lambda: calls.append("reboot"))
+            with mock.patch.object(control.config, "atomic_write_json",
+                                   side_effect=OSError("read-only")):
+                runner.handle({"id": "cmd-1", "action": "host.reboot"},
+                              lambda cid, status, result=None, error_text=None:
+                              posts.append((status, error_text)))
+            self.assertEqual(calls, [])
+            self.assertEqual(posts[0][0], "failed")
+            self.assertIn("state_not_writable", posts[0][1])
+
+    def test_seen_is_bounded(self):
+        runner = control.Runner(reboot=lambda: None)
+        post = lambda *a, **k: None  # noqa: E731
+        for i in range(control.SEEN_MAX + 10):
+            runner.handle({"id": f"c{i}", "action": "exec"}, post)
+        self.assertEqual(len(runner.seen), control.SEEN_MAX)
+        self.assertNotIn("c0", runner.seen)
+
+    def test_reporter_wires_the_state_dir(self):
+        import reporter
+        with mock.patch.object(reporter.control, "Runner") as runner_cls, \
+                mock.patch.object(reporter.threading, "Thread") as thread_cls, \
+                mock.patch.object(reporter.config, "load_config_and_logging",
+                                  return_value={"hostname": "h", "device_id": "d"}), \
+                mock.patch.object(reporter.config, "add_common_flags"), \
+                mock.patch.object(reporter.config, "resolve_state_dir", return_value="/sd"), \
+                mock.patch.object(reporter.config, "effective_fw_version", return_value="1"), \
+                mock.patch.object(reporter.settings, "load", return_value=(None, "")), \
+                mock.patch.object(reporter.signal, "signal"), \
+                mock.patch.object(reporter.sys, "argv", ["reporter.py"]):
+            thread_cls.return_value.is_alive.return_value = False
+            reporter.main()
+        runner_cls.assert_called_once_with(state_dir="/sd")
+
+
+class TestLoops(unittest.TestCase):
+    def test_control_loop_survives_a_bad_command(self):
+        stop = mock.MagicMock()
+        stop.is_set.side_effect = [False, False, True]
+        cfg = {"control_key": "diyo_c", "commands_url": "https://o/api/v1/commands"}
+        runner = mock.MagicMock()
+        runner.handle.side_effect = [AttributeError("boom"), None]
+        with mock.patch.object(control.client, "get_command",
+                               return_value={"id": "1", "action": "host.reboot"}):
+            control.run_loop(lambda: (cfg, ""), runner, stop)
+        self.assertEqual(runner.handle.call_count, 2)
+
+    def test_report_loop_survives_an_unexpected_error(self):
+        import reporter
+        stop = mock.MagicMock()
+        stop.is_set.side_effect = [False, False, True]
+        cfg = {"endpoint": "https://o/api/v1/report", "report_key": "diyo_x",
+               "interval": 5}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(reporter.settings, "load", return_value=(cfg, "")), \
+                mock.patch.object(reporter, "_report_once",
+                                  side_effect=[OSError("disk full"), 5]) as once:
+            reporter.report_loop(d, {}, "", 0, stop)
+        self.assertEqual(once.call_count, 2)
+        self.assertEqual([c.args[0] for c in stop.wait.call_args_list], [30, 5])
+
+    def test_report_records_the_real_status(self):
+        import reporter
+        cfg = {"endpoint": "https://o/api/v1/report", "report_key": "diyo_x",
+               "interval": 5}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(reporter.system_stats, "collect_system_metrics",
+                                  return_value={}), \
+                mock.patch.object(reporter.client, "post_report", return_value=200):
+            wait = reporter._report_once(d, {"id": "x"}, "", 0, cfg, {"backoff": 30})
+            self.assertEqual(wait, 5)
+            self.assertEqual(reporter.settings.read_status(d)["last_status"], 200)
+            with mock.patch.object(reporter.client, "post_report",
+                                   side_effect=client.Invalid("conflict", 409)):
+                reporter._report_once(d, {"id": "x"}, "", 0, cfg, {"backoff": 30})
+            self.assertEqual(reporter.settings.read_status(d)["last_status"], 409)
 
 
 if __name__ == "__main__":

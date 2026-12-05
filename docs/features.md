@@ -59,8 +59,9 @@ default 0.8); below that, or when it finds nothing, the camera's detection stand
   camera that is not on it. See [Second Stage Verification does nothing for a
   camera](#second-stage-verification-does-nothing-for-a-camera).
 - Detections from UniFi cameras trigger it.
-- **Person stays greyed out** until the key offers person re-ID (`DIYKEY_REID_MODEL`). Reload the
-  browser after starting the key with it.
+- **Person is offered by default** (`supportPersonReId`); `DIYKEY_PERSON_REID=0` hides it.
+  `DIYKEY_REID_MODEL` adds the tap-to-find vectors and is not needed for this class. Reload the
+  browser after changing it.
 - **Works when:** the key's log shows `verify <event> … claimed person -> person 0.93 …` and a
   `fastReverification … -> 200` line, and the detection's confidence in Protect goes up.
 

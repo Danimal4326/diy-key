@@ -230,9 +230,12 @@ def _openai_backend(model):
             # per-occurrence frequency_penalty misspells labels that reuse description words.
             "repetition_penalty": REPETITION_PENALTY,
         }
+        headers = {"Content-Type": "application/json"}
+        api_key = (os.environ.get("DIYKEY_VLM_API_KEY") or "").strip()
+        if api_key:
+            headers["Authorization"] = "Bearer " + api_key
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json"},
-                                     method="POST")
+                                     headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout or summary_timeout()) as resp:
                 if resp.status != 200:

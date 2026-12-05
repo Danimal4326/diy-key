@@ -205,20 +205,42 @@ and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` o
 it until you remove the device from Protect and adopt it again.
 ## Local web UI
 
-Each instance runs a small management UI on `http://127.0.0.1:8091` by default.
-It shows CPU/GPU/NPU, memory, storage and temperature, the adopted console,
-firmware, AI mode, queue and model state, and the last orchestrator report. The
-orchestrator form saves the endpoint, report and control keys, interval and CA
-path.
+Each instance runs a management console on `http://127.0.0.1:8091` by default.
+Its Activity view shows CPU/GPU/NPU, memory, storage, temperature, the adopted
+console, 24-hour counters, the task feed and stage times. Services shows the key
+core, PostgreSQL and the model endpoints. Modules edits every AI feature and its
+settings; Models shows the configured model per feature and the summary and
+speech endpoints; Settings holds the key-level settings and the orchestrator
+form. Settings are written to `diykey.env`, not to a second file. [`webui.md`](docs/webui.md)
+documents the views and the API.
+
+| Target | Settings file | Apply |
+|---|---|---|
+| Linux systemd | `<state-dir>/diykey.env` | `systemctl restart <unit>` |
+| macOS launchd | `~/.diy-key/<instance>/diykey.env` | touches the instance's `restart` file |
+| Docker | `/config/diykey.env`, mounted from `docker/diykey.env` | `docker compose up -d` |
+
+Saving keeps a `0600` backup, preserves comments and unknown keys, and never
+returns a saved key to the browser. Docker cannot recreate itself without the
+Docker socket, so the console asks you to run `docker compose up -d`.
 
 - `DIYKEY_WEBUI_PORT` sets the port; use a different one per instance.
 - `DIYKEY_WEBUI_BIND` sets the bind address; loopback is the default.
-- `DIYKEY_WEBUI_ALLOW_REMOTE=1` permits a non-loopback bind. There is no TLS or
-  login; use an SSH tunnel rather than exposing it.
+- `DIYKEY_WEBUI_ALLOW_REMOTE=1` permits a non-loopback bind. There is no TLS;
+  prefer an SSH tunnel to exposing it.
+- `DIYKEY_WEBUI_TOKEN` sets the access token needed to save or clear settings,
+  read logs and restart. Without it the UI creates `<state-dir>/webui-token`
+  (mode `0600`) on first start; enter its contents in the Access token field.
+  Reading status needs no token.
+- `DIYKEY_WEBUI_HOSTS` lists extra host names (comma-separated) the UI answers
+  to. IP addresses and `localhost` always work; any other `Host` header gets
+  421, which blocks DNS-rebinding pages.
 - `DIYKEY_WEBUI=0` disables the process.
 
 The form writes `<state-dir>/orchestrator.json` at mode `0600`. Keys are never
-returned to the browser, and leaving a key field blank keeps the current value.
+returned to the browser. A blank key field keeps the current value while the
+endpoint stays the same; changing the endpoint requires the report key (and the
+control key, or ticking Remove) again, so stored keys never go to a new server.
 The reporter reloads the file on its next cycle, so no restart is needed.
 
 ## diy-orchestrator
@@ -241,20 +263,27 @@ cleared. `DIYKEY_ORCHESTRATOR=0` disables the reporter child.
 | `DIY_ORCHESTRATOR_CONTROL_KEY` | no | Control key; enables the poll loop and `host.reboot` |
 | `DIY_ORCHESTRATOR_INTERVAL` | no | Report period in seconds, default 30 |
 | `DIY_ORCHESTRATOR_CA` | no | CA bundle for a private orchestrator certificate |
+| `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT` | no | Commands URL when it is not the report URL with `/report` → `/commands` |
 
 The report carries host CPU/GPU/memory/temperature/storage, adoption and console
 state, AI mode, and the queue and model state from the ucp4 stage. The ucp4
 client writes `runtime.json` in the instance state directory every 5 seconds;
 the reporter treats a missing or older-than-30-second snapshot as stale. The
 control loop polls every 5 seconds and implements `host.reboot`; it posts the
-success result before scheduling `shutdown -r now`. Keys are never logged.
+success result before scheduling `shutdown -r now`. Seen command IDs are kept in
+`<state-dir>/orchestrator-commands.json`, so a command redelivered after the
+reboot is answered again rather than rebooting a second time; if that file
+cannot be written the reboot is refused. HTTP redirects are never followed, so
+the keys only go to the configured URL. The reporter and web UI are optional
+children: if either exits, `run_all.py` logs it and the device keeps running.
+Keys are never logged.
 
 ## Verification
 
 No hardware needed:
 
 ```bash
-cd diykey && python3 -m unittest discover -s tests -v   # 1013 tests
+cd diykey && python3 -m unittest discover -s tests -v   # 1096 tests
 ```
 
 Verified live on an Orange Pi 5 Plus against a real UNVR (2026-09-07): discovery,

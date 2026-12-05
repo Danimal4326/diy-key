@@ -20,7 +20,7 @@ class TestStageWiring(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(self.d, True))
 
-    def _run(self, argv, env=None):
+    def _run(self, argv, env=None, make_proc=None, sleep=None):
         proc = mock.MagicMock()
         proc.pid = 1234
         proc.poll.return_value = 1  # triggers one supervised-exit pass
@@ -42,11 +42,11 @@ class TestStageWiring(unittest.TestCase):
                 mock.patch.object(run_all.config, "_iface_mac", return_value="AABBCCDDEEFF"), \
                 mock.patch.object(run_all.fw_release, "settle_fw_version") as settle, \
                 mock.patch.object(run_all.subprocess, "Popen", return_value=proc) as popen, \
-                mock.patch.object(run_all.time, "sleep"), \
+                mock.patch.object(run_all.time, "sleep", side_effect=sleep), \
                 mock.patch.object(run_all.sys, "argv", ["run_all.py", *argv]):
             def start(*_args, **_kwargs):
                 self.assertTrue(settle.called)
-                return proc
+                return make_proc(_args[0]) if make_proc else proc
 
             popen.side_effect = start
             rc = run_all.main()
@@ -101,6 +101,30 @@ class TestStageWiring(unittest.TestCase):
             self.assertEqual(args[args.index("--hostname") + 1], "diy-key-test")
             self.assertNotIn("--mac", args)
         self.assertIn("--bind-ip", by_name["reporter.py"])
+
+    def test_reporter_exit_keeps_the_device_running(self):
+        procs = {}
+
+        def make_proc(cmd):
+            p = mock.MagicMock()
+            p.pid = len(procs) + 100
+            name = os.path.basename(cmd[1])
+            p.poll.return_value = 1 if name == "reporter.py" else None
+            procs[name] = p
+            return p
+
+        ticks = iter([None, None, KeyboardInterrupt()])
+
+        def sleep(_):
+            tick = next(ticks)
+            if tick:
+                raise tick
+
+        rc, _ = self._run(["--iface", "eth0", "--skip-grpc"], make_proc=make_proc,
+                          sleep=sleep)
+        self.assertEqual(rc, 0)  # stopped by Ctrl-C, not by the reporter's exit
+        procs["ucp4_client.py"].terminate.assert_called_once()
+        procs["reporter.py"].terminate.assert_not_called()
 
     def test_reporter_can_be_disabled(self):
         _, cmds = self._run(["--iface", "eth0", "--skip-grpc"],

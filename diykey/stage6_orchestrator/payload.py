@@ -49,19 +49,14 @@ def runtime_fresh(runtime, now):
     return age is not None and age <= RUNTIME_MAX_AGE_S
 
 
-def queue_totals(queues):
-    """Return queued/running/dropped totals from the 'all' queue or by summing."""
-    totals = {"queued": 0, "running": 0, "dropped": 0}
+def _totals(queues, keys):
+    """Sum keys from the 'all' queue when present, else across the groups."""
+    totals = dict.fromkeys(keys, 0)
     if not isinstance(queues, dict):
         return totals
     allq = queues.get("all")
-    if isinstance(allq, dict):
-        for key in totals:
-            value = _num(allq.get(key))
-            if value is not None:
-                totals[key] = int(value)
-        return totals
-    for item in queues.values():
+    items = [allq] if isinstance(allq, dict) else list(queues.values())
+    for item in items:
         if not isinstance(item, dict):
             continue
         for key in totals:
@@ -69,28 +64,16 @@ def queue_totals(queues):
             if value is not None:
                 totals[key] += int(value)
     return totals
+
+
+def queue_totals(queues):
+    """Return queued/running/dropped totals from the 'all' queue or by summing."""
+    return _totals(queues, ("queued", "running", "dropped"))
 
 
 def task_totals(queues):
     """Return completed/failed lifetime totals from the 'all' queue or by summing."""
-    totals = {"completed": 0, "failed": 0}
-    if not isinstance(queues, dict):
-        return totals
-    allq = queues.get("all")
-    if isinstance(allq, dict):
-        for key in totals:
-            value = _num(allq.get(key))
-            if value is not None:
-                totals[key] = int(value)
-        return totals
-    for item in queues.values():
-        if not isinstance(item, dict):
-            continue
-        for key in totals:
-            value = _num(item.get(key))
-            if value is not None:
-                totals[key] += int(value)
-    return totals
+    return _totals(queues, ("completed", "failed"))
 
 
 TASK_GROUP_LABELS = {

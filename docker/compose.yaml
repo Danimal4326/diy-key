@@ -56,9 +56,12 @@ services:
       DIYKEY_MAC: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
       DIYKEY_DEVICE_ID: ${DIYKEY_DEVICE_ID:?set DIYKEY_DEVICE_ID in .env}
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
+      # The local web UI writes this file; recreate the container to apply it.
+      DIYKEY_ENV_FILE: /config/diykey.env
     volumes:
       - state:/state
       - pgsock:/var/run/postgresql
+      - ./diykey.env:/config/diykey.env
       - ${DIYKEY_MODELS_DIR:-./models}:/models:ro
 
   postgres:

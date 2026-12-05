@@ -9,11 +9,20 @@ import ipaddress
 import json
 import os
 import ssl
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib import error, parse, request
 
 DEFAULT_TIMEOUT = 10
+MAX_RETRY_AFTER = 900
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
-LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home", ".localdomain")
+SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+PRIVATE_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
 
 
 class OrchestratorError(Exception):
@@ -41,27 +50,45 @@ def ssl_context(ca_file=None):
     return ssl.create_default_context()
 
 
+class _NoRedirect(request.HTTPRedirectHandler):
+    """Refuse redirects. urllib would follow them with the Authorization header
+    attached, to any host and from https down to http, which would hand the key
+    to whatever the redirect names and skip validate_url."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_no_redirect(req, timeout=DEFAULT_TIMEOUT, context=None):
+    """urlopen without redirects; a 3xx surfaces as an HTTPError."""
+    opener = request.build_opener(_NoRedirect, request.HTTPSHandler(context=context))
+    return opener.open(req, timeout=timeout)
+
+
 def _http_allowed(hostname):
-    """Plain HTTP is acceptable on loopback, a private/link-local address, or a
-    local name. Public hosts need HTTPS unless DIY_ORCHESTRATOR_ALLOW_HTTP=1."""
+    """Plain HTTP is acceptable only on localhost or a literal loopback,
+    RFC 1918, IPv6 private or 100.64.0.0/10 address. Hostnames, link-local and
+    public addresses need HTTPS or DIY_ORCHESTRATOR_ALLOW_HTTP=1."""
     if not hostname:
         return False
-    if hostname in LOOPBACK_HOSTS:
+    if hostname.lower() in LOOPBACK_HOSTS:
         return True
-    if os.environ.get("DIY_ORCHESTRATOR_ALLOW_HTTP") == "1":
+    if os.environ.get("DIY_ORCHESTRATOR_ALLOW_HTTP") in ("1", "true", "yes", "on"):
         return True
     try:
         addr = ipaddress.ip_address(hostname)
     except ValueError:
-        # A single-label name or a private-use suffix stays on the local network.
-        return "." not in hostname or hostname.endswith(LOCAL_SUFFIXES)
-    return addr.is_loopback or addr.is_private or addr.is_link_local
+        return False
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return (addr.is_loopback or addr in SHARED_NETWORK
+            or any(addr in network for network in PRIVATE_NETWORKS))
 
 
 def validate_url(raw):
-    """HTTPS for public hosts; plain HTTP on loopback, private/link-local
-    addresses and local names. DIY_ORCHESTRATOR_ALLOW_HTTP=1 lifts the scheme
-    check for a remote test instance."""
+    """HTTPS for public hosts; plain HTTP only on literal loopback, RFC 1918,
+    IPv6 private or CGNAT addresses. DIY_ORCHESTRATOR_ALLOW_HTTP=1 lifts the
+    scheme check for a remote test instance."""
     parts = parse.urlsplit(raw or "")
     if parts.username or parts.password:
         raise ValueError("orchestrator URL must not contain credentials")
@@ -134,10 +161,20 @@ def commands_url_from_env(report_endpoint):
 
 def _retry_after(headers):
     raw = headers.get("Retry-After") if headers else None
+    if not raw:
+        return None
     try:
-        return max(1, int(raw))
+        return min(MAX_RETRY_AFTER, max(1, int(raw)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
     except (TypeError, ValueError):
         return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = int((when - datetime.now(timezone.utc)).total_seconds())
+    return min(MAX_RETRY_AFTER, max(1, seconds)) if seconds > 0 else None
 
 
 def _raise_for_status(status, body, headers=None):
@@ -164,20 +201,20 @@ def _call(req, ca_file, timeout, urlopen):
         return e.code, body, e.headers
 
 
-def post_report(cfg, payload, timeout=DEFAULT_TIMEOUT, urlopen=request.urlopen):
+def post_report(cfg, payload, timeout=DEFAULT_TIMEOUT, urlopen=open_no_redirect):
     body = json.dumps(payload, separators=(",", ":")).encode()
     req = request.Request(cfg["endpoint"], data=body, method="POST", headers={
         "Authorization": "Bearer " + cfg["key"],
         "Content-Type": "application/json",
         "Accept": "application/json",
     })
-    status, _, _ = _call(req, cfg.get("ca"), timeout, urlopen)
-    _raise_for_status(status, b"")
+    status, body, headers = _call(req, cfg.get("ca"), timeout, urlopen)
+    _raise_for_status(status, body, headers)
     return status
 
 
 def get_command(commands_url, key, ca_file=None, timeout=DEFAULT_TIMEOUT,
-                urlopen=request.urlopen):
+                urlopen=open_no_redirect):
     req = request.Request(commands_url, method="GET", headers={
         "Authorization": "Bearer " + key,
         "Accept": "application/json",
@@ -190,13 +227,18 @@ def get_command(commands_url, key, ca_file=None, timeout=DEFAULT_TIMEOUT,
         decoded = json.loads(body or b"{}")
     except json.JSONDecodeError as e:
         raise Invalid("invalid command response") from e
-    if "command" in decoded:
-        return decoded.get("command")
-    return decoded or None
+    if not isinstance(decoded, dict):
+        raise Invalid("command response is not an object")
+    command = decoded["command"] if "command" in decoded else decoded
+    if not command:
+        return None
+    if not isinstance(command, dict):
+        raise Invalid("command is not an object")
+    return command
 
 
 def post_result(commands_url, key, command_id, status, result=None, error_text=None,
-                ca_file=None, timeout=DEFAULT_TIMEOUT, urlopen=request.urlopen):
+                ca_file=None, timeout=DEFAULT_TIMEOUT, urlopen=open_no_redirect):
     url = commands_url.rstrip("/") + "/" + parse.quote(str(command_id), safe="") + "/result"
     body = json.dumps({
         "status": status,

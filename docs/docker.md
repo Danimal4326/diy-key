@@ -273,6 +273,18 @@ docker compose logs -f diykey
 docker compose up -d --build         # after git pull
 ```
 
+### Local web UI
+
+The console is on port 8091 inside the key's network namespace. It binds loopback until you set
+`DIYKEY_WEBUI_BIND` in `diykey.env` and `DIYKEY_WEBUI_ALLOW_REMOTE=1`; the key's own LAN address
+is then reachable from the network, like the real device's page. It needs the access token
+(`DIYKEY_WEBUI_TOKEN`, or `/state/webui-token` created on first start).
+
+`compose.yaml` mounts `diykey.env` read-write at `/config/diykey.env`, so Modules writes the same
+file Compose reads. Applying an env change needs the container recreated:
+`docker compose up -d`. Build-time choices (`DIYKEY_WITH_*` in `.env`) still need
+`docker compose up -d --build`. See [`webui.md`](webui.md).
+
 Roll back: remove the AI Key in Protect, then `docker compose down`. `down -v` also deletes the
 database and the adopted identity; the next start is a new device that must be adopted again.
 
