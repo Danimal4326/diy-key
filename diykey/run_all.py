@@ -145,8 +145,11 @@ def main():
             procs.append(subprocess.Popen(stage(
                 "stage2_grpc/server.py", *net_identity, "--hostname", args.hostname)))
 
+    # The reporter and the web UI are optional: their exit is logged and the
+    # emulated device keeps running, so an orchestrator problem never takes it down.
+    optional = []
     if os.environ.get("DIYKEY_ORCHESTRATOR", "1") != "0":
-        procs.append(subprocess.Popen(stage(
+        optional.append(subprocess.Popen(stage(
             "stage6_orchestrator/reporter.py",
             "--state-dir", args.state_dir,
             "--bind-ip", args.bind_ip,
@@ -155,7 +158,6 @@ def main():
     else:
         print("Orchestrator reporter disabled (DIYKEY_ORCHESTRATOR=0)")
 
-    optional = []
     if os.environ.get("DIYKEY_WEBUI", "1") != "0":
         optional.append(subprocess.Popen(stage(
             "stage7_webui/webui.py",

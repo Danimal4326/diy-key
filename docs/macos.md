@@ -169,6 +169,15 @@ DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
 
 `touch ~/.diy-key/<name>/restart` still works without sudo; the script's header lists the rest.
 
+## Local web UI
+
+The console runs with the instance on `127.0.0.1:8091` by default. It writes
+`~/.diy-key/<name>/diykey.env` and **Save and restart** touches
+`~/.diy-key/<name>/restart`, which the wrapper watches; there is no privileged call. Logs come
+from `~/.diy-key/<name>/logs/diykey.log`. Set `DIYKEY_WEBUI_BIND=<address>` and
+`DIYKEY_WEBUI_ALLOW_REMOTE=1` in that env file to reach it from the LAN. See
+[`webui.md`](webui.md).
+
 ## Check it works
 
 - `logs/diykey.log`: `WSS CONNECTED`, `nl-search connected to wss://<console>:7443/wss/nl-search/v1`,

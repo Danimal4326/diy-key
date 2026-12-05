@@ -17,6 +17,14 @@ Those files carry `SPDX-License-Identifier: AGPL-3.0-or-later` and
 `Copyright (C) 2026 hutchx86`. The repository as a whole is licensed
 AGPL-3.0-or-later (see `LICENSE`); no vendor code or binaries are redistributed.
 
+## Web console design
+
+The five-view local console (Activity, Services, Modules, Models and Settings), its module
+cards and settings layout, the compact task counters and the service and endpoint views are
+based on a prototype by **redalert11** ([GitHub](https://github.com/redalert11)), shared as a
+Claude artifact. The prototype used example data and did not reach a real key; the
+implementation in `diykey/stage7_webui/` is original to this project.
+
 ## Third-party code
 
 Third-party code under its own licence:

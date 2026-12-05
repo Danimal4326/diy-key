@@ -315,7 +315,7 @@ def create_instance(name, parent_iface=None, ip=None, netmask=None, gateway=None
     return {**entry, "name": name, "running": True, "ip": ip_addr}
 
 
-def destroy_instance(name):
+def destroy_instance(name, keep_state=False):
     reg = _load_registry()
     entry = reg.get(name)
     if not entry:
@@ -336,7 +336,7 @@ def destroy_instance(name):
     # Destroy is a real teardown: delete only state dirs this manager owns, never an
     # external --state-dir (the shared stage1_http/ location must survive).
     state_dir = entry.get("state_dir")
-    if state_dir:
+    if state_dir and not keep_state:
         owned_root = os.path.abspath(INSTANCES_DIR) + os.sep
         if os.path.abspath(state_dir).startswith(owned_root):
             shutil.rmtree(state_dir, ignore_errors=True)
@@ -404,6 +404,8 @@ def main():
 
     p_destroy = sub.add_parser("destroy")
     p_destroy.add_argument("name")
+    p_destroy.add_argument("--keep-state", action="store_true",
+                           help="remove the unit and registry entry but keep the instance state")
 
     p_refresh = sub.add_parser("refresh",
                                help="rewrite an existing instance's unit (current interpreter/"
@@ -425,7 +427,7 @@ def main():
                                     state_dir=args.state_dir)
             print(json.dumps(entry, indent=2))
         elif args.cmd == "destroy":
-            destroy_instance(args.name)
+            destroy_instance(args.name, keep_state=args.keep_state)
             print(f"destroyed {args.name!r}")
         elif args.cmd == "refresh":
             entry = refresh_instance(args.name)

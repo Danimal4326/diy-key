@@ -111,7 +111,12 @@ def _post(wav_bytes, env=None):
     language = (env.get("DIYKEY_STT_LANGUAGE") or "").strip()
     if language:
         data["language"] = language
-    resp = requests.post(url, data=data, files={"file": ("audio.wav", wav_bytes, "audio/wav")},
+    headers = {}
+    api_key = (env.get("DIYKEY_STT_API_KEY") or "").strip()
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    resp = requests.post(url, data=data, headers=headers,
+                         files={"file": ("audio.wav", wav_bytes, "audio/wav")},
                          timeout=TIMEOUT_S)
     if resp.status_code != 200:
         raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")

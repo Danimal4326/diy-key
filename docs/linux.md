@@ -171,6 +171,15 @@ tries again at the next start. To choose the version yourself, set `DIYKEY_FW_VE
 `DIYKEY_DISCOVERY_FW_VERSION` for discovery's long string) in the env file or `fw_version` in
 `diykey.cfg` before the first start; `DIYKEY_FW_LOOKUP=0` skips the lookup for offline installs.
 
+## Local web UI
+
+The console runs with the instance on `127.0.0.1:8091` by default. Set
+`DIYKEY_WEBUI_BIND=<address>` and `DIYKEY_WEBUI_ALLOW_REMOTE=1` in
+`<state-dir>/diykey.env` to reach it from the LAN. It writes that same file; **Save and
+restart** runs `systemctl restart` on the instance unit, and logs come from
+`journalctl -u <unit>`. See [`webui.md`](webui.md) for the views, the access token and the
+API.
+
 ## Verify
 
 ```bash

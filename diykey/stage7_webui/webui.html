@@ -47,8 +47,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 a { color: var(--accent); text-decoration: none; }
-.wrap { max-width: 1120px; margin: 0 auto; padding: 22px 20px 40px; }
-header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 22px 20px 40px; }
+header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .mark {
   width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
   background: linear-gradient(135deg, var(--accent), var(--cyan)); color: #0a0e13;
@@ -70,15 +70,26 @@ header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 .pill.ok { color: var(--ok); border-color: rgba(52, 211, 153, .35); background: var(--ok-soft); }
 .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, .35); background: var(--warn-soft); }
 .pill.bad { color: var(--bad); border-color: rgba(248, 113, 113, .35); background: var(--bad-soft); }
+.pill.plain { color: var(--dim); }
+nav.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 18px; flex-wrap: wrap; }
+nav.tabs a {
+  color: var(--muted); padding: 9px 13px; border-bottom: 2px solid transparent;
+  font-size: 13px; margin-bottom: -1px;
+}
+nav.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+nav.tabs a:hover { color: var(--ink); }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.counter-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.counter-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line-2); color: var(--muted); font-size: 12px; }
+.counter-list b { color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; padding: 13px 15px; }
 .card .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
 .card .v { font-size: 24px; font-weight: 700; margin-top: 5px; letter-spacing: -.02em; }
 .card .s { color: var(--dim); font-size: 11px; margin-top: 2px; min-height: 14px; }
 .two { display: grid; grid-template-columns: 1fr 1.35fr; gap: 16px; margin-bottom: 16px; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 17px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 17px; margin-bottom: 16px; }
 .panel h2 { font-size: 13px; margin: 0 0 12px; letter-spacing: -.01em; }
-.panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; }
 .panel-head .right { margin-left: auto; color: var(--muted); font-size: 11px; }
 dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; margin: 0; }
@@ -87,22 +98,23 @@ dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .bad { color: var(--bad); }
 .ok { color: var(--ok); }
+.warn { color: var(--warn); }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 4px; border-bottom: 1px solid var(--line); }
-td { padding: 6px 4px; border-bottom: 1px solid var(--line-2); }
+td { padding: 6px 4px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
 td.num, th.num { text-align: right; }
 .tag { display: inline-block; font-size: 11px; color: var(--cyan); background: rgba(34, 211, 238, .1); border: 1px solid rgba(34, 211, 238, .25); border-radius: 999px; padding: 2px 8px; margin: 3px 4px 0 0; }
 .status-line { color: var(--muted); font-size: 12px; line-height: 1.9; margin-bottom: 14px; min-height: 18px; overflow-wrap: anywhere; }
 .status-line b { color: var(--ink); font-weight: 600; }
-form { border-top: 1px solid var(--line-2); padding-top: 14px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11px; }
 label.wide { grid-column: 1 / -1; }
-input {
+input, select {
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
   color: var(--ink); font: inherit; font-size: 13px; padding: 9px 10px; width: 100%;
 }
-input:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
 label.check { flex-direction: row; align-items: center; gap: 7px; margin-top: 10px; font-size: 12px; }
 label.check input { width: auto; }
 .actions { display: flex; align-items: center; gap: 9px; margin-top: 14px; flex-wrap: wrap; }
@@ -114,11 +126,45 @@ button:hover { background: #141d26; }
 button.primary { background: var(--accent); color: #0a0e13; border-color: var(--accent); font-weight: 700; }
 button.primary:hover { filter: brightness(1.08); }
 button:disabled { opacity: .4; cursor: not-allowed; }
-#save-msg { font-size: 12px; }
+button.small { padding: 4px 9px; font-size: 11px; }
+.msg { font-size: 12px; }
 .hint { color: var(--dim); font-size: 11px; margin: 8px 0 0; }
-@media (max-width: 850px) {
-  .grid, .two, .form-grid { grid-template-columns: 1fr; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+pre.logs { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; max-height: 420px; font-size: 11px; line-height: 1.5; white-space: pre-wrap; }
+.filters { display: flex; gap: 6px; align-items: center; }
+.filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+.modules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.module { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 15px 16px; }
+.module.off { opacity: .72; }
+.module-head { display: flex; align-items: flex-start; gap: 10px; }
+.module-head h3 { margin: 0; font-size: 14px; }
+.module-head .what { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.module-head .state { margin-left: auto; flex: none; }
+.module-meta { display: flex; gap: 12px; flex-wrap: wrap; color: var(--dim); font-size: 11px; margin: 10px 0 12px; }
+.module-meta b { color: var(--muted); font-weight: 500; }
+.field { display: grid; grid-template-columns: 1fr 190px; gap: 8px 12px; align-items: start; padding: 7px 0; border-top: 1px solid var(--line-2); }
+.field .fhelp { color: var(--dim); font-size: 11px; margin-top: 2px; }
+.field .fkey { color: var(--dim); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; }
+.field input, .field select { padding: 6px 8px; font-size: 12px; }
+.switch { position: relative; width: 40px; height: 22px; flex: none; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; }
+.switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: var(--ink); border-radius: 50%; transition: .15s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(18px); background: #0a0e13; }
+.feed { list-style: none; margin: 0; padding: 0; }
+.feed li { display: grid; grid-template-columns: 60px 1fr auto; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 12px; }
+.feed .time { color: var(--dim); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+.feed .kind { color: var(--cyan); font-size: 11px; }
+.feed .detail { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.feed .dur { color: var(--dim); font-size: 11px; text-align: right; white-space: nowrap; }
+.dropzone { border: 1px dashed var(--line); border-radius: 10px; padding: 14px; color: var(--dim); font-size: 12px; }
+.tabview[hidden] { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 950px) {
+  .grid, .two, .form-grid, .form-grid.three, .modules, .counter-list { grid-template-columns: 1fr; }
   label.wide { grid-column: auto; }
+  .field { grid-template-columns: 1fr; }
 }
 </style>
 </head>
@@ -133,49 +179,187 @@ button:disabled { opacity: .4; cursor: not-allowed; }
         <button type="button" class="accent-dot" data-accent="turquoise" title="Turquoise" aria-label="Turquoise accent"></button>
         <button type="button" class="accent-dot" data-accent="green" title="Green" aria-label="Green accent"></button>
         <button type="button" class="accent-dot" data-accent="yellow" title="Yellow" aria-label="Yellow accent"></button>
-        <button type="button" class="accent-dot" data-accent="pink" title="Pink" aria-label="Pink accent"></button>
+        <button type="button" class="accent-dot" data-accent="pink" title="Pink accent"></button>
       </div>
+      <span id="target-pill" class="pill">checking</span>
       <span id="adopted-pill" class="pill">checking</span>
       <span id="runtime-pill" class="pill">checking</span>
     </div>
   </header>
 
-  <section class="grid">
-    <div class="card"><div class="k">CPU</div><div class="v" id="cpu">—</div><div class="s" id="cpu-sub"></div></div>
-    <div class="card"><div class="k">GPU</div><div class="v" id="gpu">—</div><div class="s" id="gpu-sub"></div></div>
-    <div class="card"><div class="k">NPU</div><div class="v" id="npu">—</div><div class="s" id="npu-sub"></div></div>
-    <div class="card"><div class="k">Memory</div><div class="v" id="mem">—</div><div class="s" id="mem-sub"></div></div>
-    <div class="card"><div class="k">Storage</div><div class="v" id="storage">—</div><div class="s" id="storage-sub"></div></div>
-    <div class="card"><div class="k">Temperature</div><div class="v" id="temp">—</div><div class="s" id="temp-sub"></div></div>
+  <nav class="tabs" aria-label="Screens">
+    <a href="#activity" id="tab-activity" data-tab="activity">Activity</a>
+    <a href="#services" id="tab-services" data-tab="services">Services</a>
+    <a href="#modules" id="tab-modules" data-tab="modules">Modules</a>
+    <a href="#models" id="tab-models" data-tab="models">Models</a>
+    <a href="#settings" id="tab-settings" data-tab="settings">Settings</a>
+  </nav>
+
+  <section class="tabview" id="view-activity" aria-labelledby="h-activity">
+    <h1 class="sr-only" id="h-activity" hidden>Activity</h1>
+    <section class="grid">
+      <div class="card"><div class="k">CPU</div><div class="v" id="cpu">—</div><div class="s" id="cpu-sub"></div></div>
+      <div class="card"><div class="k">GPU</div><div class="v" id="gpu">—</div><div class="s" id="gpu-sub"></div></div>
+      <div class="card"><div class="k">NPU</div><div class="v" id="npu">—</div><div class="s" id="npu-sub"></div></div>
+      <div class="card"><div class="k">Memory</div><div class="v" id="mem">—</div><div class="s" id="mem-sub"></div></div>
+      <div class="card"><div class="k">Storage</div><div class="v" id="storage">—</div><div class="s" id="storage-sub"></div></div>
+      <div class="card"><div class="k">Temperature</div><div class="v" id="temp">—</div><div class="s" id="temp-sub"></div></div>
+    </section>
+
+    <section class="panel counters-panel">
+      <div class="panel-head"><h2>Last 24 hours</h2><span class="right">recorded tasks</span></div>
+      <ul class="counter-list" id="counters"></ul>
+    </section>
+
+    <div class="two">
+      <section class="panel">
+        <div class="panel-head"><h2>Live tasks</h2><span class="right" id="feed-source"></span></div>
+        <ul class="feed" id="feed"><li><span class="time">—</span><span class="detail">no tasks recorded yet</span><span></span></li></ul>
+      </section>
+      <div>
+        <section class="panel">
+          <div class="panel-head"><h2>Queue</h2><span class="right" id="queue-source"></span></div>
+          <table>
+            <thead><tr><th>Queue</th><th class="num">Queued</th><th class="num">Running</th><th class="num">Done</th><th class="num">Failed</th><th class="num">Dropped</th></tr></thead>
+            <tbody id="queues"><tr><td colspan="6" class="muted">no queue data</td></tr></tbody>
+          </table>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Last task, by stage</h2><span class="right">average of recorded events</span></div>
+          <table>
+            <thead><tr><th>Stage</th><th class="num">Average</th></tr></thead>
+            <tbody id="stages"><tr><td colspan="2" class="muted">no stage data</td></tr></tbody>
+          </table>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Adoption</h2></div>
+          <dl>
+            <dt>State</dt><dd id="adopted">—</dd>
+            <dt>Console</dt><dd id="console">—</dd>
+            <dt>Connected</dt><dd id="connected">—</dd>
+            <dt>AI mode</dt><dd id="aimode">—</dd>
+            <dt>Firmware</dt><dd id="firmware">—</dd>
+            <dt>Device ID</dt><dd id="device-id">—</dd>
+          </dl>
+        </section>
+      </div>
+    </div>
   </section>
 
-  <div class="two">
+  <section class="tabview" id="view-services" hidden>
     <section class="panel">
-      <h2>Adoption</h2>
-      <dl>
-        <dt>State</dt><dd id="adopted">—</dd>
-        <dt>Console</dt><dd id="console">—</dd>
-        <dt>Connected</dt><dd id="connected">—</dd>
-        <dt>AI mode</dt><dd id="aimode">—</dd>
-        <dt>Firmware</dt><dd id="firmware">—</dd>
-        <dt>Device ID</dt><dd id="device-id">—</dd>
-      </dl>
-    </section>
-    <section class="panel">
-      <h2>Runtime queues</h2>
+      <div class="panel-head"><h2>Processes and endpoints</h2><span class="right" id="target-note"></span></div>
       <table>
-        <thead><tr><th>Queue</th><th class="num">Queued</th><th class="num">Running</th><th class="num">Dropped</th></tr></thead>
-        <tbody id="queues"><tr><td colspan="4" class="muted">no queue data</td></tr></tbody>
+        <thead><tr><th>Service</th><th>State</th><th>Detail</th><th class="num">Memory</th><th class="num">Uptime</th><th>Actions</th></tr></thead>
+        <tbody id="services"><tr><td colspan="6" class="muted">loading</td></tr></tbody>
       </table>
-      <div class="hint">Models</div>
-      <div id="models"><span class="muted">none reported</span></div>
+      <div class="actions">
+        <span class="msg" id="svc-msg"></span>
+      </div>
+      <p class="hint" id="target-restart"></p>
     </section>
-  </div>
+    <section class="panel" id="logs-panel" hidden>
+      <div class="panel-head"><h2>Logs</h2><span class="right" id="logs-source"></span><button class="small" type="button" data-act="logs-close">Close</button></div>
+      <pre class="logs" id="logs">—</pre>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>diy-orchestrator</h2><span class="right" id="orch-source"></span></div>
+      <div class="status-line" id="orch-status">Loading…</div>
+      <p class="hint">Configure it in Settings. The reporter reloads that file on its next cycle.</p>
+    </section>
+  </section>
 
-  <section class="panel">
-    <div class="panel-head"><h2>diy-orchestrator</h2><span class="right" id="orch-source"></span></div>
-    <div class="status-line" id="orch-status">Loading…</div>
-    <form id="config" autocomplete="off">
+  <section class="tabview" id="view-modules" hidden>
+    <div class="panel-head" style="margin-bottom:14px">
+      <div class="filters" role="group" aria-label="Filter modules">
+        <button type="button" class="small" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="small" data-filter="on" aria-pressed="false">On</button>
+        <button type="button" class="small" data-filter="off" aria-pressed="false">Off</button>
+      </div>
+      <span class="right" id="mod-count"></span>
+      <span class="pill warn" id="mod-pending" hidden></span>
+      <div class="actions" style="margin:0 0 0 auto">
+        <button type="button" id="btn-discard">Discard</button>
+        <button type="button" id="btn-save">Save</button>
+        <button type="button" class="primary" id="btn-apply">Save and restart</button>
+        <span class="msg" id="mod-msg"></span>
+      </div>
+    </div>
+    <div class="modules" id="mods"></div>
+    <p class="hint">Saved values go to this target's diykey.env. A restart is needed for Protect to see a module change; Docker also needs the container recreated.</p>
+  </section>
+
+  <section class="tabview" id="view-models" hidden>
+    <section class="panel">
+      <div class="panel-head"><h2>Model and device per feature</h2><span class="right">paths are checked, not loaded</span></div>
+      <table>
+        <thead><tr><th>Feature</th><th>Runs on</th><th>Model / device</th><th>State</th></tr></thead>
+        <tbody id="model-rows"><tr><td colspan="4" class="muted">loading</td></tr></tbody>
+      </table>
+      <p class="hint">Change model paths, devices and thresholds in Modules. This view reports what is configured now.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Endpoints</h2><span class="right">OpenAI-compatible</span></div>
+      <div class="form-grid">
+        <label class="wide">AI Summary and describe URL
+          <input id="ep-vlm-url" data-key="DIYKEY_VLM_URL" placeholder="http://127.0.0.1:8000/v3/chat/completions" spellcheck="false">
+        </label>
+        <label>AI Summary model
+          <input id="ep-vlm-model" data-key="DIYKEY_VLM_MODEL" placeholder="server model name" spellcheck="false">
+        </label>
+        <label>AI Summary API key
+          <input id="ep-vlm-key" data-key="DIYKEY_VLM_API_KEY" type="password" placeholder="unchanged" spellcheck="false">
+        </label>
+        <label class="wide">Speech to text URL
+          <input id="ep-stt-url" data-key="DIYKEY_STT_URL" placeholder="http://127.0.0.1:8001/v3/audio/transcriptions" spellcheck="false">
+        </label>
+        <label>Speech model
+          <input id="ep-stt-model" data-key="DIYKEY_STT_MODEL" placeholder="whisper" spellcheck="false">
+        </label>
+        <label>Speech API key
+          <input id="ep-stt-key" data-key="DIYKEY_STT_API_KEY" type="password" placeholder="unchanged" spellcheck="false">
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" data-act="test-endpoint" data-kind="vlm" data-value="DIYKEY_VLM_URL">Test summary endpoint</button>
+        <button type="button" data-act="test-endpoint" data-kind="stt" data-value="DIYKEY_STT_URL">Test speech endpoint</button>
+        <button type="button" class="primary" data-act="save-models">Save endpoints</button>
+        <span class="msg" id="model-msg"></span>
+      </div>
+      <p class="hint">The API key is stored in diykey.env at mode 0600 and never sent back to the browser. Anthropic is not an OpenAI-compatible API, so it cannot be used here.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Settings file</h2><span class="right" id="env-state"></span></div>
+      <dl>
+        <dt>Target</dt><dd id="env-target">—</dd>
+        <dt>File</dt><dd class="mono" id="env-path">—</dd>
+        <dt>Writable</dt><dd id="env-writable">—</dd>
+        <dt>Apply</dt><dd id="env-restart">—</dd>
+        <dt>Pending</dt><dd id="env-pending">—</dd>
+      </dl>
+      <div class="actions">
+        <button type="button" data-act="restart">Restart the key</button>
+        <span class="msg" id="restart-msg"></span>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Add a model</h2><span class="right">not in this build</span></div>
+      <div class="dropzone">Upload, conversion and benchmarking are not part of this console. Convert with scripts/model_export/ or rknn_convert/ and set the resulting path in Modules.</div>
+    </section>
+  </section>
+
+  <section class="tabview" id="view-settings" hidden>
+    <section class="panel">
+      <div class="panel-head"><h2>Key settings</h2><span class="right">diykey.env</span></div>
+      <div class="form-grid" id="system-settings"></div>
+      <div class="actions">
+        <button type="button" class="primary" data-act="save-system">Save key settings</button>
+        <span class="msg" id="sys-msg"></span>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>diy-orchestrator</h2><span class="right" id="orch-source-2"></span></div>
+      <div class="status-line" id="orch-status-2">Loading…</div>
       <div class="form-grid">
         <label class="wide">Endpoint
           <input name="endpoint" id="endpoint" placeholder="https://orchestrator.example/api/v1/report" spellcheck="false">
@@ -195,18 +379,32 @@ button:disabled { opacity: .4; cursor: not-allowed; }
       </div>
       <label class="check"><input type="checkbox" name="clear_control_key" id="clear_control_key"> Remove control key</label>
       <div class="actions">
-        <button type="submit" class="primary">Save</button>
-        <button type="button" id="clear">Clear saved config</button>
-        <span id="save-msg"></span>
+        <button type="button" class="primary" id="btn-orch">Save orchestrator</button>
+        <button type="button" id="btn-orch-clear">Clear saved config</button>
+        <span class="msg" id="save-msg"></span>
       </div>
-      <p class="hint">Saved to this instance's state directory at mode 0600. Empty key fields keep the current key. The reporter reloads the file on its next cycle.</p>
-    </form>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Access token</h2><span class="right">this tab only</span></div>
+      <label>UI access token
+        <input id="ui_token" type="password" placeholder="contents of &lt;state-dir&gt;/webui-token" spellcheck="false">
+      </label>
+      <p class="hint">Saving settings, clearing the orchestrator config, reading logs and restarting need this token. It is kept in this tab's sessionStorage and never written to the page.</p>
+    </section>
   </section>
 </div>
 <script>
 const csrf = document.querySelector('meta[name="csrf"]').content;
 const $ = (id) => document.getElementById(id);
-let formReady = false;
+const state = {
+  status: null,
+  tab: (location.hash || "#activity").slice(1),
+  filter: "all",
+  edits: {},
+  dirty: false,
+  token: (() => { try { return sessionStorage.getItem("diy-ui-token") || ""; } catch (e) { return ""; } })(),
+  logs: "",
+};
 
 function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({
@@ -215,13 +413,13 @@ function esc(v) {
 }
 function pct(v) { return v == null ? "—" : (Math.round(v * 10) / 10) + "%"; }
 function bytes(v) {
-  if (v == null) return "";
+  if (v == null || !Number.isFinite(Number(v))) return "—";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let i = 0;
-  while (Math.abs(v) >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return (i ? v.toFixed(1) : v.toFixed(0)) + " " + units[i];
+  let n = Number(v), i = 0;
+  while (Math.abs(n) >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n.toFixed(0)) + " " + units[i];
 }
-function age(iso) {
+function ago(iso) {
   if (!iso) return "";
   const then = Date.parse(iso);
   if (!Number.isFinite(then)) return "";
@@ -230,35 +428,111 @@ function age(iso) {
   if (s < 3600) return Math.floor(s / 60) + "m ago";
   return Math.floor(s / 3600) + "h ago";
 }
+function clock(iso) {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], {hour12: false}) : "—";
+}
 function set(id, value) { const el = $(id); if (el) el.textContent = value; }
 function pill(id, text, cls) { const el = $(id); if (!el) return; el.textContent = text; el.className = "pill " + cls; }
+function fmtMs(v) { return v == null ? "—" : (Number(v) >= 1000 ? (Number(v) / 1000).toFixed(2) + " s" : Math.round(Number(v)) + " ms"); }
 
-function render(s) {
+function uiToken() {
+  const typed = ($("ui_token") && $("ui_token").value || "").trim();
+  if (typed) {
+    state.token = typed;
+    try { sessionStorage.setItem("diy-ui-token", typed); } catch (e) {}
+    return typed;
+  }
+  return state.token;
+}
+function authFailed(r) {
+  if (r.status !== 401) return false;
+  state.token = "";
+  try { sessionStorage.removeItem("diy-ui-token"); } catch (e) {}
+  if ($("ui_token")) $("ui_token").value = "";
+  toast("mod-msg", "Access token missing or wrong", "bad");
+  return true;
+}
+function toast(id, text, cls) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "msg " + (cls || "");
+}
+
+async function api(path, opts) {
+  const headers = Object.assign({"Content-Type": "application/json"}, (opts && opts.headers) || {});
+  if (opts && opts.method && opts.method !== "GET") {
+    headers["X-CSRF-Token"] = csrf;
+    headers["X-UI-Token"] = uiToken();
+  } else if (path.startsWith("/api/logs")) {
+    headers["X-UI-Token"] = uiToken();
+  }
+  const r = await fetch(path, Object.assign({}, opts, {headers}));
+  if (authFailed(r)) throw new Error("access token required");
+  if (r.status === 403) throw new Error("page expired; reload this page");
+  let body = null;
+  try { body = await r.json(); } catch (e) { body = null; }
+  if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+  return body;
+}
+
+function showTab(tab) {
+  const known = ["activity", "services", "modules", "models", "settings"];
+  state.tab = known.includes(tab) ? tab : "activity";
+  const selected = state.tab;
+  for (const t of known) {
+    const view = $("view-" + t);
+    if (view) view.hidden = t !== selected;
+    const link = $("tab-" + t);
+    if (link) {
+      if (t === selected) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  }
+  if (state.status) render();
+}
+
+function renderHeader() {
+  const s = state.status;
+  if (!s) return;
   const inst = s.instance || {};
-  const m = s.metrics || {};
-  const cpu = m.cpu || {}, gpu = m.gpu || {}, npu = m.npu || {}, ram = m.ram || {}, st = m.storage || {};
+  const target = s.target || {};
   set("hostname", inst.hostname || "diy-key");
-  set("cpu", pct(cpu.load));
-  set("gpu", pct(gpu.load));
-  set("npu", pct(npu.load));
-  set("cpu-sub", cpu.temperature != null ? cpu.temperature + " °C" : "");
-  set("gpu-sub", gpu.temperature != null ? gpu.temperature + " °C" : "");
-  set("npu-sub", npu.temperature != null ? npu.temperature + " °C" : "");
-  const memPct = ram.usedFraction == null ? null : ram.usedFraction * 100;
-  set("mem", pct(memPct));
-  set("mem-sub", ram.totalKilobytes == null ? "" : bytes(ram.totalKilobytes * 1024) + " total");
-  const stPct = (st.totalBytes && st.usedBytes != null) ? 100 * st.usedBytes / st.totalBytes : null;
-  set("storage", pct(stPct));
-  set("storage-sub", st.totalBytes == null ? "" : bytes(st.usedBytes) + " / " + bytes(st.totalBytes));
-  const temps = [cpu.temperature, gpu.temperature, npu.temperature].filter((v) => v != null);
-  set("temp", temps.length ? Math.max(...temps).toFixed(1) + " °C" : "—");
-  set("temp-sub", temps.length ? "highest sensor" : "");
-
+  pill("target-pill", target.label || target.kind || "unknown", "plain");
   pill("adopted-pill", inst.adopted ? "adopted" : "not adopted", inst.adopted ? "ok" : "warn");
-  const ageS = inst.runtime_age;
-  pill("runtime-pill", ageS == null ? "no runtime" : (ageS > 30 ? "runtime stale" : "runtime live"),
-       ageS == null ? "warn" : (ageS > 30 ? "warn" : "ok"));
+  pill("runtime-pill", inst.connected ? "connected" : "offline", inst.connected ? "ok" : "bad");
+}
 
+function renderMetrics() {
+  const m = (state.status && state.status.metrics) || {};
+  const cpu = m.cpu || {}, gpu = m.gpu || {}, npu = m.npu || {}, ram = m.ram || {}, st = m.storage || {};
+  set("cpu", pct(cpu.load));
+  set("cpu-sub", cpu.temperature == null ? "" : cpu.temperature + " °C");
+  set("gpu", pct(gpu.load));
+  set("gpu-sub", gpu.temperature == null ? "" : gpu.temperature + " °C");
+  set("npu", npu.load == null ? "—" : pct(npu.load));
+  set("npu-sub", npu.note || "");
+  const total = ram.totalKilobytes ? ram.totalKilobytes * 1024 : null;
+  const used = total != null && ram.usedFraction != null ? total * ram.usedFraction : null;
+  set("mem", used == null ? "—" : bytes(used) + " of " + bytes(total));
+  set("mem-sub", ram.usedFraction == null ? "" : pct(ram.usedFraction * 100) + " used");
+  set("storage", st.totalBytes == null ? "—" : bytes(st.usedBytes) + " of " + bytes(st.totalBytes));
+  set("storage-sub", st.usedFraction == null ? "" : pct(st.usedFraction * 100) + " used");
+  set("temp", m.temperature == null ? "—" : m.temperature + " °C");
+  set("temp-sub", "");
+}
+
+function renderActivity() {
+  const s = state.status;
+  renderMetrics();
+  const act = s.activity || {};
+  const counters = act.counters || [];
+  $("counters").innerHTML = counters.map((c) =>
+    '<li><span>' + esc(c.label) + '</span><span><b>' + esc(c.count) + '</b>' +
+    (c.failed ? ' <span class="bad">' + esc(c.failed) + ' failed</span>' : '') + '</span></li>'
+  ).join("");
+  const inst = s.instance || {};
   set("adopted", inst.adopted ? "adopted" : "not adopted");
   set("console", inst.console || "—");
   set("connected", inst.connected ? "yes" : "no");
@@ -266,132 +540,378 @@ function render(s) {
   set("firmware", inst.firmware || "—");
   set("device-id", inst.device_id || "—");
 
-  const queues = s.queues || {};
-  const names = Object.keys(queues).sort();
-  const tbody = $("queues");
-  if (!names.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="muted">no queue data</td></tr>';
+  const feed = act.events || [];
+  $("feed-source").textContent = act.events ? (feed.length + " recorded") : "";
+  $("feed").innerHTML = feed.length ? feed.map((e) => {
+    const detail = [e.camera ? "camera " + e.camera : "", e.detail || ""].filter(Boolean).join(" · ");
+    return '<li><span class="time">' + esc(clock(e.at)) + '</span><span><span class="kind">' +
+      esc(e.kind) + '</span><div class="detail">' + esc(detail || "—") + '</div></span>' +
+      '<span class="dur">' + esc(fmtMs(e.total_ms)) + (e.ok ? "" : " · failed") + '</span></li>';
+  }).join("") : '<li><span class="time">—</span><span class="detail">no tasks recorded yet</span><span></span></li>';
+
+  const q = s.queues || {};
+  const rows = Object.keys(q).sort((a, b) => a === "all" ? -1 : b === "all" ? 1 : a.localeCompare(b));
+  $("queues").innerHTML = rows.length ? rows.map((name) => {
+    const r = q[name] || {};
+    return '<tr><td>' + esc(name) + '</td><td class="num">' + esc(r.queued ?? 0) +
+      '</td><td class="num">' + esc(r.running ?? 0) + '</td><td class="num">' +
+      esc(r.completed ?? 0) + '</td><td class="num">' + esc(r.failed ?? 0) +
+      '</td><td class="num">' + esc(r.dropped ?? 0) + '</td></tr>';
+  }).join("") : '<tr><td colspan="6" class="muted">no queue data</td></tr>';
+
+  const stages = act.stages || {};
+  const stageRows = Object.keys(stages);
+  $("stages").innerHTML = stageRows.length ? stageRows.map((name) =>
+    '<tr><td>' + esc(name) + '</td><td class="num">' + esc(fmtMs(stages[name])) + '</td></tr>'
+  ).join("") : '<tr><td colspan="2" class="muted">no stage data</td></tr>';
+}
+
+function stateClass(s) {
+  if (["running", "reachable", "configured", "local"].includes(s)) return "ok";
+  if (["off", "idle", "unconfigured"].includes(s)) return "plain";
+  if (["unreachable", "bad", "failed"].includes(s)) return "bad";
+  return "warn";
+}
+
+function renderServices() {
+  const s = state.status;
+  const services = s.services || [];
+  $("services").innerHTML = services.map((svc) =>
+    '<tr><td><b>' + esc(svc.name) + '</b><div class="hint">' + esc(svc.note || "") +
+    '</div></td><td><span class="pill ' + stateClass(svc.state) + '">' + esc(svc.state) +
+    '</span></td><td class="mono">' + esc(svc.detail || "—") + '</td><td class="num">' +
+    (svc.memory == null ? "—" : esc(bytes(svc.memory))) + '</td><td class="num">' +
+    esc(svc.uptime || "—") + '</td><td>' + (svc.actions || []).map((a) => {
+      if (a === "restart") return '<button class="small" type="button" data-act="restart">Restart</button> ';
+      if (a === "logs") return '<button class="small" type="button" data-act="logs" data-name="core">Logs</button> ';
+      if (a === "test") return '<button class="small" type="button" data-act="test-endpoint" data-kind="' +
+        (svc.id === "vlm" ? "vlm" : "stt") + '" data-value="' + (svc.id === "vlm" ? "DIYKEY_VLM_URL" : "DIYKEY_STT_URL") + '">Test</button>';
+      return "";
+    }).join("") + '</td></tr>'
+  ).join("") || '<tr><td colspan="6" class="muted">no services</td></tr>';
+  const t = s.target || {};
+  set("target-note", t.label || "");
+  set("target-restart", t.note || "");
+  const orch = s.orchestrator || {};
+  const last = orch.last || {};
+  const status = orch.endpoint ? ("configured; last " + (last.status || "no report")) : "not configured";
+  set("orch-status", status);
+  set("orch-status-2", status);
+  set("orch-source", orch.source || "");
+  set("orch-source-2", orch.source || "");
+}
+
+function field(spec) {
+  const id = "f-" + spec.key;
+  const value = spec.secret ? "" : (spec.value || "");
+  let control;
+  if (spec.kind === "bool") {
+    control = '<div class="switch"><input type="checkbox" id="' + id + '" data-key="' + esc(spec.key) +
+      '" data-kind="bool"' + (spec.set ? " checked" : "") + '><span></span></div>';
+  } else if (spec.kind === "select") {
+    control = '<select id="' + id + '" data-key="' + esc(spec.key) + '" data-kind="select">' +
+      spec.choices.map((c) => '<option' + (String(spec.value) === c ? " selected" : "") + '>' +
+        esc(c) + '</option>').join("") + '</select>';
   } else {
-    tbody.innerHTML = names.map((name) => {
-      const q = queues[name] || {};
-      return `<tr><td>${esc(name)}</td><td class="num">${q.queued ?? 0}</td>` +
-             `<td class="num">${q.running ?? 0}</td><td class="num">${q.dropped ?? 0}</td></tr>`;
-    }).join("");
+    const type = spec.secret ? "password" : (spec.kind === "int" || spec.kind === "float" ? "number" : "text");
+    const step = spec.kind === "float" ? ' step="0.01"' : "";
+    const min = spec.min != null ? ' min="' + spec.min + '"' : "";
+    const max = spec.max != null ? ' max="' + spec.max + '"' : "";
+    const placeholder = spec.secret && spec.set ? "unchanged" :
+      (spec.placeholder || (spec.default !== "" && spec.kind !== "bool" ? String(spec.default) : ""));
+    control = '<input id="' + id + '" type="' + type + '" data-key="' + esc(spec.key) +
+      '" data-kind="' + esc(spec.kind) + '" value="' + esc(value) + '"' + step + min + max +
+      ' placeholder="' + esc(placeholder) + '" spellcheck="false">';
   }
-  const models = s.models || [];
-  $("models").innerHTML = models.length
-    ? models.map((x) => `<span class="tag">${esc(x)}</span>`).join("")
-    : '<span class="muted">none reported</span>';
+  return '<div class="field"><div><label for="' + id + '">' + esc(spec.label) + '</label>' +
+    (spec.help ? '<div class="fhelp">' + esc(spec.help) + '</div>' : "") +
+    '<div class="fkey">' + esc(spec.key) + (spec.set ? "" : " · not set") + '</div></div>' +
+    '<div>' + control + '</div></div>';
+}
 
-  const o = s.orchestrator || {};
-  const last = o.last || {};
-  $("orch-source").textContent = o.source ? "source: " + o.source : "not configured";
-  const bits = [];
-  if (o.error) bits.push('<span class="bad">' + esc(o.error) + "</span>");
-  if (o.endpoint) bits.push("endpoint <b>" + esc(o.endpoint) + "</b>");
-  bits.push("report key " + (o.report_key_set ? "set" : "not set"));
-  bits.push("control key " + (o.control_key_set ? "set" : "not set"));
-  if (last.last_success) bits.push("last report " + age(last.last_success));
-  else if (last.last_attempt) bits.push("last attempt " + age(last.last_attempt));
-  if (last.last_status != null) bits.push("status <b>" + esc(last.last_status) + "</b>");
-  if (last.last_error) bits.push('<span class="bad">' + esc(last.last_error) + "</span>");
-  $("orch-status").innerHTML = bits.join(" · ");
-
-  if (!formReady) {
-    $("endpoint").value = o.endpoint || "";
-    $("interval").value = o.interval || 30;
-    $("ca").value = o.ca || "";
-    formReady = true;
+function enableControl(m) {
+  const e = m.enable || {};
+  if (e.control === "follow") {
+    return '<span class="pill plain">follows ' + esc(m.follows || "Object tags") + '</span>';
   }
-  $("report_key").placeholder = o.report_key_set ? "configured; leave blank to keep" : "diyo_<id>_<secret>";
-  $("control_key").placeholder = o.control_key_set ? "configured; leave blank to keep" : "optional";
-  $("clear_control_key").disabled = !o.control_key_set;
+  if (e.control === "select") {
+    return '<select data-key="' + esc(e.key) + '" data-kind="select" style="width:auto">' +
+      (e.choices || []).map((c) => '<option' + (String(e.value) === c ? " selected" : "") + '>' +
+        esc(c) + '</option>').join("") + '</select>';
+  }
+  if (e.kind === "path") {
+    return '<span class="pill ' + (m.on ? "ok" : "plain") + '">' +
+      (m.on ? "on" : "set a model path") + '</span>';
+  }
+  return '<div class="switch"><input type="checkbox" data-key="' + esc(e.key) +
+    '" data-kind="bool" data-enable="1"' + (m.on ? " checked" : "") + '><span></span></div>';
+}
+
+function renderModules() {
+  if (state.dirty) return;
+  const active = document.activeElement;
+  if (active && active.closest && active.closest("#mods")) return;
+  const s = state.status;
+  const modules = s.modules || [];
+  const shown = modules.filter((m) => state.filter === "all" || (state.filter === "on" ? m.on : !m.on));
+  set("mod-count", modules.filter((m) => m.on).length + " of " + modules.length + " on");
+  const pending = (s.target && s.target.pending) || 0;
+  const pendingPill = $("mod-pending");
+  if (pendingPill) {
+    pendingPill.hidden = !pending;
+    pendingPill.textContent = pending + " restart pending";
+  }
+  $("mods").innerHTML = shown.map((m) =>
+    '<article class="module' + (m.on ? "" : " off") + '" id="mod-' + esc(m.id) + '">' +
+    '<div class="module-head"><div><h3>' +
+    esc(m.name) + '</h3><div class="what">' + esc(m.what) + '</div></div><div class="state">' +
+    enableControl(m) + '</div></div><div class="module-meta"><span><b>Runs</b> ' + esc(m.runs) +
+    '</span><span><b>Needs</b> ' + esc(m.needs) + '</span><span><b>Ready</b> ' +
+    (m.ready ? "yes" : "no") + '</span></div>' +
+    (m.build_note ? '<p class="hint">' + esc(m.build_note) + '</p>' : "") +
+    m.settings.map(field).join("") + '</article>'
+  ).join("") || '<p class="muted">no modules in this filter</p>';
+}
+
+function renderModels() {
+  const s = state.status;
+  const modules = (s.modules || []).filter((m) => ["tags", "clip", "reid", "face", "enhance", "lpr", "package", "e5", "rerank", "vlm", "stt"].includes(m.id));
+  $("model-rows").innerHTML = modules.map((m) => {
+    const modelKeys = m.settings.filter((x) => /MODEL|URL|DEVICE/.test(x.key) && !x.secret);
+    const cells = modelKeys.map((x) => '<div class="mono">' + esc(x.key) + ' = ' +
+      (x.set ? esc(x.value) : "not set") + '</div>').join("");
+    return '<tr><td><b>' + esc(m.name) + '</b></td><td>' + esc(m.runs) + '</td><td>' +
+      (cells || '<span class="muted">default</span>') + '</td><td><span class="pill ' +
+      (m.on ? (m.ready ? "ok" : "warn") : "plain") + '">' +
+      (m.on ? (m.ready ? "ready" : "needs model") : "off") + '</span> ' +
+      '<button class="small" type="button" data-act="open-module" data-module="' +
+      esc(m.id) + '">Open</button></td></tr>';
+  }).join("");
+  const t = s.target || {};
+  set("env-target", t.label + (t.instance ? " · " + t.instance : ""));
+  set("env-path", t.env_file || "—");
+  set("env-writable", t.env_writable ? "yes" : "no");
+  set("env-restart", t.restart || "—");
+  set("env-pending", t.pending ? (t.pending + " key(s) until restart") : "none");
+  set("env-state", t.error || "");
+  // Endpoint fields have their own ids: the module cards hold hidden duplicates
+  // of the same keys after the Modules tab has rendered.
+  const endpointFields = {
+    DIYKEY_VLM_URL: "ep-vlm-url",
+    DIYKEY_VLM_MODEL: "ep-vlm-model",
+    DIYKEY_STT_URL: "ep-stt-url",
+    DIYKEY_STT_MODEL: "ep-stt-model",
+  };
+  for (const [key, id] of Object.entries(endpointFields)) {
+    const input = $(id);
+    if (!input || state.edits[key] !== undefined || document.activeElement === input) continue;
+    const mod = modules.find((m) => m.settings.some((x) => x.key === key));
+    const spec = mod && mod.settings.find((x) => x.key === key);
+    input.value = spec ? spec.value : "";
+  }
+}
+
+function renderSettings() {
+  const s = state.status;
+  const system = s.system || [];
+  const active = document.activeElement;
+  if (!state.dirty && !(active && active.closest && active.closest("#system-settings"))) {
+    $("system-settings").innerHTML = system.map(field).join("");
+  }
+  const orch = s.orchestrator || {};
+  if (document.activeElement !== $("endpoint")) $("endpoint").value = orch.endpoint || "";
+  if (document.activeElement !== $("interval")) $("interval").value = orch.interval || 30;
+  if (document.activeElement !== $("ca")) $("ca").value = orch.ca || "";
+  set("save-msg", orch.report_key_set ? "report key saved" : "");
+  if ($("ui_token") && !$("ui_token").value && state.token) $("ui_token").value = state.token;
+}
+
+function render() {
+  renderHeader();
+  if (state.tab === "activity") renderActivity();
+  if (state.tab === "services") renderServices();
+  if (state.tab === "modules") renderModules();
+  if (state.tab === "models") renderModels();
+  if (state.tab === "settings") renderSettings();
 }
 
 async function load() {
   try {
-    const r = await fetch("/api/status", { cache: "no-store" });
-    if (!r.ok) throw new Error("status " + r.status);
-    render(await r.json());
+    state.status = await api("/api/status");
+    render();
   } catch (e) {
-    $("orch-status").innerHTML = '<span class="bad">web UI offline: ' + esc(e.message) + "</span>";
+    set("runtime-pill", "status unavailable");
   }
 }
 
-$("config").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const body = {
-    endpoint: $("endpoint").value.trim(),
-    report_key: $("report_key").value.trim(),
-    control_key: $("control_key").value.trim(),
-    interval: Number($("interval").value || 0),
-    ca: $("ca").value.trim(),
-    clear_control_key: $("clear_control_key").checked
-  };
-  $("save-msg").textContent = "Saving…";
-  try {
-    const r = await fetch("/api/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify(body)
-    });
-    const out = await r.json();
-    if (!r.ok || out.error) {
-      $("save-msg").textContent = out.error || "Save failed";
-      $("save-msg").className = "bad";
-      return;
-    }
-    $("save-msg").textContent = "Saved. The reporter picks it up on its next cycle.";
-    $("save-msg").className = "ok";
-    $("report_key").value = "";
-    $("control_key").value = "";
-    $("clear_control_key").checked = false;
-    formReady = false;
-    await load();
-  } catch (err) {
-    $("save-msg").textContent = "Save failed: " + err.message;
-    $("save-msg").className = "bad";
-  }
-});
+function collectEdits() {
+  const out = {};
+  for (const [key, value] of Object.entries(state.edits)) out[key] = value;
+  return out;
+}
 
-$("clear").addEventListener("click", async () => {
-  if (!confirm("Remove the saved orchestrator configuration? Environment variables will be used again.")) return;
-  $("save-msg").textContent = "Clearing…";
-  const r = await fetch("/api/config/clear", { method: "POST", headers: { "X-CSRF-Token": csrf } });
-  const out = await r.json();
-  if (!r.ok || out.error) {
-    $("save-msg").textContent = out.error || "Clear failed";
-    $("save-msg").className = "bad";
+async function saveEdits(restart, msgId) {
+  const values = collectEdits();
+  if (!Object.keys(values).length) {
+    toast(msgId, "nothing changed", "");
     return;
   }
-  $("save-msg").textContent = "Saved configuration removed.";
-  $("save-msg").className = "ok";
-  formReady = false;
-  await load();
+  try {
+    const out = await api("/api/env", {method: "POST", body: JSON.stringify({values, restart: !!restart})});
+    state.edits = {};
+    state.dirty = false;
+    toast(msgId, "saved " + (out.changed || []).length + " setting(s)" +
+      (out.backup ? "; backup kept" : "") + (out.restart ? "; " + out.restart.message : ""), "ok");
+    if (out.restart && out.restart.scheduled) {
+      setTimeout(() => { location.reload(); }, 3000);
+      return;
+    }
+    await load();
+  } catch (e) {
+    toast(msgId, e.message, "bad");
+  }
+}
+
+async function restartKey() {
+  const target = state.tab === "services" ? "svc-msg" : "restart-msg";
+  try {
+    const out = await api("/api/restart", {method: "POST", body: "{}"});
+    toast(target, out.restart.message, out.restart.ok ? "ok" : "bad");
+    if (out.restart.scheduled) setTimeout(() => { location.reload(); }, 3000);
+  } catch (e) {
+    toast(target, e.message, "bad");
+  }
+}
+
+async function showLogs() {
+  $("logs-panel").hidden = false;
+  $("logs").textContent = "loading…";
+  try {
+    const out = await api("/api/logs?name=core&lines=200");
+    $("logs").textContent = out.text || (out.note || "no log text");
+    set("logs-source", out.source || "");
+  } catch (e) {
+    $("logs").textContent = e.message;
+  }
+}
+
+async function testEndpoint(kind, key) {
+  const byKey = {
+    DIYKEY_VLM_URL: "ep-vlm-url",
+    DIYKEY_STT_URL: "ep-stt-url",
+  };
+  const input = $(byKey[key] || "");
+  let value = (input && input.value) || "";
+  if (!value && state.status) {
+    for (const mod of state.status.modules || []) {
+      const spec = mod.settings.find((s) => s.key === key);
+      if (spec) { value = spec.value || ""; break; }
+    }
+  }
+  const target = state.tab === "services" ? "svc-msg" : "model-msg";
+  try {
+    const out = await api("/api/test", {method: "POST", body: JSON.stringify({kind, value})});
+    toast(target, out.ok ? ("reachable" + (out.status ? " · HTTP " + out.status : "")) :
+      ("failed: " + (out.error || out.detail || "unknown")), out.ok ? "ok" : "bad");
+  } catch (e) {
+    toast(target, e.message, "bad");
+  }
+}
+
+async function saveOrchestrator(clear) {
+  const body = clear ? {} : {
+    endpoint: $("endpoint").value,
+    report_key: $("report_key").value,
+    control_key: $("control_key").value,
+    interval: $("interval").value,
+    ca: $("ca").value,
+    clear_control_key: $("clear_control_key").checked,
+  };
+  try {
+    const out = await api(clear ? "/api/config/clear" : "/api/config", {method: "POST", body: JSON.stringify(body)});
+    if (out.error) toast("save-msg", out.error, "bad");
+    else { toast("save-msg", clear ? "cleared" : "saved", "ok"); $("report_key").value = ""; $("control_key").value = ""; await load(); }
+  } catch (e) {
+    toast("save-msg", e.message, "bad");
+  }
+}
+
+document.addEventListener("input", (event) => {
+  const el = event.target;
+  if (!el.dataset || !el.dataset.key) return;
+  let value = el.type === "checkbox" ? el.checked : el.value;
+  if (el.type === "checkbox" && el.dataset.kind === "bool") value = el.checked ? "1" : "0";
+  state.edits[el.dataset.key] = value;
+  state.dirty = true;
 });
 
+document.addEventListener("change", (event) => {
+  const el = event.target;
+  if (!el.dataset || !el.dataset.key) return;
+  let value = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
+  state.edits[el.dataset.key] = value;
+  state.dirty = true;
+});
+
+document.addEventListener("click", async (event) => {
+  const el = event.target.closest("button, a[data-tab]");
+  if (!el) return;
+  if (el.dataset.tab) {
+    event.preventDefault();
+    location.hash = "#" + el.dataset.tab;
+    return;
+  }
+  const act = el.dataset.act;
+  if (act === "restart") { await restartKey(); return; }
+  if (act === "logs") { await showLogs(); return; }
+  if (act === "logs-close") { $("logs-panel").hidden = true; return; }
+  if (act === "test-endpoint") { await testEndpoint(el.dataset.kind, el.dataset.value); return; }
+  if (act === "open-module") {
+    location.hash = "#modules";
+    const card = $("mod-" + el.dataset.module);
+    if (card) setTimeout(() => card.scrollIntoView({block: "center"}), 60);
+    return;
+  }
+  if (act === "save-models") { await saveEdits(false, "model-msg"); return; }
+  if (act === "save-system") { await saveEdits(false, "sys-msg"); return; }
+  if (el.dataset.filter) {
+    state.filter = el.dataset.filter;
+    for (const b of document.querySelectorAll("[data-filter]")) {
+      b.setAttribute("aria-pressed", b === el ? "true" : "false");
+    }
+    state.dirty = false;
+    state.edits = {};
+    renderModules();
+    return;
+  }
+  if (el.id === "btn-save") { await saveEdits(false, "mod-msg"); return; }
+  if (el.id === "btn-apply") { await saveEdits(true, "mod-msg"); return; }
+  if (el.id === "btn-discard") { state.edits = {}; state.dirty = false; toast("mod-msg", "discarded", ""); render(); return; }
+  if (el.id === "btn-orch") { await saveOrchestrator(false); return; }
+  if (el.id === "btn-orch-clear") { await saveOrchestrator(true); return; }
+});
+
+for (const dot of document.querySelectorAll(".accent-dot")) {
+  dot.addEventListener("click", () => {
+    const accent = dot.dataset.accent;
+    document.documentElement.dataset.accent = accent;
+    try { localStorage.setItem("diy-accent", accent); } catch (e) {}
+    for (const other of document.querySelectorAll(".accent-dot")) {
+      other.setAttribute("aria-pressed", other === dot ? "true" : "false");
+    }
+  });
+}
+const savedAccent = document.documentElement.dataset.accent;
+if (savedAccent) {
+  for (const dot of document.querySelectorAll(".accent-dot")) {
+    dot.setAttribute("aria-pressed", dot.dataset.accent === savedAccent ? "true" : "false");
+  }
+}
+
+window.addEventListener("hashchange", () => showTab((location.hash || "#activity").slice(1)));
+showTab(state.tab);
 load();
 setInterval(load, 5000);
-</script>
-<script>
-(function () {
-  const colors = ["indigo", "turquoise", "green", "yellow", "pink"];
-  const root = document.documentElement;
-  function apply(name) {
-    if (!colors.includes(name)) name = "indigo";
-    root.dataset.accent = name;
-    document.querySelectorAll(".accent-dot").forEach(function (b) {
-      b.setAttribute("aria-pressed", b.dataset.accent === name ? "true" : "false");
-    });
-    try { localStorage.setItem("diy-accent", name); } catch (e) {}
-  }
-  let saved = "indigo";
-  try { saved = localStorage.getItem("diy-accent") || "indigo"; } catch (e) {}
-  apply(saved);
-  document.querySelectorAll(".accent-dot").forEach(function (b) {
-    b.addEventListener("click", function () { apply(b.dataset.accent); });
-  });
-})();
 </script>
 </body>
 </html>

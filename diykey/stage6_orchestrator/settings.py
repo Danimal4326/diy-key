@@ -9,6 +9,7 @@ reporter reloads this file every cycle.
 """
 import json
 import os
+import ssl
 from datetime import datetime, timezone
 
 from core import config
@@ -28,7 +29,7 @@ def status_path(state_dir):
     return os.path.join(state_dir, STATUS_FILE)
 
 
-def _normalize(endpoint, report_key, control_key, interval, ca):
+def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=None):
     endpoint = (endpoint or "").strip()
     if not endpoint:
         raise ValueError("endpoint is required")
@@ -55,7 +56,7 @@ def _normalize(endpoint, report_key, control_key, interval, ca):
         "control_key": control_key,
         "interval": interval,
         "ca": (ca or "").strip(),
-        "commands_url": client.commands_url(endpoint),
+        "commands_url": client.commands_url(endpoint, commands_url),
     }
 
 
@@ -80,35 +81,47 @@ def load(state_dir):
 
     try:
         env = client.report_config_from_env()
-    except ValueError as e:
-        return None, str(e)
-    if env is None:
-        return None, ""
-    try:
+        if env is None:
+            return None, ""
         control_key = client.control_key_from_env()
+        cfg = _normalize(env["endpoint"], env["key"], control_key, env["interval"], env["ca"],
+                         os.environ.get("DIY_ORCHESTRATOR_COMMANDS_ENDPOINT"))
     except ValueError as e:
-        return None, str(e)
-    cfg = _normalize(env["endpoint"], env["key"], control_key, env["interval"], env["ca"])
+        return None, f"environment: {e}"
     cfg["source"] = "environment"
     return cfg, ""
 
 
 def save(state_dir, *, endpoint, report_key=None, control_key=None,
          interval=None, ca=None, clear_control_key=False):
-    """Save the UI form. Empty key fields keep the effective existing key."""
+    """Save the UI form. Empty key fields keep the effective existing key, but only
+    while the endpoint stays the same: a new endpoint needs the keys entered again,
+    so changing it can never send the stored keys to a different server."""
     current, _ = load(state_dir)
+    current = current or {}
+    report_key = (report_key or "").strip()
+    control_key = (control_key or "").strip()
+    endpoint_changed = (endpoint or "").strip() != current.get("endpoint", "")
+    if endpoint_changed and current.get("report_key") and not report_key:
+        return None, "enter the report key again when changing the endpoint"
+    if (endpoint_changed and current.get("control_key") and not control_key
+            and not clear_control_key):
+        return None, "enter the control key again (or remove it) when changing the endpoint"
     try:
         cfg = _normalize(
             endpoint,
-            report_key or (current or {}).get("report_key"),
-            "" if clear_control_key else (control_key or (current or {}).get("control_key")),
+            report_key or current.get("report_key"),
+            "" if clear_control_key else (control_key or current.get("control_key")),
             interval,
             ca,
         )
     except ValueError as e:
         return None, str(e)
-    if cfg["ca"] and not os.path.isfile(cfg["ca"]):
-        return None, "CA bundle path does not exist"
+    if cfg["ca"]:
+        try:
+            ssl.create_default_context(cafile=cfg["ca"])
+        except (OSError, ssl.SSLError):
+            return None, "CA bundle cannot be loaded"
     raw = {
         "schema": SCHEMA,
         "endpoint": cfg["endpoint"],

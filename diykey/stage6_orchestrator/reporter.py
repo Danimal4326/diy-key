@@ -99,75 +99,86 @@ def _clear_outage(state_dir):
     )
 
 
+def _report_once(state_dir, identity, console_host, started_epoch, cfg, state):
+    """Send one report and return how long to wait before the next one."""
+    runtime = read_runtime(state_dir)
+    try:
+        metrics = system_stats.collect_system_metrics()
+    except Exception as e:  # noqa: BLE001 - a metrics failure must not stop reports
+        log.warning("host metrics unavailable: %s", e)
+        metrics = {}
+    capabilities = control.CAPABILITIES if cfg.get("control_key") else []
+    status = settings.read_status(state_dir)
+    report = payload.build_report(
+        runtime=runtime,
+        metrics=metrics,
+        identity=identity,
+        adopted=config.is_adopted(state_dir),
+        console_host=console_host,
+        capabilities=capabilities,
+        started_epoch=started_epoch,
+        outage=_outage_summary(status, _now()),
+    )
+    settings.write_status(state_dir, last_attempt=_now(), target=cfg["endpoint"])
+    try:
+        code = client.post_report(_post_cfg(cfg), report)
+    except client.Unauthorized:
+        log.warning("report: unauthorized; check the report key")
+        settings.write_status(state_dir, last_status=401, last_error="unauthorized")
+        return 300
+    except client.RateLimited as e:
+        settings.write_status(state_dir, last_status=429, last_error="rate limited")
+        return e.retry_after or cfg["interval"]
+    except client.Invalid as e:
+        log.warning("report: rejected: %s", e)
+        settings.write_status(state_dir, last_status=e.status or 400, last_error=str(e))
+        return cfg["interval"]
+    except Exception as e:  # noqa: BLE001 - network/TLS errors
+        log.warning("report: post failed: %s", e)
+        _record_outage_failure(state_dir, e)
+        settings.write_status(state_dir, last_status=getattr(e, "status", None) or 0,
+                              last_error=str(e)[:300])
+        wait = max(30, min(300, state["backoff"]))
+        state["backoff"] = min(state["backoff"] * 2, 300)
+        return wait
+
+    state["backoff"] = 30
+    settings.write_status(state_dir, last_success=_now(), last_status=code, last_error="")
+    if status.get("outage_active"):
+        _clear_outage(state_dir)
+    return cfg["interval"]
+
+
 def report_loop(state_dir, identity, console_host, started_epoch, stop):
-    """Reload settings each cycle; idle until the UI or environment configures them."""
-    backoff = 30
+    """Reload settings each cycle; idle until the UI or environment configures them.
+
+    Any unexpected error (a full disk, odd data in runtime.json) is logged and the
+    cycle retried, so the thread never ends while the process runs."""
+    state = {"backoff": 30}
     last_error = None
-    persisted = settings.read_status(state_dir)
-    if persisted.get("outage_active"):
-        settings.write_status(state_dir, outage_restarted=True)
+    try:
+        if settings.read_status(state_dir).get("outage_active"):
+            settings.write_status(state_dir, outage_restarted=True)
+    except OSError as e:
+        log.warning("report: cannot update status: %s", e)
     while not stop.is_set():
-        cfg, err = settings.load(state_dir)
-        if err:
-            if err != last_error:
-                log.warning("report: %s", err)
-                last_error = err
-            stop.wait(10)
-            continue
-        if not cfg:
-            stop.wait(10)
-            continue
-        last_error = None
-
-        runtime = read_runtime(state_dir)
         try:
-            metrics = system_stats.collect_system_metrics()
-        except Exception as e:  # noqa: BLE001 - a metrics failure must not stop reports
-            log.warning("host metrics unavailable: %s", e)
-            metrics = {}
-        capabilities = control.CAPABILITIES if cfg.get("control_key") else []
-        status = settings.read_status(state_dir)
-        report = payload.build_report(
-            runtime=runtime,
-            metrics=metrics,
-            identity=identity,
-            adopted=config.is_adopted(state_dir),
-            console_host=console_host,
-            capabilities=capabilities,
-            started_epoch=started_epoch,
-            outage=_outage_summary(status, _now()),
-        )
-        at = _now()
-        settings.write_status(state_dir, last_attempt=at, target=cfg["endpoint"])
-        try:
-            client.post_report(_post_cfg(cfg), report)
-        except client.Unauthorized:
-            log.warning("report: unauthorized; check the report key")
-            settings.write_status(state_dir, last_status=401, last_error="unauthorized")
-            stop.wait(300)
-            continue
-        except client.RateLimited as e:
-            settings.write_status(state_dir, last_status=429, last_error="rate limited")
-            stop.wait(e.retry_after or cfg["interval"])
-            continue
-        except client.Invalid as e:
-            log.warning("report: rejected: %s", e)
-            settings.write_status(state_dir, last_status=400, last_error=str(e))
-            stop.wait(cfg["interval"])
-            continue
-        except Exception as e:  # noqa: BLE001 - network/TLS errors
-            log.warning("report: post failed: %s", e)
-            _record_outage_failure(state_dir, e)
-            settings.write_status(state_dir, last_status=0, last_error=str(e))
-            stop.wait(max(30, min(300, backoff)))
-            backoff = min(backoff * 2, 300)
-            continue
-
-        backoff = 30
-        settings.write_status(state_dir, last_success=_now(), last_status=202, last_error="")
-        if status.get("outage_active"):
-            _clear_outage(state_dir)
-        stop.wait(cfg["interval"])
+            cfg, err = settings.load(state_dir)
+            if err:
+                if err != last_error:
+                    log.warning("report: %s", err)
+                    last_error = err
+                stop.wait(10)
+                continue
+            if not cfg:
+                stop.wait(10)
+                continue
+            last_error = None
+            wait = _report_once(state_dir, identity, console_host, started_epoch, cfg, state)
+        except Exception:  # noqa: BLE001 - keep reporting after an unexpected failure
+            log.exception("report: cycle failed")
+            wait = 30
+        stop.wait(wait)
 
 
 def main():
@@ -204,7 +215,7 @@ def main():
                          args=(state_dir, identity, console_host, started_epoch, stop),
                          name="orchestrator-report", daemon=True),
         threading.Thread(target=control.run_loop,
-                         args=(lambda: settings.load(state_dir), control.Runner(state_dir), stop),
+                         args=(lambda: settings.load(state_dir), control.Runner(state_dir=state_dir), stop),
                          name="orchestrator-control", daemon=True),
     ]
     for thread in threads:

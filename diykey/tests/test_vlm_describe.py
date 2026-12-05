@@ -141,11 +141,13 @@ class ContextTest(unittest.TestCase):
 
 class _FakeChat(http.server.BaseHTTPRequestHandler):
     requests = []
+    auth = []
     status, reply, delay = 200, b"", 0.0
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).requests.append((self.path, self.headers.get("Content-Type"), json.loads(body)))
+        type(self).auth.append(self.headers.get("Authorization"))
         time.sleep(self.delay)
         try:
             self.send_response(self.status)
@@ -180,6 +182,7 @@ class OpenAIBackendTest(unittest.TestCase):
 
     def setUp(self):
         _FakeChat.requests = []
+        _FakeChat.auth = []
         _FakeChat.status, _FakeChat.delay = 200, 0.0
         _FakeChat.reply = _chat_reply("a man at the door")
         vd._loaded.clear()
@@ -222,6 +225,11 @@ class OpenAIBackendTest(unittest.TestCase):
         # 1280x720 -> crop 72 -> 1280x648 -> long side 448 -> 448x226
         self.assertEqual(img.shape, (226, 448, 3))
         self.assertGreater(img[:, :, 0].mean(), 200)  # still blue: RGB went back to BGR
+
+    def test_api_key_is_sent_as_a_bearer_token(self):
+        with self._env(DIYKEY_VLM_API_KEY="sk-test"):
+            self.assertEqual(vd.describe(_frame(64, 64)), "A man at the door.")
+        self.assertEqual(_FakeChat.auth, ["Bearer sk-test"])
 
     def test_non_200_returns_none(self):
         _FakeChat.status, _FakeChat.reply = 500, b'{"error": "model not loaded"}'

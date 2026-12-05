@@ -48,6 +48,7 @@ if _PROJECT_DIR not in sys.path:
 from core import config  # noqa: E402
 from system_stats import collect_system_metrics, start_system_metrics_sampler  # noqa: E402
 import runtime_snapshot  # noqa: E402
+import activity  # noqa: E402
 import clip_fetch  # noqa: E402
 import firmware  # noqa: E402
 import ram_tagger  # noqa: E402
@@ -383,6 +384,12 @@ def _console_host(fallback_host_port):
     return _split_host_port(fallback_host_port)[0] if fallback_host_port else None
 
 
+def _record_search(action, query, ok, detail=""):
+    if STATE_DIR:
+        activity.record(STATE_DIR, action or "NL_PARSE", capability_name="search", ok=ok,
+                        detail=(detail or str(query or ""))[:200])
+
+
 def _nl_search_reply(head, body, device_info):
     """Reply body for an nl-search request; empty fields on failure, like the AI Key."""
     action = head.get("action")
@@ -392,6 +399,8 @@ def _nl_search_reply(head, body, device_info):
             reply = nl_search.parse_e5(body.get("querySentence") or "")
             log.info("NL_PARSE %r (model %s) -> e5 embed %d", body.get("querySentence"),
                      body.get("model"), len(reply["txtEmbed"]))
+            _record_search(action, body.get("querySentence"), True,
+                           f'"{body.get("querySentence")}" -> e5 {len(reply["txtEmbed"])}d')
             return reply
         if action == "NL_PARSE":
             reply = nl_search.parse(body.get("querySentence") or "")
@@ -399,6 +408,8 @@ def _nl_search_reply(head, body, device_info):
                      body.get("querySentence"), body.get("model"),
                      {t["matchedWord"]: t["tags"] for t in reply["keyTags"]}, reply["objectTypes"],
                      reply.get("timeTag"), len(reply["txtEmbed"]))
+            _record_search(action, body.get("querySentence"), True,
+                           f'"{body.get("querySentence")}" -> {len(reply["keyTags"])} tags')
             return reply
         if action == "IMAGE_SEARCH":
             import cv2
@@ -410,9 +421,11 @@ def _nl_search_reply(head, body, device_info):
                 if resp.status_code == 200 else None
             reply = nl_search.image_search(img)
             log.info("IMAGE_SEARCH %s -> embed %d", resp.status_code, len(reply["imgEmbed"]))
+            _record_search(action, "", True, f"image search -> embed {len(reply['imgEmbed'])}")
             return reply
     except Exception as e:  # noqa: BLE001 -- Protect waits for a reply either way
         log.warning("nl-search %s failed: %r", action, e)
+        _record_search(action, body.get("querySentence"), False, f"failed: {e}")
         return {"imgEmbed": []} if action == "IMAGE_SEARCH" else nl_search.empty_parse_reply(body.get("querySentence") or "")
     log.warning("nl-search: unhandled action %r", action)
     return {}
@@ -580,6 +593,25 @@ def _env_number(name, default, cast=int):
 _task_ctx = threading.local()  # wait_ms: how long the worker's current task sat in the queue
 
 
+def _task_context(args):
+    """Camera and event for the activity feed, from whichever dict argument carries them."""
+    for arg in args:
+        if isinstance(arg, dict):
+            camera = arg.get("camera") or arg.get("cameraId")
+            event = arg.get("event")
+            detail = f"event {event}" if event else ""
+            if camera:
+                return str(camera), detail
+    return "", ""
+
+
+def _record_task(kind, ok, wait_ms, started, args, detail=""):
+    camera, extra = _task_context(args)
+    activity.record(STATE_DIR, kind, ok=ok, wait_ms=wait_ms,
+                    total_ms=(time.monotonic() - started) * 1000,
+                    camera=camera, detail=detail or extra)
+
+
 def _task_worker(q):
     drop_age = _env_number("DIYKEY_TASK_DROP_AGE_S", 900, float)
     while True:
@@ -600,8 +632,12 @@ def _task_worker(q):
                 args[3].cancel()
                 if STATE_DIR:
                     clip_fetch.prune(os.path.join(STATE_DIR, "clips"))
+            if STATE_DIR:
+                _record_task(kind, False, age * 1000, time.monotonic(), args,
+                             detail=f"dropped after {age:.0f}s in the queue")
             continue
         _task_ctx.wait_ms = age * 1000
+        started = time.monotonic()
         ok = True
         try:
             fn(*args)
@@ -616,6 +652,9 @@ def _task_worker(q):
                 for g in group:
                     key = f"{state}_{g}"
                     _task_stats[key] = _task_stats.get(key, 0) + 1
+            # recognizeKeyFrames writes its own event with the per-stage timings.
+            if STATE_DIR and kind != "recognizeKeyFrames":
+                _record_task(kind, ok, age * 1000, started, args)
 
 
 def _task_queue():
@@ -1522,14 +1561,26 @@ def _handle_recognize(console_host, mac_nosep, body, fetch=None):
     With a prefetch (fetch, a Future of _fetch_media), clip= and frames= are how long those
     took on the prefetch pool, outside total; fetchwait= is the part the worker still waited."""
     timer = _StageTimer()
+    ok = True
     try:
         _recognize(console_host, mac_nosep, body, timer, fetch)
+    except Exception:
+        ok = False
+        raise
     finally:
         objects = sorted({str(t).lower() for key in ("roiMeta", "thumbnailMeta")
                           for t in (e["roi"].get("objectType") or
                                     (e["roi"].get("attributes") or {}).get("objectType")
                                     for e in _flatten_meta(body.get(key))) if t})
         metas = [k for k in ("personMeta", "vehicleMeta", "faceMeta") if body.get(k)]
+        if STATE_DIR:
+            detail = ",".join(objects) or "-"
+            if metas:
+                detail += " · " + ",".join(metas)
+            activity.record(STATE_DIR, "recognizeKeyFrames", ok=ok,
+                            wait_ms=getattr(_task_ctx, "wait_ms", 0),
+                            total_ms=timer.total_ms(), camera=body.get("camera") or "",
+                            detail=detail, stages=timer.stages)
         log.info("event %s: timing ms camera=%s ramType=%s objects=%s metas=%s frames=%d "
                  "wait=%d total=%d %s", body.get("event"), body.get("camera"),
                  body.get("ramType"), ",".join(objects) or "-", ",".join(metas) or "-",

@@ -180,7 +180,7 @@ class TestGuards(unittest.TestCase):
         with self.assertRaises(instance_manager.InstanceError):
             instance_manager.destroy_instance("phys")
 
-    def _destroy_with(self, state_dir):
+    def _destroy_with(self, state_dir, keep_state=False):
         os.makedirs(state_dir, exist_ok=True)
         marker = os.path.join(state_dir, "adopt_state.json")
         with open(marker, "w") as f:
@@ -189,7 +189,7 @@ class TestGuards(unittest.TestCase):
         with mock.patch.object(instance_manager, "_systemctl"), \
                 mock.patch.object(instance_manager, "_unit_path",
                                   return_value=os.path.join(self.d, "unit.service")):
-            instance_manager.destroy_instance("main")
+            instance_manager.destroy_instance("main", keep_state=keep_state)
         return marker
 
     def test_destroy_removes_owned_state(self):
@@ -199,6 +199,11 @@ class TestGuards(unittest.TestCase):
     def test_destroy_keeps_external_state(self):
         marker = self._destroy_with(os.path.join(self.d, "shared-state"))
         self.assertTrue(os.path.exists(marker))
+
+    def test_destroy_keep_state_keeps_owned_state(self):
+        marker = self._destroy_with(os.path.join(self.d, "instances", "main"), keep_state=True)
+        self.assertTrue(os.path.exists(marker))
+        self.assertNotIn("main", instance_manager._load_registry())
 
     def test_refresh_leaves_registry_guid_untouched(self):
         old = {"main": entry(guid="00000000-0000-4000-8000-000000000002")}
