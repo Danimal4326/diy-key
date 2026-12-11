@@ -12,9 +12,11 @@ from diykey.ai import clip_fetch
 from diykey.ai import ram_tagger
 from diykey.ai import face_recog
 from diykey.ai import lpr
+from diykey.ai import plate_frames
 from diykey.ai import vlm_describe
 from diykey.ai import scene_memory
 from diykey.ai import package_detect
+from diykey.ai import plate_memory
 from diykey.protocol.ucp4.task_meta import _event_vehicles, _flatten_meta, _meta_start_ms, _meta_wall_ms, _roi_derived_metas
 
 from diykey.ai.handlers import common as handler_common
@@ -109,14 +111,55 @@ def _fetch_media(console_host, mac_nosep, body):
                                  clips_dir, body.get("event"))
     clip_ms = (time.monotonic() - t) * 1000
     t = time.monotonic()
-    frames = {}
+    frames, plates = {}, {}
     if clip and body.get("start") is not None:
-        ram_moments, *_, meta_moments = _frame_moments(body)
+        ram_moments, metas, meta_start, _, meta_moments = _frame_moments(body)
         # One ffmpeg pass list for both: the meta frames are extra grabs, not key moments.
         frames = clip_fetch.extract_frames(clip, int(body["start"]),
                                            sorted(ram_moments | meta_moments))
-    return {"clip": clip, "frames": frames, "clip_ms": clip_ms,
+        plates = _plate_frames(clip, body, metas, meta_start, ram_moments | meta_moments)
+    return {"clip": clip, "frames": frames, "plates": plates, "clip_ms": clip_ms,
             "frames_ms": (time.monotonic() - t) * 1000}
+
+
+def _vehicle_points(body, vehicles, meta_start):
+    """(wall ms, trackerId, box) of the event's vehicles: their vehicleMeta boxes, plus the
+    thumbnailMeta and roiMeta boxes of the same trackers, which place them at more moments."""
+    points, ids = [], set()
+    for e in vehicles:
+        tid = e["roi"].get("trackerId", e["roi"].get("trackerID"))
+        points.append((_meta_wall_ms(e["ts"], meta_start), tid, e["roi"].get("coord")))
+        ids.add(str(tid))
+    for key in ("thumbnailMeta", "roiMeta"):
+        for e in _flatten_meta(body.get(key)):
+            tid = e["roi"].get("trackerId", e["roi"].get("trackerID"))
+            if str(tid) in ids and e["roi"].get("coord"):
+                points.append((e["ts"], tid, e["roi"]["coord"]))
+    return points
+
+
+def _plate_frames(clip, body, metas, meta_start, taken):
+    """More frames of the event's vehicles for fused plate reads (plate_frames): {trackerId:
+    crops}, or {} when fusion or LPR is off."""
+    count = plate_frames.frame_count()
+    if "lpr" not in metas or count <= 0 or not lpr.fusion_enabled():
+        return {}
+    try:
+        paths = plate_frames.tracks(_vehicle_points(body, metas["lpr"], meta_start))
+        planned = plate_frames.plan(paths, taken, count)
+        if not planned:
+            return {}
+        out = plate_frames.collect(clip, int(body["start"]), planned, count)
+    except Exception as e:  # noqa: BLE001 -- Protect's own frames are still read
+        log.warning("event %s: extra plate frames failed: %r", body.get("event"), e)
+        return {}
+    for crops in out.values():  # lpr times a plate as Protect's vehicleMeta ts are given
+        for c in crops:
+            c["ms"] -= meta_start or 0
+    log.info("event %s: %d extra plate frame(s) for %d vehicle(s) from %d candidates",
+             body.get("event"), sum(len(c) for c in out.values()), len(out),
+             sum(len(c) for c in planned.values()))
+    return out
 
 
 _prefetch_pool = None
@@ -242,7 +285,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
                 timer.detail = ram_tagger.prof_format(ram_tagger.prof_take())
             if metas:
                 _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
-                              face_meta=face_meta)
+                              face_meta=face_meta, plates=media.get("plates"))
                 timer.mark("face")
         clip_fetch.prune(clips_dir)
     accepted = _post_recognize_result(console_host, mac_nosep, body.get("resUrl"), camera_id,
@@ -252,6 +295,7 @@ def _recognize(console_host, mac_nosep, body, timer, fetch=None):
         delivery.commit()
     else:
         delivery.release()  # a package Protect never got is sent at a later event
+    plate_memory.settle(ucp4_state.STATE_DIR, event_id, accepted and "lpr" in parts)
     timer.mark("post")
     if body.get("postVLM") and vlm_describe.enabled():
         if feature_flags._truthy(os.environ.get("DIYKEY_VLM_QUEUE", "1")):
@@ -302,9 +346,10 @@ def _wanted_metas(body):
 
 
 def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
-                  face_meta=None):
+                  face_meta=None, plates=None):
     """Run face_recog/lpr on the grabbed frames and add their parts and JPEGs. face_meta is
-    Protect's own camera face boxes (body faceMeta, personMeta-shaped, roi flattened)."""
+    Protect's own camera face boxes (body faceMeta, personMeta-shaped, roi flattened); plates
+    the extra vehicle crops from _plate_frames."""
     import cv2
     bgr = {}  # ts as Protect sent it (both modules look frames up by that) -> BGR frame
     for entries in (*metas.values(), face_meta or []):
@@ -328,7 +373,8 @@ def _add_face_lpr(parts, images, metas, frames, meta_start, camera_id, event_id,
             elif name == "face":
                 out = build(camera_id, event_id, bgr, metas[name], start_ms=meta_start)
             else:
-                out = build(camera_id, event_id, bgr, metas[name])
+                out = build(camera_id, event_id, bgr, metas[name], extra=plates or None,
+                            state_dir=ucp4_state.STATE_DIR)
         except Exception as e:  # noqa: BLE001 -- the other parts still go
             log.warning("%s failed for event %s: %r", name, event_id, e)
             continue

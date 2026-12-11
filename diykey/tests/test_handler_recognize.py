@@ -14,6 +14,7 @@ from diykey.protocol.ucp4 import client as ucp4_client
 from diykey.ai import clip_fetch
 from diykey.ai import face_recog
 from diykey.ai import lpr as lpr_module
+from diykey.ai import plate_frames
 from diykey.ai import ram_tagger
 from diykey.ai import reid_model
 from diykey.ai import scene_memory
@@ -389,6 +390,66 @@ class TestRecognizeFaceLpr(_RecognizeTest):
             recognize._merge_images(images, {7: b"face", 8: b"f8"}, "face", "ev1")
         self.assertEqual(images, {"7": b"ram", "8": b"f8"})
         self.assertIn("collides", cm.output[0])
+
+
+class TestRecognizePlateFrames(_RecognizeTest):
+    """With fused plate reads, more frames of each vehicle go to the plate reader."""
+    ON = {"DIYKEY_LPR": "1", "DIYKEY_LPR_FUSION": "1"}
+    LPR = {"enableLprRecognize": True}
+
+    def _vehicle_body(self):
+        s = self.START
+        return self._body(
+            vehicleMeta=[{"ts": s + 1000, "roi": {"coord": [100, 100, 200, 200],
+                                                  "objectType": "vehicle", "trackerId": 9}},
+                         {"ts": s + 1600, "roi": {"coord": [100, 100, 300, 300],
+                                                  "objectType": "vehicle", "trackerId": 9}}],
+            thumbnailMeta=[{"ts": s + 2000, "roi": [{"coord": [100, 100, 400, 400],
+                                                     "objectType": "vehicle", "trackerId": 9}]}],
+            roiMeta=[{"ts": s + 3000, "roi": [{"coord": [1, 1, 5, 5], "objectType": "person",
+                                               "trackerId": 4}]}])
+
+    def test_extra_frames_reach_the_plate_reader(self):
+        crops = {9: [{"ms": self.START + 1800}]}
+        with mock.patch.object(plate_frames, "collect", return_value=crops) as collect:
+            self._run(self._vehicle_body(), self.ON, self.LPR)
+        clip, start, planned, count = collect.call_args.args
+        self.assertEqual((clip, start, count), ("/x.mp4", self.START, plate_frames.DEFAULT_FRAMES))
+        self.assertEqual(list(planned), [9])  # the person's roi is not a vehicle track
+        # thumbnailMeta places the car at a later, larger box than vehicleMeta does.
+        self.assertEqual(planned[9][-1][0], self.START + 2000 + plate_frames.HOLD_MS)
+        kw = self.lpr.call_args.kwargs
+        self.assertEqual(kw["extra"], crops)
+        self.assertEqual(kw["state_dir"], self.d)
+
+    def test_offset_meta_ts_keep_their_time_base(self):
+        body = self._vehicle_body()
+        for e in body["vehicleMeta"]:
+            e["ts"] -= self.START
+        with mock.patch.object(plate_frames, "collect",
+                               return_value={9: [{"ms": self.START + 1800}]}) as collect:
+            self._run(body, self.ON, self.LPR)
+        planned = [ms for ms, *_ in collect.call_args.args[2][9]]
+        self.assertTrue(all(self.START + 1000 < ms <= self.START + 2300 for ms in planned), planned)
+        self.assertEqual(self.lpr.call_args.kwargs["extra"], {9: [{"ms": 1800}]})
+
+    def test_none_without_fusion(self):
+        with mock.patch.object(plate_frames, "collect") as collect:
+            self._run(self._vehicle_body(), {"DIYKEY_LPR": "1"}, self.LPR)
+        collect.assert_not_called()
+        self.assertIsNone(self.lpr.call_args.kwargs["extra"])
+
+    def test_none_when_turned_off(self):
+        with mock.patch.object(plate_frames, "collect") as collect:
+            self._run(self._vehicle_body(), {**self.ON, "DIYKEY_LPR_FUSION_FRAMES": "0"}, self.LPR)
+        collect.assert_not_called()
+
+    def test_a_failure_keeps_protects_frames(self):
+        with mock.patch.object(plate_frames, "collect", side_effect=RuntimeError("boom")), \
+                self.assertLogs("diykey.ucp4", "WARNING"):
+            self._run(self._vehicle_body(), self.ON, self.LPR)
+        self.lpr.assert_called_once()
+        self.assertIsNone(self.lpr.call_args.kwargs["extra"])
 
 
 class TestRecognizeFaceMeta(TestRecognizeFaceLpr):

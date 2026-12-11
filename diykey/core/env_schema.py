@@ -174,6 +174,22 @@ MODULES = [
                     unit="px"),
             setting("DIYKEY_LPR_OCR_MIN", "OCR confidence floor", "float", 0.4,
                     minimum=0, maximum=1, unit="score"),
+            setting("DIYKEY_LPR_FUSION", "Read across frames", "bool", False,
+                    help="Combines every frame of a vehicle into one plate, and checks European "
+                         "plate formats. Fewer wrong plates."),
+            setting("DIYKEY_LPR_FUSION_MIN_PX", "Smallest plate across frames", "int", 24,
+                    minimum=0, unit="px", advanced=True),
+            setting("DIYKEY_LPR_FUSION_FRAMES", "Extra frames per vehicle", "int", 6,
+                    minimum=0, maximum=20, advanced=True,
+                    help="With reading across frames: more frames of each vehicle, the sharpest "
+                         "while it is close. 0 reads only the frames Protect points at."),
+            setting("DIYKEY_LPR_KNOWN", "Match known plates", "bool", True,
+                    help="With reading across frames: a read one unsure character away from a "
+                         "plate the key has sent often is sent as that plate."),
+            setting("DIYKEY_LPR_COOLDOWN_MIN", "Parked car pause", "int", 60, minimum=0,
+                    unit="min",
+                    help="With reading across frames: the same plate at the same spot on a "
+                         "camera is sent again only after this long. 0 sends every read."),
             setting("DIYKEY_LPR_OCR_MODEL", "OCR model", "text",
                     help="A fast-plate-ocr model name or a local folder.", model=True),
             setting("DIYKEY_LPR_DETECTOR_MODEL", "Detector model", "text",

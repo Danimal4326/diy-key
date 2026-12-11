@@ -225,6 +225,16 @@ SECTIONS = [
             "folder (docs/reference/models.md).", values={DOCKER: "/models/<folder>"}),
         key("DIYKEY_LPR_DETECTOR_MODEL", "yolo-v9-t-384-license-plate-end2end"),
         key("DIYKEY_LPR_OCR_MIN", "0.4", "A plate is dropped when its least certain character reads under this."),
+        key("DIYKEY_LPR_FUSION", "0", "1 combines every frame of a vehicle into one plate and checks European "
+            "plate formats: fewer wrong plates."),
+        key("DIYKEY_LPR_FUSION_MIN_PX", "24", "Narrowest plate used across frames, in px; small plates count "
+            "for less."),
+        key("DIYKEY_LPR_FUSION_FRAMES", "6", "With fusion: extra frames read per vehicle, the sharpest while it "
+            "is close; 0 reads only Protect's frames."),
+        key("DIYKEY_LPR_KNOWN", "1", "With fusion: a read one unsure character away from a plate sent often is "
+            "sent as that plate; 0 turns this off."),
+        key("DIYKEY_LPR_COOLDOWN_MIN", "60", "With fusion: minutes before the same plate at the same spot on a "
+            "camera is sent again (parked cars); 0 sends every read."),
     ]),
     section("AI Summary and Deep Understanding", [
         key("DIYKEY_VLM", "mlx", "mlx, transformers, openai or cloud. Unset still advertises AI Summary with no "

@@ -31,6 +31,7 @@ log = logging.getLogger("diykey.clips")
 
 KEEP_EVENTS = 20
 FETCH_TIMEOUT_S = 60
+SEEK_GAP_MS = 1000         # read_frames decodes through gaps up to this, seeks across longer
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -135,6 +136,47 @@ def extract_frames(clip_path, start_ms, moments_ms, ffmpeg="ffmpeg"):
         else:
             log.warning("no frame from %s @%.3fs: %s", clip_path, offset, r.stderr.strip()[:300])
     return frames
+
+
+def read_frames(clip_path, start_ms, moments_ms, deadline=None):
+    """Yield (moment, BGR frame) in time order for each moment (epoch ms) inside the clip: the
+    decoded frame nearest it. One decoder serves all the moments, decoding through short gaps
+    and seeking across long ones, so many nearby moments cost far less than an ffmpeg run each.
+    Frames stay in memory. Stops at `deadline` (time.monotonic())."""
+    import cv2
+    cap = cv2.VideoCapture(clip_path)
+    if not cap.isOpened():
+        log.warning("could not open %s for decoding", clip_path)
+        return
+    try:
+        start_ms = real_start(clip_path, start_ms)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        half = 500.0 / fps if fps and fps > 0 else 50.0
+        pos, last = None, None
+        for ts in sorted({int(m) for m in moments_ms}):
+            if deadline is not None and time.monotonic() > deadline:
+                log.debug("frame decoding of %s stopped at its time budget", clip_path)
+                return
+            off = ts - start_ms
+            if off < 0:
+                continue
+            if last is not None and abs(pos - off) <= half:
+                yield ts, last
+                continue
+            if pos is None or off < pos or off - pos > SEEK_GAP_MS:
+                cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, off - half))
+            while True:
+                if not cap.grab():
+                    return
+                pos = cap.get(cv2.CAP_PROP_POS_MSEC)
+                if pos >= off - half:
+                    break
+            ok, frame = cap.retrieve()
+            last = frame if ok else None
+            if ok:
+                yield ts, frame
+    finally:
+        cap.release()
 
 
 def _last_frame(clip_path, jpg, ffmpeg):

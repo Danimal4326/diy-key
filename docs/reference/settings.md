@@ -185,6 +185,11 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 | `DIYKEY_LPR_OCR_MODEL` **console** | `cct-s-v2-global-model` | all | A fast-plate-ocr model name or a local model folder (docs/reference/models.md). |
 | `DIYKEY_LPR_DETECTOR_MODEL` **console** | `yolo-v9-t-384-license-plate-end2end` | all |  |
 | `DIYKEY_LPR_OCR_MIN` **console** | `0.4` | all | A plate is dropped when its least certain character reads under this. |
+| `DIYKEY_LPR_FUSION` **console** | `0` | all | 1 combines every frame of a vehicle into one plate and checks European plate formats: fewer wrong plates. |
+| `DIYKEY_LPR_FUSION_MIN_PX` **console** | `24` | all | Narrowest plate used across frames, in px; small plates count for less. |
+| `DIYKEY_LPR_FUSION_FRAMES` **console** | `6` | all | With fusion: extra frames read per vehicle, the sharpest while it is close; 0 reads only Protect's frames. |
+| `DIYKEY_LPR_KNOWN` **console** | `1` | all | With fusion: a read one unsure character away from a plate sent often is sent as that plate; 0 turns this off. |
+| `DIYKEY_LPR_COOLDOWN_MIN` **console** | `60` | all | With fusion: minutes before the same plate at the same spot on a camera is sent again (parked cars); 0 sends every read. |
 
 ## AI Summary and Deep Understanding
 
