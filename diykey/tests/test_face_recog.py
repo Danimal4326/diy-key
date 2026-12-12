@@ -266,6 +266,30 @@ class InferTest(unittest.TestCase):
         self.assertEqual(m._infer(np.zeros((100, 100, 3), dtype=np.uint8)), [])
 
 
+class RKNNModelsTest(unittest.TestCase):
+    def test_face_backend_selects_the_rockchip_path(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_FACE_DEVICE": "npu"}):
+            self.assertIs(face_recog._face_backend(), face_recog._rknn_models)
+        with mock.patch.dict(os.environ, {"DIYKEY_FACE_DEVICE": ""}):
+            self.assertIs(face_recog._face_backend(), face_recog._models)
+
+    def test_rknn_infer_returns_an_sface_embedding(self):
+        detector, sface = mock.Mock(), mock.Mock()
+        detector.detect.return_value = [
+            (10, 12, 70, 72, 0.93, face_recog.ARCFACE_DST.copy())]
+        sface.feature.return_value = np.ones((1, 128), dtype=np.float32)
+        m = face_recog._RKNNModels()
+        m._detector, m._sface = detector, sface
+        texture = np.random.default_rng(0).integers(0, 255, (100, 100, 3),
+                                                    dtype=np.uint8)
+        out = m._infer(texture)
+        self.assertEqual(len(out), 1)
+        box, score, embedding = out[0]
+        self.assertEqual(box, (10.0, 12.0, 60.0, 60.0))
+        self.assertAlmostEqual(score, 0.93, places=5)
+        self.assertEqual(embedding.shape, (1, 128))
+
+
 class FaceMetaTest(unittest.TestCase):
     def setUp(self):  # these use small synthetic faces; FaceMinSizeTest covers the limit
         patcher = mock.patch.object(face_recog, "FACE_MIN_PX", 0)

@@ -26,10 +26,16 @@ Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_C
 `DIYKEY_RERANK_DEVICE`) is described in [settings.md](settings.md), and for Docker in
 [docker.md](../how-to/docker.md#models-in-the-image).
 
-The NPU choice is Intel OpenVINO only. An Orange Pi / RK3588 exposes a Rockchip NPU; the key
-reports the NPU and its load, but this build has no RKNN inference backend, so the NPU choice
-stays disabled with that reason. The GPU choice is also Intel-only; a Mali or other non-Intel
-render node is reported as a graphics device but not as an OpenVINO GPU.
+The NPU choice is Intel OpenVINO for the model features (object tags, re-ID, package
+detection, CLIP and the text models). Faces also has a Rockchip NPU path: put
+`RetinaFace_mobile320.rknn` in the face model folder and set `DIYKEY_FACE_DEVICE=npu`.
+RetinaFace then detects on the RK3588 NPU while SFace keeps producing the 128-d embedding
+Protect's face library uses. The v1 w600k 512-d embedder is not used because Protect's
+library is SFace space. Without `rknnlite` or the RKNN model, the NPU choice stays disabled
+with that reason.
+
+The GPU choice is Intel-only; a Mali or other non-Intel render node is reported as a
+graphics device but not as an OpenVINO GPU.
 
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for

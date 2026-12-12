@@ -203,8 +203,9 @@ def hardware():
     elif npu_nodes:
         npu = {"found": False, "detail": "an NPU is here, but OpenVINO isn't installed"}
     elif rockchip_npu:
-        npu = {"found": False, "detail": "a Rockchip NPU is here, but this build has no "
-                                          "RKNN inference backend"}
+        npu = {"found": False, "detail": "a Rockchip NPU is here; Faces can use it through "
+                                          "RKNN, but the other models use Intel NPU through "
+                                          "OpenVINO"}
     elif apple:
         npu = {"found": False, "detail": "the Neural Engine is reached through Core ML only"}
     else:
@@ -227,6 +228,10 @@ def _available(needs, hw):
         return True, ""
     if needs in ("igpu", "npu"):
         return bool(hw[needs]["found"]), "" if hw[needs]["found"] else hw[needs]["detail"]
+    if needs == "rockchip_npu":
+        found = hw.get("rockchip_npu", {})
+        return bool(found.get("found")), "" if found.get("found") else \
+            found.get("detail", "no Rockchip NPU found")
     if needs == "apple":
         return bool(hw["apple"]["found"]), "" if hw["apple"]["found"] else \
             "Core ML runs on a Mac only"

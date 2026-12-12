@@ -155,7 +155,8 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
-| `DIYKEY_FACE_MODELS` **console** | `/path/to/models` | all | Folder with face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx (default: the package's models/ folder). |
+| `DIYKEY_FACE_DEVICE` **console** |  | Linux | Face recognition device: empty uses YuNet + SFace on the CPU; npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU. |
+| `DIYKEY_FACE_MODELS` **console** | `/path/to/models` | all | Folder with face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx (default: the package's models/ folder). For the Rockchip NPU path, also put RetinaFace_mobile320.rknn there. |
 | `DIYKEY_FACE_THRESH` **console** | `0.8` | all | YuNet score floor. |
 | `DIYKEY_FACE_EMBED_MIN_NORM` | `7.0` | all | Drop poor SFace vectors (0 keeps all). |
 | `DIYKEY_FACE_MASK_CONF` | `90` | all | The fixed mask confidence reported (no mask model). |

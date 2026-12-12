@@ -145,7 +145,7 @@ def _warm_models():
 
 def _warm_face(blank):
     """Raises when the face models are missing; infer_fn() returns None then instead."""
-    infer = face_recog._models.infer_fn()
+    infer = face_recog._infer_fn()
     if infer is None:
         raise RuntimeError("face models did not load")
     infer(blank)

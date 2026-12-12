@@ -124,7 +124,7 @@ MODULES = [
     module(
         "face", "Faces",
         "Finds faces and groups them on the Faces page.",
-        "face_recog.py", "YuNet + SFace", "Key core only",
+        "face_recog.py", "YuNet + SFace / RKNN", "Key core only",
         enable={"control": "switch", "key": "DIYKEY_FACE", "kind": "flag"},
         flags=["supportFaceRecognition"], warmup=["face"],
         settings=[
@@ -376,6 +376,11 @@ DEVICES = {
            "missing": _TEXT_MISSING},
     "rerank": {"kind": "key", "key": "DIYKEY_RERANK_DEVICE", "choices": _TEXT_DEVICES,
                "missing": _TEXT_MISSING},
+    "face": {"kind": "key", "key": "DIYKEY_FACE_DEVICE", "choices": [
+        {"id": "cpu", "label": "CPU", "detail": "YuNet + SFace", "value": ""},
+        {"id": "npu", "label": "NPU",
+         "detail": "RetinaFace on the Rockchip NPU; SFace 128-d on the CPU",
+         "value": "npu", "needs": "rockchip_npu"}]},
     "enhance": {"kind": "key", "key": "DIYKEY_FACE_ENHANCE_PROVIDER", "choices": [
         {"id": "coreml", "label": "Core ML", "detail": "Apple GPU and Neural Engine, else "
                                                        "the CPU", "value": "", "needs": "apple"},
@@ -393,6 +398,11 @@ for _device in DEVICES.values():
 # The tags device keys belong to no settings list, but the env writer must accept them.
 SETTINGS.setdefault("DIYKEY_ACCEL", setting("DIYKEY_ACCEL", "Accelerator", "select",
                                             choices=["openvino"]))
+
+
+SETTINGS.setdefault("DIYKEY_FACE_DEVICE",
+                    setting("DIYKEY_FACE_DEVICE", "Face device", "select", "",
+                            choices=["", "npu"]))
 
 
 SETTINGS.setdefault("DIYKEY_OPENVINO_DEVICE",

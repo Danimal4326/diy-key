@@ -280,7 +280,116 @@ class _Models:
         return out
 
 
+class _RKNNModels:
+    """Lazily-loaded RKNN RetinaFace detector plus the SFace 128-d embedder.
+
+    The detector runs on the Rockchip NPU; SFace stays on the CPU because its
+    128-d vectors are the space Protect's face library uses. The v1 w600k
+    MobileFaceNet embedder is 512-d and cannot be compared with that library.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._detector = None
+        self._sface = None
+        self._failed = False
+        self._failed_key = None
+
+    def _key(self):
+        d = model_dir()
+
+        def mtime(name):
+            try:
+                return os.path.getmtime(os.path.join(d, name))
+            except OSError:
+                return None
+
+        return (d, mtime("RetinaFace_mobile320.rknn"), mtime(SFACE_FILE))
+
+    def infer_fn(self):
+        if self._failed:
+            if self._failed_key == self._key():
+                return None
+            self._failed = False
+            self._detector = self._sface = None
+        with self._lock:
+            if self._detector is None:
+                try:
+                    import cv2
+                    from diykey.ai import rknn_face
+                    d = model_dir()
+                    det_path = rknn_face.detector_path(d)
+                    sface_path = os.path.join(d, SFACE_FILE)
+                    missing = [p for p in (det_path, sface_path) if not os.path.exists(p)]
+                    if missing:
+                        raise FileNotFoundError(", ".join(missing))
+                    self._detector = rknn_face.FaceDetector(det_path)
+                    self._sface = cv2.FaceRecognizerSF.create(sface_path, "")
+                except Exception as e:
+                    self._failed = True
+                    self._failed_key = self._key()
+                    log.warning("face recognition on the Rockchip NPU disabled until the "
+                                "models change (set DIYKEY_FACE_DEVICE empty for YuNet + "
+                                "SFace on the CPU): %s", e)
+                    return None
+        return self._infer
+
+    def embed_fn(self):
+        if self.infer_fn() is None:
+            return None
+        return self._embed
+
+    def _embed(self, crop):
+        import cv2
+        with self._lock:
+            return self._sface.feature(cv2.resize(crop, (112, 112)))
+
+    def _infer(self, crop):
+        import cv2
+        out = []
+        with self._lock:
+            for x1, y1, x2, y2, score, landmarks in self._detector.detect(
+                    crop, score_thresh=FACE_SCORE_THRESH):
+                try:
+                    transform, _ = cv2.estimateAffinePartial2D(
+                        np.asarray(landmarks, dtype=np.float32), ARCFACE_DST,
+                        method=cv2.LMEDS)
+                    if transform is None:
+                        continue
+                    aligned = cv2.warpAffine(crop, transform, (112, 112), borderValue=0.0)
+                    emb = self._sface.feature(aligned)
+                except Exception:
+                    log.exception("RKNN face embed failed")
+                    continue
+                sharp = float(cv2.Laplacian(aligned, cv2.CV_64F).var())
+                rms, max_err = alignment_quality(landmarks)
+                if not passes_gates(rms, max_err, sharp):
+                    log.debug("RKNN face dropped: %d px, score %.2f, sharp %.1f, "
+                              "align %.1f/%.1f", int(min(x2 - x1, y2 - y1)), score, sharp,
+                              -1.0 if rms is None else rms,
+                              -1.0 if max_err is None else max_err)
+                    continue
+                out.append(((float(x1), float(y1), float(x2 - x1), float(y2 - y1)),
+                            float(score), emb))
+        return out
+
+
 _models = _Models()
+_rknn_models = _RKNNModels()
+
+
+def _face_backend():
+    value = (os.environ.get("DIYKEY_FACE_DEVICE") or "").strip().lower()
+    return _rknn_models if value in ("npu", "rknn", "rockchip") else _models
+
+
+def _infer_fn():
+    return _face_backend().infer_fn()
+
+
+def _embed_fn():
+    return _face_backend().embed_fn()
+
 
 
 def _frame_for(frames, ts):
@@ -361,7 +470,7 @@ def build_face_result(camera_id, event_id, frames, person_meta, start_ms=None, i
             log.warning("face recognition disabled: opencv is not installed")
         return None
     if infer is None:
-        infer = _models.infer_fn()
+        infer = _infer_fn()
         if infer is None:
             return None
 
@@ -417,7 +526,7 @@ def build_face_result(camera_id, event_id, frames, person_meta, start_ms=None, i
                     box = (x1 + dx, y1 + dy, dw, dh)
                 elif FACE_UNALIGNED:
                     if embed is None:
-                        embed = _models.embed_fn()
+                        embed = _embed_fn()
                     emb = embed(frame[by1:by2, bx1:bx2]) if embed else None
             except Exception:
                 log.exception("face embed failed on camera %s event %s", camera_id, event_id)

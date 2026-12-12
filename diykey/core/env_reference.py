@@ -195,8 +195,12 @@ SECTIONS = [
     ], note="Everything is on by default, like the firmware; set a key to 0/off to hide that capability. "
             "A capability without its model fails the task it receives, not the device."),
     section("Faces", [
+        key("DIYKEY_FACE_DEVICE", "", "Face recognition device: empty uses YuNet + SFace on the CPU; "
+            "npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU.",
+            runtimes=(LINUX,)),
         key("DIYKEY_FACE_MODELS", "/path/to/models", "Folder with face_detection_yunet_2023mar.onnx and "
-            "face_recognition_sface_2021dec.onnx (default: the package's models/ folder)."),
+            "face_recognition_sface_2021dec.onnx (default: the package's models/ folder). For the Rockchip "
+            "NPU path, also put RetinaFace_mobile320.rknn there."),
         key("DIYKEY_FACE_THRESH", "0.8", "YuNet score floor."),
         key("DIYKEY_FACE_EMBED_MIN_NORM", "7.0", "Drop poor SFace vectors (0 keeps all)."),
         key("DIYKEY_FACE_MASK_CONF", "90", "The fixed mask confidence reported (no mask model)."),

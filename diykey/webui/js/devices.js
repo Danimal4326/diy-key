@@ -26,7 +26,15 @@ export function rowDev(r, id) {
   }
   return {on: ms.every((m) => curDev(m) === id)};
 }
-export const rowDevIds = (r) => rowMods(r).some((m) => m.device && arr(m.device.choices).some((c) => c.id === "coreml" && c.available !== false)) ? ["cpu", "coreml", "mlprogram"] : ["cpu", "gpu", "npu"];
+export function rowDevIds(r) {
+  const ids = [];
+  for (const m of rowMods(r)) {
+    for (const c of arr(m.device && m.device.choices)) if (!ids.includes(c.id)) ids.push(c.id);
+  }
+  if (!ids.length) return ["cpu"];
+  if (!ids.includes("cpu")) ids.unshift("cpu");
+  return ids;
+}
 export function setDev(r, id) {
   for (const m of rowMods(r)) {
     const c = m.device && arr(m.device.choices).find((x) => x.id === id && x.available !== false);
