@@ -137,21 +137,39 @@ def _ready(module, values, exists):
     return True, ""
 
 
-def _device_nodes(pattern, sysfs_class, vendor):
+def _device_nodes(pattern, sysfs_class, vendor, sysfs_root="/sys"):
     """Device nodes matching pattern whose PCI vendor is `vendor`. A node whose vendor
-    can't be read (no /sys in a container) counts: OpenVINO checks again when it loads."""
+    can't be read counts only when the class tree itself is absent, as in a container that
+    passed the device through without /sys."""
+    class_dir = os.path.join(sysfs_root, "class", sysfs_class)
+    class_present = os.path.isdir(class_dir)
     found = []
     for node in sorted(glob.glob(pattern)):
-        path = os.path.join("/sys/class", sysfs_class, os.path.basename(node), "device",
+        path = os.path.join(sysfs_root, "class", sysfs_class, os.path.basename(node), "device",
                             "vendor")
         try:
             with open(path) as f:
                 seen = f.read().strip().lower()
         except OSError:
             seen = ""
-        if seen in ("", vendor):
+        if seen == vendor or (seen == "" and not class_present):
             found.append(node)
     return found
+
+
+def _rockchip_npu(sysfs_root="/sys"):
+    """True when a DRM render node reports a Rockchip NPU, or the RKNPU debug node exists."""
+    pattern = os.path.join(sysfs_root, "class", "drm", "renderD*", "device", "of_node",
+                           "compatible")
+    for path in glob.glob(pattern):
+        try:
+            with open(path) as f:
+                text = f.read().lower()
+        except OSError:
+            continue
+        if "rockchip" in text and "npu" in text:
+            return True
+    return os.path.exists(os.path.join(sysfs_root, "kernel", "debug", "rknpu", "load"))
 
 
 @functools.lru_cache(maxsize=1)
@@ -161,13 +179,17 @@ def hardware():
     openvino = importlib.util.find_spec("openvino") is not None
     apple = sys.platform == "darwin"
     intel = "0x8086"
+    render_nodes = glob.glob("/dev/dri/renderD*")
     gpu_nodes = _device_nodes("/dev/dri/renderD*", "drm", intel)
     npu_nodes = _device_nodes("/dev/accel/accel*", "accel", intel)
+    rockchip_npu = _rockchip_npu()
     if gpu_nodes and openvino:
         igpu = {"found": True, "detail": "Intel GPU through OpenVINO"}
     elif gpu_nodes:
         igpu = {"found": False, "detail": "an Intel GPU is here, but OpenVINO isn't "
                                           "installed"}
+    elif render_nodes:
+        igpu = {"found": False, "detail": "a graphics device is here, but it is not an Intel GPU"}
     elif apple:
         igpu = {"found": False, "detail": "OpenVINO's GPU is an Intel GPU; Core ML and "
                                           "PyTorch use the Apple GPU themselves"}
@@ -180,6 +202,9 @@ def hardware():
                                          "(libze_intel_npu) isn't installed"}
     elif npu_nodes:
         npu = {"found": False, "detail": "an NPU is here, but OpenVINO isn't installed"}
+    elif rockchip_npu:
+        npu = {"found": False, "detail": "a Rockchip NPU is here, but this build has no "
+                                          "RKNN inference backend"}
     elif apple:
         npu = {"found": False, "detail": "the Neural Engine is reached through Core ML only"}
     else:
@@ -188,6 +213,8 @@ def hardware():
         "cpu": {"found": True, "detail": f"{os.cpu_count() or '?'} cores"},
         "igpu": igpu,
         "npu": npu,
+        "rockchip_npu": {"found": rockchip_npu,
+                         "detail": "Rockchip NPU via RKNN" if rockchip_npu else "no Rockchip NPU"},
         "apple": {"found": apple,
                   "detail": "Core ML: Apple GPU and Neural Engine" if apple else "not a Mac"},
         "openvino": openvino,

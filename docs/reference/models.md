@@ -26,6 +26,11 @@ Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_C
 `DIYKEY_RERANK_DEVICE`) is described in [settings.md](settings.md), and for Docker in
 [docker.md](../how-to/docker.md#models-in-the-image).
 
+The NPU choice is Intel OpenVINO only. An Orange Pi / RK3588 exposes a Rockchip NPU; the key
+reports the NPU and its load, but this build has no RKNN inference backend, so the NPU choice
+stays disabled with that reason. The GPU choice is also Intel-only; a Mali or other non-Intel
+render node is reported as a graphics device but not as an OpenVINO GPU.
+
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for
 multilingual-e5-small by name and stores its 384-d vectors.
