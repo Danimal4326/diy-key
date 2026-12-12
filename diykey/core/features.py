@@ -271,10 +271,14 @@ def _current_choice(device, values):
 
 def _effective_choice(device, values, hw):
     """_current_choice, except that Core ML off a Mac is the CPU: face_enhance keeps only
-    the providers onnxruntime has."""
+    the providers onnxruntime has. A saved choice this host cannot run also displays as CPU,
+    because the model loaders fall back to the CPU."""
     choice = _current_choice(device, values)
     if device["keys"] == ["DIYKEY_FACE_ENHANCE_PROVIDER"] and \
             choice in ("coreml", "mlprogram") and not hw["apple"]["found"]:
+        return "cpu"
+    chosen = next((c for c in device["choices"] if c["id"] == choice), None)
+    if chosen is not None and not _available(chosen.get("needs"), hw)[0]:
         return "cpu"
     return choice
 

@@ -37,6 +37,10 @@ with that reason.
 The GPU choice is Intel-only; a Mali or other non-Intel render node is reported as a
 graphics device but not as an OpenVINO GPU.
 
+If a saved GPU/NPU choice is unavailable on the current host, the console shows CPU and the
+model loaders fall back to it. Choose CPU and apply to clear the stale saved value; the face
+path does the same when `rknnlite` or the RKNN model is missing.
+
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for
 multilingual-e5-small by name and stores its 384-d vectors.

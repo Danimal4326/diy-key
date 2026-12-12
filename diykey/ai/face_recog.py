@@ -384,11 +384,20 @@ def _face_backend():
 
 
 def _infer_fn():
-    return _face_backend().infer_fn()
+    backend = _face_backend()
+    fn = backend.infer_fn()
+    if fn is None and backend is _rknn_models:
+        log.warning("face: Rockchip NPU unavailable; using YuNet + SFace on the CPU")
+        return _models.infer_fn()
+    return fn
 
 
 def _embed_fn():
-    return _face_backend().embed_fn()
+    backend = _face_backend()
+    fn = backend.embed_fn()
+    if fn is None and backend is _rknn_models:
+        return _models.embed_fn()
+    return fn
 
 
 

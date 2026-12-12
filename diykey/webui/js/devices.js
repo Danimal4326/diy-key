@@ -10,6 +10,7 @@ import {arr, isObj} from "./util.js";
 
 // ---------- devices ----------
 export const savedDev = (m) => arr(m.device.keys).some((k) => k in S.applying) ? devMatch(m, saved) : m.device.current;
+export const rawDev = (m) => devMatch(m, (k) => (m.device.values || {})[k] ?? "");
 export function devMatch(m, get) {
   const c = arr(m.device.choices).find((x) => arr(m.device.keys).every((k) => String((x.env || {})[k] ?? "").toUpperCase() === String(get(k) ?? "").trim().toUpperCase()));
   return c ? c.id : "";
@@ -44,7 +45,12 @@ export function setDev(r, id) {
   for (const m of rowMods(r)) {
     const c = m.device && arr(m.device.choices).find((x) => x.id === id && x.available !== false);
     if (!c) continue;
-    for (const k of arr(m.device.keys)) { if (savedDev(m) === id) delete S.edits[k]; else setEdit(k, (c.env || {})[k] ?? ""); }
+    const keys = arr(m.device.keys);
+    const current = keys.some((k) => k in S.edits) ? devMatch(m, curVal) : rawDev(m);
+    for (const k of keys) {
+      if (current === id) delete S.edits[k];
+      else setEdit(k, (c.env || {})[k] ?? "");
+    }
   }
 }
 export function moveAll(id) {

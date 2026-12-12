@@ -273,6 +273,13 @@ class RKNNModelsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DIYKEY_FACE_DEVICE": ""}):
             self.assertIs(face_recog._face_backend(), face_recog._models)
 
+    def test_rknn_failure_falls_back_to_the_cpu(self):
+        cpu = mock.Mock()
+        with mock.patch.object(face_recog._rknn_models, "infer_fn", return_value=None), \
+                mock.patch.object(face_recog._models, "infer_fn", return_value=cpu):
+            with mock.patch.dict(os.environ, {"DIYKEY_FACE_DEVICE": "npu"}):
+                self.assertIs(face_recog._infer_fn(), cpu)
+
     def test_rknn_infer_returns_an_sface_embedding(self):
         detector, sface = mock.Mock(), mock.Mock()
         detector.detect.return_value = [

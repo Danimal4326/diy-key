@@ -194,6 +194,23 @@ class TestFaceDevice(unittest.TestCase):
         self.assertFalse(npu["available"])
         self.assertIn("no Rockchip NPU", npu["why"])
 
+    def test_saved_face_npu_displays_as_cpu_when_unavailable(self):
+        values = _values(DIYKEY_FACE_DEVICE="npu")
+        device = features.describe_device("face", values, hw=_hw(rockchip_npu=False))
+        self.assertEqual(device["current"], "cpu")
+
+
+class TestUnavailableDeviceFallback(unittest.TestCase):
+    def test_saved_gpu_displays_as_cpu_without_an_intel_gpu(self):
+        values = _values(DIYKEY_REID_DEVICE="GPU")
+        device = features.describe_device("reid", values, hw=_hw(igpu=False))
+        self.assertEqual(device["current"], "cpu")
+
+    def test_saved_openvino_gpu_displays_as_cpu_without_an_intel_gpu(self):
+        values = _values(DIYKEY_ACCEL="openvino", DIYKEY_OPENVINO_DEVICE="GPU")
+        device = features.describe_device("tags", values, hw=_hw(igpu=False))
+        self.assertEqual(device["current"], "cpu")
+
 
 class TestProblem(unittest.TestCase):
     def row(self, mid, warmup=None, exists=True, **values):
