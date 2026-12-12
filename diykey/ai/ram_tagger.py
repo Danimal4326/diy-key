@@ -26,6 +26,7 @@ import numpy as np
 from diykey.ai import clip_embed
 from diykey.ai import ov_session
 from diykey.ai import reid_model
+from diykey.ai import rknn_model
 
 log = logging.getLogger("diykey.ram")
 
@@ -448,20 +449,117 @@ def plus_filter(plus_tags, object_type):
     return out
 
 
+class _RknnYoloSession:
+    """The part of an onnxruntime session RamTagger uses, on the Rockchip NPU.
+
+    The converter writes the input size and COCO names beside the .rknn file as
+    `<model>.rknn.json` (RKNN does not keep ONNX metadata). The int8 model takes NHWC uint8 and
+    answers boxes and class scores as two tensors (see tools/model_export/rknn_convert.py).
+    `<model>.rknn.check.npz` holds one image and what the ONNX model found in it; a model that
+    does not find the same here is refused.
+    """
+
+    def __init__(self, path):
+        import types
+        self.path = path
+        self.model = rknn_model.RknnModel(path)
+        side = rknn_model.read_sidecar(path)
+        self.size = int(side.get("input_size") or 0)
+        self.names = side.get("names")
+        if not self.size or not isinstance(self.names, dict):
+            raise RuntimeError(f"RKNN detector {path} needs {rknn_model.sidecar(path)} "
+                               "with input_size and names")
+        self.input_name = "images"
+        self._types = types
+        self._check()
+
+    def _check(self):
+        try:
+            with np.load(self.path + ".check.npz") as ref:
+                image, expected = ref["image"], ref["expected"]
+        except (OSError, KeyError, ValueError) as e:
+            raise RuntimeError(f"no usable {os.path.basename(self.path)}.check.npz: {e}")
+        x = image.transpose(2, 0, 1)[None].astype(np.float32) / 255
+        rows = self.run(None, {self.input_name: x})[0][0].T
+        for cls, *box in expected:
+            hits = rows[rows[:, 4 + int(cls)] >= 0.35, :4]
+            if not any(_iou(box, hit) >= 0.6 for hit in hits):
+                raise RuntimeError(f"RKNN detector misses class {int(cls)} that the ONNX "
+                                   "model found in the reference image")
+
+    def get_inputs(self):
+        return [self._types.SimpleNamespace(
+            name=self.input_name, shape=[1, 3, self.size, self.size])]
+
+    def get_outputs(self):
+        return [self._types.SimpleNamespace(name="output", shape=[1, 84, None])]
+
+    def get_modelmeta(self):
+        return self._types.SimpleNamespace(
+            custom_metadata_map={"names": repr(self.names)})
+
+    def get_providers(self):
+        return ["RKNN"]
+
+    def run(self, names, feed):
+        x = np.rint(feed[self.input_name] * 255).astype(np.uint8).transpose(0, 2, 3, 1)
+        boxes, scores = self.model.infer([np.ascontiguousarray(x)])[:2]
+        return [np.concatenate([boxes.reshape(1, 4, -1),
+                                scores.reshape(1, len(self.names), -1)], axis=1)]
+
+
+def _iou(a, b):
+    """Overlap of two (centre x, centre y, width, height) boxes."""
+    w = min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2)
+    h = min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2)
+    inter = max(w, 0) * max(h, 0)
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
 class RamTagger:
     def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None):
         if plus_path is None:
             from diykey.core import config
             plus_path = config.model_path("DIYKEY_RAM_PLUS_MODEL", what="RAM++")
         self.plus = RamPlus(plus_path) if plus_path else None
-        self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
+        device = os.environ.get("DIYKEY_RAM_DEVICE", "").strip().lower()
+        rknn_path = (rknn_model.model_for(model_path)
+                     if device in ("npu", "rknn", "rockchip") or
+                     model_path.lower().endswith(".rknn") else None)
+        self.session = None
+        if rknn_path and os.path.exists(rknn_path) and rknn_model.available():
+            try:
+                self.session = _RknnYoloSession(rknn_path)
+            except Exception as e:  # noqa: BLE001 - fall back to the ONNX model
+                log.warning("RAM tagger: RKNN model %s not usable (%r); using the CPU",
+                            rknn_path, e)
+        if self.session is None:
+            if model_path.lower().endswith(".rknn"):
+                raise RuntimeError(f"RKNN detector {model_path} is not usable")
+            if rknn_path and not (os.path.exists(rknn_path) and rknn_model.available()):
+                log.warning("RAM tagger: %s is missing or rknnlite is not installed; using "
+                            "the CPU", rknn_path)
+            self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])
-        names = self.session.get_modelmeta().custom_metadata_map.get("names")
-        self.labels = ast.literal_eval(names) if names else {}
+        raw_names = self.session.get_modelmeta().custom_metadata_map.get("names")
+        try:
+            labels = ast.literal_eval(raw_names) if isinstance(raw_names, str) else raw_names
+        except (ValueError, SyntaxError):
+            labels = {}
+        self.labels = {}
+        if isinstance(labels, dict):
+            for key, value in labels.items():
+                try:
+                    self.labels[int(key)] = value
+                except (TypeError, ValueError):
+                    pass
         self.conf, self.iou = conf, iou
-        log.info("RAM tagger: %s (%dpx, %d classes)", model_path, self.size, len(self.labels))
+        used = self.session.path + " on Rockchip NPU" \
+            if isinstance(self.session, _RknnYoloSession) else model_path
+        log.info("RAM tagger: %s (%dpx, %d classes)", used, self.size, len(self.labels))
 
     def _letterbox(self, img):
         h, w = img.shape[:2]

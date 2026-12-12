@@ -162,8 +162,8 @@ console when a saved setting takes effect and what a restart runs.
 Per runtime:
 
 - **Docker** (`deploy/docker/`). `compose.yaml` runs four services: `net` holds the key's own
-  LAN address and MAC on a macvlan network; `diykey` and `postgres` join its network namespace;
-  `converter` starts only with `--profile convert`. Overlays add the Intel GPU
+  LAN address and MAC on a macvlan network; `diykey`, `postgres` and the model `converter` join
+  its network namespace or run alongside it. Overlays add the Intel GPU
   (`compose.igpu.yaml`), the NPU (`compose.npu.yaml`), AI Summary (`compose.vlm.yaml`), speech to
   text (`compose.stt.yaml`) and Deep Analysis search (`compose.session-search.yaml`); the model
   servers' graphs are in `deploy/docker/vlm/`, `deploy/docker/stt/` and
@@ -410,7 +410,7 @@ settings, secrets and model files. Stages:
 |---|---|
 | `export-tools` | torch (CPU) and the export requirements, plus a separate venv for the CLIP exporter |
 | `models` | Runs the exporters: YOLOv9 detector and OSNet re-ID always; RAM++, CLIP, GFPGAN and OWLv2 when `WITH_RAM_PLUS`, `WITH_CLIP` (default on), `WITH_FACE_ENHANCE`, `WITH_PACKAGE` are 1 |
-| `converter` | `export-tools` plus `tools/model_export/run_job.py` and the two package modules it needs; started with `docker compose --profile convert up -d converter` |
+| `converter` | `export-tools` plus `tools/model_export/run_job.py` and the two package modules it needs; starts with `docker compose up -d` |
 | `base-cpu`, `base-openvino`, `deps` | Python slim with ffmpeg, psql and openssl; the requirements from `pyproject.toml` via `tools/requirements.py`; plate models checked against `diykey/lpr-models.sha256`; YuNet and SFace face models with pinned sha256; with `ACCEL=openvino`, Intel's GPU and NPU runtime |
 | `test` | `deps` plus `diykey/`, `tools/`, `deploy/` and `pyproject.toml`; runs the unit tests, including the checks that read `tools/` and `deploy/`. Not built by default |
 | runtime (last) | `deps`, the package without `tests/` at `/opt/diy-key/diykey`, the exported models in `models/`, `image.env` (the image's own `DIYKEY_*` values, which a cleared setting returns to), `VOLUME /state`, `CMD python run_all.py --state-dir /state` |

@@ -185,6 +185,20 @@ def main():
     else:
         print("Web UI disabled (DIYKEY_WEBUI=0)")
 
+    # A checkout can run the converter itself, in its own venv with torch and
+    # RKNN Toolkit2. Docker uses the separate converter service and leaves this unset.
+    converter_python = (os.environ.get("DIYKEY_CONVERT_PYTHON") or "").strip()
+    run_job = os.path.join(REPO, "tools", "model_export", "run_job.py")
+    if converter_python and os.path.exists(converter_python) and os.path.exists(run_job):
+        child_env.setdefault("DIYKEY_CONVERT_JOBS",
+                             os.path.join(args.state_dir, "convert-jobs"))
+        child_env.setdefault("DIYKEY_MODEL_LIBRARY",
+                             os.path.join(args.state_dir, "models"))
+        optional.append(subprocess.Popen([converter_python, "-u", run_job], env=child_env))
+        print(f"Converter started with {converter_python}")
+    elif converter_python:
+        print(f"Converter disabled: {converter_python} or {run_job} is missing")
+
     print(f"Started {len(procs) + len(optional)} components. Ctrl-C to stop all.")
 
     def _on_term(*_):

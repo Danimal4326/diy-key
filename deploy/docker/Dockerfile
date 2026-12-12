@@ -58,6 +58,14 @@ RUN if [ "$WITH_PACKAGE" = 1 ]; then \
 # compose profile "convert"). Not part of the key's image.
 #   docker build -f deploy/docker/Dockerfile --target converter -t diy-key-converter .
 FROM export-tools AS converter
+ARG WITH_RKNN=0
+RUN if [ "$WITH_RKNN" = 1 ]; then \
+        python -m venv /rknn-venv \
+        && /rknn-venv/bin/pip install --no-cache-dir \
+           --index-url https://download.pytorch.org/whl/cpu torch==2.2.0 \
+        && /rknn-venv/bin/pip install --no-cache-dir -r requirements-rknn.txt; \
+    fi
+ENV DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python
 COPY diykey/__init__.py /src/diykey/
 COPY diykey/ai/__init__.py diykey/ai/reid_model.py /src/diykey/ai/
 COPY diykey/library/__init__.py diykey/library/converter.py /src/diykey/library/

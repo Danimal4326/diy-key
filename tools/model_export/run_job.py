@@ -33,6 +33,8 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
+import rknn_convert
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = "@@diykey "
 THREADS = 8
@@ -43,8 +45,8 @@ BEAT_EVERY_S = 5.0
 LOG_MAX_BYTES = 8 << 20
 # The share of the bar each step fills. Export time is a guess from the exporter's
 # approx_minutes, so its share only creeps towards the next step.
-SPAN = {"download": (0.0, 0.30), "verify": (0.30, 0.35), "export": (0.35, 0.85),
-        "check": (0.85, 0.95), "install": (0.95, 1.0)}
+SPAN = {"download": (0.0, 0.28), "verify": (0.28, 0.33), "export": (0.33, 0.78),
+        "rknn": (0.78, 0.90), "check": (0.90, 0.96), "install": (0.96, 1.0)}
 
 
 def _import_converter():
@@ -258,7 +260,7 @@ def build_manifest(folder, exporter, converter, checked):
 class Converter:
     def __init__(self, jobs, library, work=None, *, exporters=None, scripts_dir=HERE,
                  clip_python=None, python=sys.executable, threads=THREADS, nice=NICE,
-                 poll_s=POLL_S):
+                 poll_s=POLL_S, rknn_target=None, rknn_python=None):
         self.cj = _import_converter()
         self.jobs = os.path.abspath(jobs)
         self.library = os.path.abspath(library)
@@ -270,6 +272,10 @@ class Converter:
         self.threads = threads
         self.nice = nice
         self.poll_s = poll_s
+        self.rknn_target = (rknn_target or os.environ.get("DIYKEY_RKNN_TARGET") or "").strip()
+        self.rknn_python = (rknn_python or os.environ.get("DIYKEY_RKNN_PYTHON") or "").strip()
+        if self.rknn_python and not os.path.exists(self.rknn_python):
+            self.rknn_python = ""
         self.stopping = False
         self.started = now_iso()
         self.current = ""
@@ -333,6 +339,23 @@ class Converter:
                 if self.cj.read_json(os.path.join(folder, "job.json")) is not None:
                     return job_id
         return None
+
+    def _rknn(self, folder, staging, kind):
+        calib = os.path.join(self.work, "rknn-calibration")
+        if not self.rknn_python:
+            made = rknn_convert.convert_folder(staging, kind, self.rknn_target, calib)
+        else:
+            done = subprocess.run(
+                [self.rknn_python, os.path.abspath(rknn_convert.__file__), staging, kind,
+                 self.rknn_target, "--calib-dir", calib],
+                capture_output=True, text=True, check=False)
+            for line in (done.stdout + done.stderr).splitlines():
+                self.log(folder, line)
+            if done.returncode != 0:
+                raise RuntimeError(f"RKNN conversion failed with code {done.returncode}")
+            made = [ln.strip() for ln in done.stdout.splitlines() if ".rknn" in ln]
+        for path in made:
+            self.log(folder, f"rknn: wrote {os.path.basename(path)}")
 
     def serve(self, once=False):
         """Run queued jobs until stopped; with once, until the queue is empty."""
@@ -402,6 +425,17 @@ class Converter:
             self.log(folder, f"converter: job {job_id}: {exporter['script']} on up to "
                              f"{self.threads} threads, nice {self.nice}")
             self._watch(folder, status, exporter, cmd)
+            if self.rknn_target and exporter["kind"] == "coco-detector":
+                self.set_status(folder, status, step="rknn",
+                                progress=max(status["progress"], SPAN["rknn"][0]))
+                self.log(folder, f"rknn: converting for {self.rknn_target}")
+                try:
+                    self._rknn(folder, staging, exporter["kind"])
+                except Exception as e:  # noqa: BLE001 - the ONNX model is still good
+                    for name in os.listdir(staging):
+                        if ".rknn" in name:
+                            os.remove(os.path.join(staging, name))
+                    self.log(folder, f"rknn: failed, installing the ONNX model only: {e}")
             self.set_status(folder, status, step="check",
                             progress=max(status["progress"], SPAN["check"][0]))
             self.log(folder, "check: opening the output")
@@ -590,11 +624,18 @@ def main(argv=None):
     ap.add_argument("--clip-python", default=default_clip,
                     help="the python of export_clip.py's own venv")
     ap.add_argument("--once", action="store_true", help="exit when the queue is empty")
+    ap.add_argument("--rknn-target", default=os.environ.get("DIYKEY_RKNN_TARGET"),
+                    help="also build an RKNN model of a COCO detector export for this target "
+                         "(DIYKEY_RKNN_TARGET, e.g. rk3588)")
+    ap.add_argument("--rknn-python", default=os.environ.get("DIYKEY_RKNN_PYTHON"),
+                    help="Python of the RKNN Toolkit2 venv (DIYKEY_RKNN_PYTHON); defaults to "
+                         "this interpreter")
     args = ap.parse_args(argv)
     if not args.jobs or not args.library:
         ap.error("--jobs and --library (or DIYKEY_CONVERT_JOBS and DIYKEY_MODEL_LIBRARY) are "
                  "required")
-    conv = Converter(args.jobs, args.library, args.work, clip_python=args.clip_python)
+    conv = Converter(args.jobs, args.library, args.work, clip_python=args.clip_python,
+                     rknn_target=args.rknn_target, rknn_python=args.rknn_python)
     if not conv.lock():
         print(f"another converter is already serving {conv.jobs}", file=sys.stderr)
         return 1

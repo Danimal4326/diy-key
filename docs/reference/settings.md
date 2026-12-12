@@ -116,6 +116,7 @@ The reporter starts by default and idles until configured, in the web console or
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
 | `DIYKEY_RAM_MODEL` **console** | `/path/to/yolov9-s-320.onnx` | all | COCO ONNX detector. Unset: no RAM result. 0/off also stops offering Recognize Anything and retroactive processing. |
+| `DIYKEY_RAM_DEVICE` **console** |  | Linux | rknn runs the .rknn file beside DIYKEY_RAM_MODEL on a Rockchip NPU; empty uses onnxruntime or OpenVINO. |
 | `DIYKEY_RAM_PLUS_MODEL` **console** | `/path/to/ram_plus.onnx` | all | Optional second stage: RAM++. |
 | `DIYKEY_RAM_PLUS_PROVIDER` | `coreml` | macOS | coreml (default) or cpu. |
 | `DIYKEY_RAM_PLUS_MAX` **console** | `16` | all | Tags kept per image. |

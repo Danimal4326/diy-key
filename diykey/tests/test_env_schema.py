@@ -313,9 +313,14 @@ class TestDevices(unittest.TestCase):
         self.assertNotIn("device", rows["vlm"])
 
     def test_found_hardware_enables_choices(self):
-        hw = _hw(igpu=True, npu=True, openvino=True)
+        hw = _hw(igpu=True, npu=True, openvino=True, rockchip_npu=True)
         rows = {r["id"]: r for r in features.describe_modules(_values(), hw=hw)}
-        self.assertTrue(all(c["available"] for c in rows["tags"]["device"]["choices"]))
+        tags = rows["tags"]["device"]["choices"]
+        self.assertTrue(all(c["available"] for c in tags
+                            if c["env"].get("DIYKEY_RAM_DEVICE") != "rknn"))
+        rockchip = next(c for c in tags if c["env"].get("DIYKEY_RAM_DEVICE") == "rknn")
+        self.assertFalse(rockchip["available"])
+        self.assertIn("isn't beside", rockchip["why"])
         enhance = {c["id"]: c for c in rows["enhance"]["device"]["choices"]}
         self.assertFalse(enhance["coreml"]["available"])
         self.assertIn("Mac", enhance["coreml"]["why"])
@@ -327,7 +332,8 @@ class TestDevices(unittest.TestCase):
         cpu = {mid: next(c for c in rows[mid]["device"]["choices"] if c["id"] == "cpu")["env"]
                for mid in ("tags", "reid", "clip")}
         self.assertEqual(cpu, {
-            "tags": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU"},
+            "tags": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU",
+                     "DIYKEY_RAM_DEVICE": ""},
             "reid": {"DIYKEY_REID_DEVICE": "CPU-OV"}, "clip": {"DIYKEY_CLIP_DEVICE": ""}})
 
     def test_every_device_is_offered_or_explained(self):

@@ -21,6 +21,9 @@ INTERNAL = {
     "DIYKEY_SUPERVISOR_PID": "run_all's pid, so the web console can ask it to restart",
     "DIYKEY_CONVERT_JOBS": "the converter's job folder, set by compose",
     "DIYKEY_MODEL_LIBRARY": "the model library folder inside the container, set by compose",
+    "DIYKEY_CONVERT_PYTHON": "the local converter venv's Python, used by the opt-in auto-start",
+    "DIYKEY_RKNN_TARGET": "the Rockchip target for automatic ONNX to RKNN conversion",
+    "DIYKEY_RKNN_PYTHON": "the RKNN Toolkit2 venv's Python, kept separate from torch 2.15",
     "DIYKEY_CLIP_EXPORT_PYTHON": "the CLIP exporter's own venv, set in the converter image",
     "DIYKEY_INSTANCE": "the macOS instance name, set by the service wrapper",
     "DIYKEY_LAUNCHD_LABEL": "the launchd label, set by the service wrapper",
@@ -155,6 +158,8 @@ SECTIONS = [
         key("DIYKEY_RAM_MODEL", "/path/to/yolov9-s-320.onnx", "COCO ONNX detector. Unset: no RAM result. 0/off "
             "also stops offering Recognize Anything and retroactive processing.",
             values={DOCKER: f"{_IMG}/yolov9-s-320.onnx"}, active=(DOCKER,)),
+        key("DIYKEY_RAM_DEVICE", "", "rknn runs the .rknn file beside DIYKEY_RAM_MODEL on a "
+            "Rockchip NPU; empty uses onnxruntime or OpenVINO.", runtimes=(LINUX,)),
         key("DIYKEY_RAM_PLUS_MODEL", "/path/to/ram_plus.onnx", "Optional second stage: RAM++.",
             values={DOCKER: f"{_IMG}/ram_plus/ram_plus.onnx"}),
         key("DIYKEY_RAM_PLUS_PROVIDER", "coreml", "coreml (default) or cpu.", runtimes=(MACOS,)),

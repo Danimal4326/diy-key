@@ -73,6 +73,10 @@ MODULES = [
         build_note="RAM++ is a Docker build option (DIYKEY_WITH_RAM_PLUS=1). Elsewhere, "
                    "point DIYKEY_RAM_PLUS_MODEL at an export.",
         settings=[
+            setting("DIYKEY_RAM_DEVICE", "Device", "text",
+                    help="Empty, rknn (Rockchip NPU), or an OpenVINO device; the detector "
+                         "uses the .rknn file beside DIYKEY_RAM_MODEL when set to rknn.",
+                    placeholder="CPU"),
             setting("DIYKEY_RAM_PLUS_MODEL", "RAM++ model", "path",
                     help="Optional second-stage tagger, ONNX.", model=True),
             setting("DIYKEY_RAM_TAGS", "Protect tag list", "path",
@@ -352,16 +356,24 @@ _TEXT_MISSING = {"npu": "The NPU can't take text of varying length"}
 # Where each module's models run, offered as choices. "accel" sets two keys together:
 # ov_session.py reads DIYKEY_OPENVINO_DEVICE only while DIYKEY_ACCEL=openvino.
 DEVICES = {
-    "tags": {"kind": "accel", "keys": ["DIYKEY_ACCEL", "DIYKEY_OPENVINO_DEVICE"], "choices": [
+    "tags": {"kind": "accel", "keys": ["DIYKEY_ACCEL", "DIYKEY_OPENVINO_DEVICE",
+                                      "DIYKEY_RAM_DEVICE"], "choices": [
         {"id": "cpu", "label": "CPU", "detail": "the CPU; Core ML on a Mac",
-         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": ""},
-         "openvino": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU"}},
+         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": "", "DIYKEY_RAM_DEVICE": ""},
+         "openvino": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU",
+                      "DIYKEY_RAM_DEVICE": ""}},
         {"id": "gpu", "label": "GPU", "detail": "Intel GPU through OpenVINO",
-         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "GPU"},
+         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "GPU",
+                 "DIYKEY_RAM_DEVICE": ""},
          "needs": "igpu"},
         {"id": "npu", "label": "NPU", "detail": "Intel NPU through OpenVINO",
-         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "NPU"},
-         "needs": "npu"}]},
+         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "NPU",
+                 "DIYKEY_RAM_DEVICE": ""},
+         "needs": "npu"},
+        {"id": "npu", "label": "NPU", "detail": "Rockchip NPU through RKNN",
+         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": "",
+                 "DIYKEY_RAM_DEVICE": "rknn"},
+         "needs": "rockchip_npu"}]},
     "clip": {"kind": "key", "key": "DIYKEY_CLIP_DEVICE",
              "note": "Applies to an OpenVINO model folder; open_clip picks MPS or CUDA itself.",
              # Its f16 image vectors drift to 0.96 cosine from the stored f32 ones.

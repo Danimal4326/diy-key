@@ -11,6 +11,7 @@ import textwrap
 import threading
 import time
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -197,6 +198,14 @@ class TestRunJob(unittest.TestCase):
     def leftovers(self):
         return [n for n in os.listdir(self.lib) if n.startswith(".")]
 
+    def test_a_failed_rknn_conversion_is_only_logged(self):
+        with mock.patch.object(run_job.rknn_convert, "convert_folder",
+                               side_effect=RuntimeError("boom")):
+            conv = self.converter()
+            conv.rknn_target = "rk3588"
+            with self.assertRaises(RuntimeError):
+                conv._rknn(self.lib, self.lib, "coco-detector")
+
     @unittest.skipUnless(HAS_ORT, "onnxruntime not installed")
     def test_success_installs_model_and_manifest(self):
         job_id = self.queue("ok")
@@ -210,7 +219,7 @@ class TestRunJob(unittest.TestCase):
         for _, h in conv.history:
             if h["step"] and h["step"] not in steps:
                 steps.append(h["step"])
-        self.assertEqual(steps, list(converter.STEPS))
+        self.assertEqual(steps, [s for s in converter.STEPS if s != "rknn"])
         progress = [h["progress"] for _, h in conv.history]
         self.assertEqual(progress, sorted(progress))
 
