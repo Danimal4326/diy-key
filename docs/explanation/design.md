@@ -120,10 +120,10 @@ its choice in `--warn` on `--warn-soft`.
 
 **Pill** (status). Rounded, 11px, 500, `--line` border, state text and soft fill. One per fact.
 
-**Banner** (problems). Only for something that needs action: one line saying what happened and
-what to do, and the button for it, on the soft fill of its state with a faint border of the same
-colour. Information notes are not banners: they are plain text with a 2px `--line-strong` left
-border.
+**Attention panel** (problems). One state-tinted card with a colored border and heading, not a
+nested banner. Each item has an icon, a title, detail and action; rows are separated by a line
+tinted with the state colour. Information notes are not banners: they are plain text with a 2px
+`--line-strong` left border.
 
 **Tables.** Sentence-case `th` on no fill, with a `--line` bottom rule. Rows use `--line-2`.
 
