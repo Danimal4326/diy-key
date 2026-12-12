@@ -219,7 +219,7 @@ The address is checked when you leave its field, with one HTTP request. A 401,
   always work; other names get 421 to block DNS rebinding.
 - `DIYKEY_WEBUI=0` disables the console.
 
-The console's other settings are in [settings.md](settings.md#web-console).
+The console's other settings are in [settings.md](../reference/settings.md#web-console).
 
 The token in the page that guards writes changes each time the key starts. The
 page fetches the new one by itself; a script has to read it from `/` again.

@@ -562,7 +562,7 @@ class TestAdvertisedMatchesTheKey(unittest.TestCase):
 
 class TestSettingsReference(unittest.TestCase):
     """core/env_reference.py lists every setting the code reads, and the examples and
-    docs/settings.md generated from it are current."""
+    docs/reference/settings.md generated from it are current."""
 
     def _read_names(self):
         names = set()

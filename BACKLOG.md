@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # DIY-Key backlog
 
-Open work, for every runtime. Newest first within each section. Longer-term work is in [docs/future-backlog.md](docs/future-backlog.md).
+Open work, for every runtime. Newest first within each section. Longer-term work is in [docs/explanation/future-backlog.md](docs/explanation/future-backlog.md).
 
 ## Next session
 
@@ -56,7 +56,7 @@ Open work, for every runtime. Newest first within each section. Longer-term work
   `DIYKEY_CLIP_FP16=1`, `DIYKEY_VLM_MODEL=mlx-community/InternVL3_5-1B-4bit`): warm-up 13.1 GB ->
   5.0 GB, swap stopped growing. With `DIYKEY_TASK_WORKERS=2` (2026-11-11): median 8.3 s/event,
   p90 queue wait 2 ms (was up to 899 s), no drops. Details:
-  [docs/notes/memory-speed-2026-11.md](docs/notes/memory-speed-2026-11.md). Open:
+  [docs/explanation/notes/memory-speed-2026-11.md](docs/explanation/notes/memory-speed-2026-11.md). Open:
   - Make MLProgram GFPGAN and FP16 CLIP the macOS defaults now they've run for days.
   - RAM++ is 1.2-3 s per call and 2-3 calls per event, the biggest stage: try one frame, or FP16
     (the AI Key's tagger runs FP16).

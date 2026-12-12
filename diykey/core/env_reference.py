@@ -3,7 +3,7 @@
 
 The web console's settings (env_schema.MODULES and SYSTEM) are a subset: those are the ones it
 can change. This module adds the rest and the words around them, so the three diykey.env
-examples and docs/settings.md are generated from one place (tools/gen_env_examples.py) and a
+examples and docs/reference/settings.md are generated from one place (tools/gen_env_examples.py) and a
 test fails when the code reads a setting this list lacks.
 
 A key applies to every runtime unless `runtimes` says otherwise. `value` is the example value;
@@ -170,7 +170,7 @@ SECTIONS = [
         key("DIYKEY_CLIP_VETO", "0.9", "A claimed animal loses its animal tags when CLIP is this sure it's "
             "something else (0 = off)."),
         key("DIYKEY_SCENE_MEMORY", "1", "Learn per camera what is always in the picture and leave it out of tags "
-            "and summaries (needs CLIP, and re-ID for people). Thresholds: DIYKEY_SCENE_* in docs/settings.md."),
+            "and summaries (needs CLIP, and re-ID for people). Thresholds: DIYKEY_SCENE_* in docs/reference/settings.md."),
     ], notes={DOCKER: "The detector is built into the image; RAM++ only with DIYKEY_WITH_RAM_PLUS=1 in .env."}),
     section("Find Anything (CLIP)", [
         key("DIYKEY_CLIP", "1", "Image and text embeddings for search. AI Key Advanced alarms need DIYKEY_CLIP, "
@@ -222,7 +222,7 @@ SECTIONS = [
         key("DIYKEY_LPR_THRESH", "0.5", "Plate-detector score floor."),
         key("DIYKEY_LPR_MIN_PX", "60", "Narrowest plate read, in px."),
         key("DIYKEY_LPR_OCR_MODEL", "cct-s-v2-global-model", "A fast-plate-ocr model name or a local model "
-            "folder (docs/models.md).", values={DOCKER: "/models/<folder>"}),
+            "folder (docs/reference/models.md).", values={DOCKER: "/models/<folder>"}),
         key("DIYKEY_LPR_DETECTOR_MODEL", "yolo-v9-t-384-license-plate-end2end"),
         key("DIYKEY_LPR_OCR_MIN", "0.4", "A plate is dropped when its least certain character reads under this."),
     ]),
@@ -249,7 +249,7 @@ SECTIONS = [
         key("DIYKEY_DESCRIBE_DEADLINE_S", "170", "Seconds a description may take from when Protect asked "
             "(10-1800; keep it under 180, where Protect gives up)."),
     ], notes={DOCKER: "No VLM in the image: with DIYKEY_VLM=off the AI Summary is hidden rather than "
-                      "advertised. compose.vlm.yaml adds one (docs/docker.md)."}),
+                      "advertised. compose.vlm.yaml adds one (docs/how-to/docker.md)."}),
     section("Deep Analysis search", [
         key("DIYKEY_E5_MODEL", "~/.diy-key/models/multilingual-e5-small", "multilingual-e5-small, for searches "
             "and each description."),
@@ -261,7 +261,7 @@ SECTIONS = [
         key("DIYKEY_RERANK_TEMPERATURE", "", "Logit scale for the same (above 0)."),
         key("DIYKEY_DESC_EMBED", "0", "0 keeps e5 vectors off descriptions."),
     ], note="Folders from tools/fetch/fetch-session-search.sh; PostgreSQL also needs search extensions "
-            "(docs/models.md).",
+            "(docs/reference/models.md).",
         notes={DOCKER: "On with compose.session-search.yaml, which sets the two model folders."}),
     section("Speech to text", [
         key("DIYKEY_STT", "openai", "Sends each speech event's audio to a Whisper server with an OpenAI-compatible "

@@ -60,13 +60,13 @@ These are built and unit tested, but have not been seen working end to end.
 |---|---|---|
 | P2 | RAM++ export script in the repo | There is no ready-made download. Add a tested `tools/model_export/` export from the published checkpoint, pinned to recognize-anything `7cb804a` |
 | P2 | One model setup step | A script that fetches OSNet, GFPGAN and the face models and writes the paths |
-| P2 | Update the feature table in `docs/macos.md` | It still lists face, LPR, enhancement and summaries as missing |
+| P2 | Update the feature table in `docs/how-to/macos.md` | It still lists face, LPR, enhancement and summaries as missing |
 | P3 | Weights licensing note | OSNet code is MIT, but its weights were trained on the MSMT17 research dataset; check terms before redistributing |
 
 ## Speech to text: build plan
 
 Built: `diykey/ai/speech_to_text.py` sends the event's audio to an OpenAI-compatible Whisper
-server (`DIYKEY_STT`; in Docker `compose.stt.yaml`, docs/docker.md). Steps 5 (the firmware's
+server (`DIYKEY_STT`; in Docker `compose.stt.yaml`, docs/how-to/docker.md). Steps 5 (the firmware's
 signal-to-noise and language-confidence gates; only digital silence and text-free lines are
 dropped today) and 6 (a live speech event) are still open. The plan as written:
 

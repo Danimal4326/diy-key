@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # DIY-Key on a Linux x86-64 Docker host: the AI Key on its own LAN address, plus the PostgreSQL
-# + pgvector database a real AI Key carries. Setup and limits: docs/docker.md.
+# + pgvector database a real AI Key carries. Setup and limits: docs/how-to/docker.md.
 #
 #   net       holds the key's own IP and fixed MAC on a macvlan network, because Protect
 #             discovers and identifies the device by them. diykey and postgres join its network
@@ -71,7 +71,7 @@ services:
       - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
       - convert-jobs:/convert-jobs
 
-  # Started by hand when the web UI has a conversion to run (docs/models.md):
+  # Started by hand when the web UI has a conversion to run (docs/reference/models.md):
   #   docker compose --profile convert up -d converter
   # The key cannot start it: it never gets the Docker socket. It has no ports and no LAN
   # address, only a network of its own for the pinned downloads, and none of the key's state.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # AI Summary (VLM) on the host's Intel GPU: OpenVINO Model Server with Qwen3-VL-2B-Instruct int4,
-# over compose.yaml. docs/docker.md, "AI Summary (VLM)":
+# over compose.yaml. docs/how-to/docker.md, "AI Summary (VLM)":
 #
 #   ../../tools/fetch/fetch-vlm.sh
 #   docker compose -f compose.yaml -f compose.vlm.yaml up -d

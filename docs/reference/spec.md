@@ -3,7 +3,7 @@
 
 This is the reference for people working on DIY-Key itself: what each part of the repository is
 for, the rules that keep the parts apart, and how the key runs, keeps its data and ships. User
-guides are in [README.md](../README.md) and the other files in `docs/`. When this file and the
+guides are in [README.md](../../README.md) and the other files in `docs/`. When this file and the
 code disagree, the code is right and this file needs fixing.
 
 ## 1. What DIY-Key is
@@ -37,11 +37,11 @@ key implements only what 7.4 asks for. The last code for 7.3 is on the `v1` bran
 | `diykey/tests/` | Unit tests (`unittest`), fixtures, fake models | Never shipped in the runtime image; may read `tools/` and `deploy/` files by path |
 | `deploy/` | How each runtime installs and starts the key: Docker, Linux, macOS, PostgreSQL | Shell, compose, SQL and generated examples. Never imported by Python code |
 | `tools/` | Build-time and developer tools: model export, model downloads, settings generator, requirements printer, import checker | May import `diykey`; `diykey/` never imports `tools/` |
-| `docs/` | User guides, plus this file. `docs/settings.md` is generated | Guides say how to use the key; no benchmarks or history |
+| `docs/` | Published guides grouped under tutorials, how-to, reference and explanation. `docs/reference/settings.md` is generated | Guides say how to use the key; no benchmarks or history |
 | `scripts/` | Two stubs that forward to `deploy/macos/` for launchd plists installed earlier | Nothing new goes here |
 | `pyproject.toml` | Dependencies and extras, package data | The only dependency list; Docker reads it through `tools/requirements.py` |
 | `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `AGENTS.md`, `BACKLOG.md`, `CREDITS.md`, `SECURITY.md`, `LICENSE` | Front page, how to contribute, contributor context, open work, credits, security policy, AGPL-3.0 text | |
-| `.github/` | Issue forms and the pull request template | No workflows |
+| `.github/` | Issue forms, the pull request template and CI | The workflow runs the unit suite |
 
 ### Packages under `diykey/`
 
@@ -214,7 +214,7 @@ help text in `env_schema.py`):
 - `deploy/docker/diykey.env.example`
 - `deploy/linux/diykey.env.example`
 - `deploy/macos/diykey.env.example`
-- `docs/settings.md`
+- `docs/reference/settings.md`
 
 Never edit those four by hand. `--check` lists stale files without writing.
 
@@ -230,7 +230,7 @@ So adding a setting means: read it in the code, add it to `env_reference.py` (an
 
 Renamed keys. `DIY_ORCHESTRATOR_*` became `DIYKEY_ORCHESTRATOR_*` (`ENDPOINT`, `KEY`,
 `CONTROL_KEY`, `INTERVAL`, `CA`, `COMMANDS_ENDPOINT`, `ALLOW_HTTP`). `orchestrator/client.py`
-still reads an old name and logs a warning once; `docs/settings.md` lists them.
+still reads an old name and logs a warning once; `docs/reference/settings.md` lists them.
 
 Local-only keys. `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`,
 `DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY` and `DIYKEY_STT_CAMERAS` decide where pictures and audio
@@ -309,11 +309,11 @@ latest public AI Key release (`core/fw_release.py`).
 | `RequestAI` to `:7968/describe` (Deep Analysis) | `describe.py` | `vlm_describe`, `e5_embed` | `{camera, event, pass, description, labels, descEmbedding, model}` to `/internal/aiprocessors/descriptions/<taskId>` |
 | `RequestAI` to `:7445/generate-embeddings` | `describe.py` | `reid_model` | Re-ID vectors per object |
 | `RequestAI` to `:7445/segment-video`, `:7445/segment` | `segment.py`, fast lane | shared tagger, `reid_model` | `{results}` |
-| `RequestAI` to any other model | `protocol/ucp4/actions.py` | — | Logged and acknowledged, no result |
+| `RequestAI` to any other model | `protocol/ucp4/actions.py` | - | Logged and acknowledged, no result |
 | `enhanceImage`, `enhanceImageGroup` | `enhance.py` | `face_enhance` | JPEG to `resUrl`; the original when enhancement gives nothing |
 | `speechToText` | `speech.py` | `speech_to_text` | `{camera, event, stt: [{startMs, endMs, text}]}`, epoch ms |
 | `NL_PARSE`, `IMAGE_SEARCH` on the nl-search socket | `protocol/ucp4/nl_search_socket.py` | `nl_search`, `clip_embed`, `e5_embed` | Reply on the socket: `keyTags`, `objectTypes`, time range, `txtEmbed` (768-d CLIP, or 384-d e5 when Protect asks for `multilingual-e5-small`) |
-| `rerank()` from the key's PostgreSQL | — | `rerank_server`, `text_onnx` | `{scores}` as logits |
+| `rerank()` from the key's PostgreSQL | - | `rerank_server`, `text_onnx` | `{scores}` as logits |
 
 The `:7445` and `:7968` addresses in `RequestAI` name services on a real AI Key; the key routes
 on the URL's ending and never listens on them. `warmup.py` loads the models at start; models
@@ -446,8 +446,8 @@ Ubiquiti's file, mounted by the user under `/models`.
   AGPL-3.0-or-later` in its comment syntax; Markdown files start with
   `<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->`. Generated files carry it too. Files
   that cannot hold a comment (JSON fixtures), checksum lists and third-party licence texts are
-  exempt. Some contributor notes (`AGENTS.md`, `docs/future-backlog.md`,
-  `docs/notes/memory-speed-2026-11.md`) and
+  exempt. Some contributor notes (`AGENTS.md`, `docs/explanation/future-backlog.md`,
+  `docs/explanation/notes/memory-speed-2026-11.md`) and
   `diykey/diykey.cfg` still lack it; add it when you touch them.
 - **Module docstrings** say why the module exists and cite where a protocol fact came from
   (Protect module, firmware file, live capture).
@@ -457,7 +457,7 @@ Ubiquiti's file, mounted by the user under `/models`.
 - **Comments** say why the code is the way it is, briefly. No history ("used to", "now"), no
   session notes, no stack traces or log dumps.
 - **Docs are user guides.** They say how to use the key. Benchmarks, measurements and evidence go
-  in pull request descriptions, not in `docs/`. Settings are linked to `docs/settings.md`, never
+  in pull request descriptions, not in `docs/`. Settings are linked to `docs/reference/settings.md`, never
   listed by hand.
 - **Writing.** Plain, direct sentences in sentence case. No "successfully", no exclamation marks.
 - **No vendor material.** Firmware, extracted packages, Protect's `service.js` or UI bundle,

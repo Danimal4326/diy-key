@@ -2,8 +2,8 @@
 # CLAUDE.md — DIY-Key
 
 Context for new Claude Code sessions and for collaborators (hutchx86, NorthernMan54). Read this,
-then `docs/spec.md` (the whole project: layout, runtimes, settings, protocol), `BACKLOG.md` (open
-work) and the guide for your runtime (`docs/docker.md`, `docs/linux.md`, `docs/macos.md`).
+then `docs/reference/spec.md` (the whole project: layout, runtimes, settings, protocol), `BACKLOG.md` (open
+work) and the guide for your runtime (`docs/how-to/docker.md`, `docs/how-to/linux.md`, `docs/how-to/macos.md`).
 
 ## What this is
 
@@ -27,7 +27,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
 - Every RPC/schema fact should come from Protect's code or a live capture, and say which.
 - Imports are absolute (`from diykey.ai import clip_embed`). Only what runs by path edits
   `sys.path`, to put the repo root on it: `run_all.py`, the `core/instance_manager.py` stub and
-  the scripts in `tools/`. Each package imports only the ones below it (table in `docs/spec.md`).
+  the scripts in `tools/`. Each package imports only the ones below it (table in `docs/reference/spec.md`).
 - Loggers are `diykey.<part>` (`diykey.ucp4`, `diykey.webui`, `diykey.pg`, ...).
 - A new setting goes in `diykey/core/env_reference.py` (and `env_schema.py` when the web console
   edits it); then run `python3 tools/gen_env_examples.py`. A test fails until both are done.
@@ -39,7 +39,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
 
 ## Layout
 
-`docs/spec.md` has the rule for each directory. In short:
+`docs/reference/spec.md` has the rule for each directory. In short:
 
 | Path | Role |
 |---|---|
@@ -116,7 +116,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
   Enhance is dropped. The route still answers 200, and the drop is logged at debug level only.
   Confirmed live on 7.3.74: with `allCameras: true`, `enhanceImage` reaches the key; 7.4.114's
   code is unchanged. The UI has no picker for it; set it with `PATCH /api/nvr`
-  `aiFeatureSettings`. User-facing note: `docs/features.md`.
+  `aiFeatureSettings`. User-facing note: `docs/reference/features.md`.
 - **Second Stage Verification is gone in 7.4.114**: no `second_verifier_mlabel` call or
   reverification route in its service.js, and its getInfo handler deletes
   `featureFlags.supportSecondVerify`. The key no longer implements it (`v1` does).

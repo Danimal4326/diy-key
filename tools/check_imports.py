@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Check every import in diykey/ (tests excluded) against the import rules in docs/spec.md.
+"""Check every import in diykey/ (tests excluded) against the import rules in docs/reference/spec.md.
 
 Reads the source with ast, so nothing is imported and no dependency is needed. Reports:
 - imports a package may not make under the rules (ALLOWED below mirrors the spec's table),
@@ -214,7 +214,7 @@ def check(repo, known_cycles=None):
     for members, kind in known_cycles.items():
         if found.get(members) != kind:
             problems.append(f"listed cycle not found as listed ({kind}): {', '.join(sorted(members))}; "
-                            "update KNOWN_CYCLES and docs/spec.md")
+                            "update KNOWN_CYCLES and docs/reference/spec.md")
     return problems, known, {"modules": len(modules), "imports": edges, "in_functions": deferred}
 
 

@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Web console mockup assessment
 
-Superseded: the console described here is implemented; see [`webui.md`](../webui.md). This
+Superseded: the console described here is implemented; see [`webui.md`](../../how-to/webui.md). This
 page records the original assessment and the per-feature mapping.
 
 This is a historical design note. It names paths from before 2.0 (`diykey/stage3_wss/`,
 `stage5_faceid/`, `stage7_webui/`, `scripts/`, `docker/`); the current layout is in
-[spec.md](../spec.md).
+[spec.md](../../reference/spec.md).
 
 Source: <https://claude.ai/artifact/NrzpJJAX9pCz2eGzmQfVRR#activity>, read 2026-12-05. It is a
 single-file prototype with example data. Its module table and compose file names match this
@@ -23,7 +23,7 @@ The one caveat is hardware. The mockup is designed around an x86-64 Docker host 
 iGPU and NPU. Its own RK3588 preset says "The RKNN NPU isn't supported yet", "The Mali GPU isn't
 used" and the models are "kept as ONNX for ONNX Runtime on the CPU". That matches the Orange Pi
 today: RAM tags, CLIP, re-ID, E5, the reranker, STT and the VLM run on the CPU; only
-`stage5_faceid/` uses `rknnlite` (`docs/linux.md:187`).
+`stage5_faceid/` uses `rknnlite` (`docs/how-to/linux.md:187`).
 
 ## What the mockup contains
 
@@ -48,7 +48,7 @@ repo). The mapping below therefore comes from the repository, not from the mocku
 ## Module switches and settings
 
 Every switch maps to an existing setting. "Restart" means the process reads it at start; the
-`DIYKEY_WITH_*` build arguments also need a rebuild (`docs/docker.md:205`).
+`DIYKEY_WITH_*` build arguments also need a rebuild (`docs/how-to/docker.md:205`).
 
 | Mockup module | Existing switch or model setting | Code | Status |
 |---|---|---|---|
@@ -144,7 +144,7 @@ hashing, a writable volume and a licence check before they are allowed to change
   `on_demand_inference` and `describe` (`ucp4_client.py:1036-1043`, `1708`).
 - The SSV "Offer Person" switch is correct: `supportPersonReId` is gated by
   `DIYKEY_PERSON_REID` alone and needs no re-ID model (`ucp4_client.py:140`). The old sentence in
-  `docs/features.md` said the opposite; it is corrected in this tree.
+  `docs/reference/features.md` said the opposite; it is corrected in this tree.
 - Package detection has no `supportPackage` flag; Protect's package setting is camera-side.
   Switching the module only changes tag production.
 - "Built-in" is a build fact, not a runtime state. RAM++, GFPGAN and OWLv2 are in the image only
@@ -181,10 +181,10 @@ Docker path is where the mockup's device choices (Intel GPU, OVMS, OpenVINO) are
 
 - `docker/compose.yaml`, `docker/compose.vlm.yaml`, `docker/compose.stt.yaml`,
   `docker/compose.session-search.yaml`, `docker/compose.igpu.yaml`
-- `docs/docker.md:9-27` (feature table), `docs/docker.md:130-215` (models and build options),
-  `docs/docker.md:205` (restart and rebuild)
-- `docs/features.md:22-40` (at-a-glance feature and setting table)
-- `docs/linux.md:187` (no NPU path for the new stages)
+- `docs/how-to/docker.md:9-27` (feature table), `docs/how-to/docker.md:130-215` (models and build options),
+  `docs/how-to/docker.md:205` (restart and rebuild)
+- `docs/reference/features.md:22-40` (at-a-glance feature and setting table)
+- `docs/how-to/linux.md:187` (no NPU path for the new stages)
 - `diykey/stage3_wss/ucp4_client.py:110-160` (feature flags), `1435-1458` (warm-up)
 - `diykey/stage7_webui/webui.py:204-268` (GET status, POST config)
 - `scripts/diykey.env.example` (every setting above)

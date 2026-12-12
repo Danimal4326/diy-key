@@ -41,7 +41,7 @@ DIYKEY_INSTANCE=main deploy/macos/service.sh   # logs: ~/.diy-key/main/logs/diyk
 ```
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
-licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+licence plates, AI Summary, speech to text. [features.md](../reference/features.md) says where for each one.
 
 Object tags need a detector model (`DIYKEY_RAM_MODEL`, see [Prerequisites](#prerequisites)). To
 keep the key running across reboots, see [Run](#run).
@@ -55,7 +55,7 @@ keep the key running across reboots, see [Run](#run).
 | Retroactive processing | ✅ | Image tasks (`multipleImages`); one-shot per adoption |
 | Find Anything (typed search) | ✅ | The AI Key's nl-search WebSocket; CLIP ViT-L/14 text/image embeddings |
 | Firmware update | Simulated | Real file stored, version pinned, nothing installed |
-| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See [settings.md](settings.md); each needs its model, and the VLM its `DIYKEY_VLM` backend |
+| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See [settings.md](../reference/settings.md); each needs its model, and the VLM its `DIYKEY_VLM` backend |
 | Speech-to-text | ✅ (server needed) | `DIYKEY_STT=openai` and a Whisper server with an OpenAI-compatible transcription endpoint; off by default |
 
 ## Prerequisites
@@ -117,7 +117,7 @@ restart           touch to restart DIY-Key
 ### Settings (`diykey.env`)
 
 `deploy/macos/diykey.env.example` lists every setting the key reads, with a short note on each;
-[settings.md](settings.md) has the same list as a reference, with the notes that differ by
+[settings.md](../reference/settings.md) has the same list as a reference, with the notes that differ by
 runtime. What matters on a Mac:
 
 - **Identity and address.** `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID` and

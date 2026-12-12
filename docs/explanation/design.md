@@ -81,7 +81,7 @@ Content-Security-Policy allows only scripts it serves.
 | Page title `h1` | 1.45rem | 600 | letter-spacing −0.01em |
 | Section heading `h2` | 1.05rem | 600 | |
 | Label, group name, table header | .8rem | 500 | `--muted`, sentence case |
-| Help text | .8–.84rem | 400 | `--muted` |
+| Help text | .8 to .84rem | 400 | `--muted` |
 | Data (times, sizes, ids) | .84rem | 400 | `--font-data`, `tabular-nums` |
 
 Spacing steps: **4, 8, 12, 16, 28, 36 px**. 16px between items in a section, 28px between

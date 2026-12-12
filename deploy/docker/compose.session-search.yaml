@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Deep Analysis search, over compose.yaml and compose.vlm.yaml (it searches the descriptions
-# deep mode writes). docs/docker.md, "Deep Analysis search":
+# deep mode writes). docs/how-to/docker.md, "Deep Analysis search":
 #
 #   ../../tools/fetch/fetch-session-search.sh
 #   docker compose -f compose.yaml -f compose.vlm.yaml -f compose.session-search.yaml up -d --build
