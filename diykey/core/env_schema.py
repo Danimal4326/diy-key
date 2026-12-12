@@ -379,7 +379,7 @@ DEVICES = {
     "face": {"kind": "key", "key": "DIYKEY_FACE_DEVICE", "choices": [
         {"id": "cpu", "label": "CPU", "detail": "YuNet + SFace", "value": ""},
         {"id": "npu", "label": "NPU",
-         "detail": "RetinaFace on the Rockchip NPU; SFace 128-d on the CPU",
+         "detail": "RetinaFace on the Rockchip NPU; SFace 128-d on the CPU. Needs rknnlite and RetinaFace_mobile320.rknn",
          "value": "npu", "needs": "rockchip_npu"}]},
     "enhance": {"kind": "key", "key": "DIYKEY_FACE_ENHANCE_PROVIDER", "choices": [
         {"id": "coreml", "label": "Core ML", "detail": "Apple GPU and Neural Engine, else "

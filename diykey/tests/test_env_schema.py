@@ -166,11 +166,12 @@ class TestCatalog(unittest.TestCase):
         self.assertIn("unknown", env_schema.validate("DIYKEY_NOPE", "1")[1])
 
 
-def _hw(igpu=False, npu=False, apple=False, openvino=False, rockchip_npu=False):
+def _hw(igpu=False, npu=False, apple=False, openvino=False, rockchip_npu=False, rknn=True):
     return {"cpu": {"found": True, "detail": "4 cores"},
             "igpu": {"found": igpu, "detail": "no Intel GPU found (/dev/dri)"},
             "npu": {"found": npu, "detail": "no Intel NPU found (/dev/accel)"},
             "rockchip_npu": {"found": rockchip_npu, "detail": "no Rockchip NPU"},
+            "rknn": rknn,
             "apple": {"found": apple, "detail": ""}, "openvino": openvino}
 
 
@@ -193,6 +194,13 @@ class TestFaceDevice(unittest.TestCase):
         npu = next(c for c in device["choices"] if c["id"] == "npu")
         self.assertFalse(npu["available"])
         self.assertIn("no Rockchip NPU", npu["why"])
+
+    def test_face_npu_choice_is_disabled_without_rknnlite(self):
+        device = features.describe_device("face", _values(),
+                                          hw=_hw(rockchip_npu=True, rknn=False))
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertFalse(npu["available"])
+        self.assertIn("rknnlite", npu["why"])
 
     def test_saved_face_npu_displays_as_cpu_when_unavailable(self):
         values = _values(DIYKEY_FACE_DEVICE="npu")

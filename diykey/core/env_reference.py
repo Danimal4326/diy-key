@@ -196,7 +196,8 @@ SECTIONS = [
             "A capability without its model fails the task it receives, not the device."),
     section("Faces", [
         key("DIYKEY_FACE_DEVICE", "", "Face recognition device: empty uses YuNet + SFace on the CPU; "
-            "npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU.",
+            "npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU. "
+            "The NPU path needs rknnlite and RetinaFace_mobile320.rknn in the face model folder.",
             runtimes=(LINUX,)),
         key("DIYKEY_FACE_MODELS", "/path/to/models", "Folder with face_detection_yunet_2023mar.onnx and "
             "face_recognition_sface_2021dec.onnx (default: the package's models/ folder). For the Rockchip "

@@ -183,6 +183,7 @@ def hardware():
     gpu_nodes = _device_nodes("/dev/dri/renderD*", "drm", intel)
     npu_nodes = _device_nodes("/dev/accel/accel*", "accel", intel)
     rockchip_npu = _rockchip_npu()
+    rknn = importlib.util.find_spec("rknnlite") is not None
     if gpu_nodes and openvino:
         igpu = {"found": True, "detail": "Intel GPU through OpenVINO"}
     elif gpu_nodes:
@@ -216,6 +217,7 @@ def hardware():
         "npu": npu,
         "rockchip_npu": {"found": rockchip_npu,
                          "detail": "Rockchip NPU via RKNN" if rockchip_npu else "no Rockchip NPU"},
+        "rknn": rknn,
         "apple": {"found": apple,
                   "detail": "Core ML: Apple GPU and Neural Engine" if apple else "not a Mac"},
         "openvino": openvino,
@@ -230,8 +232,11 @@ def _available(needs, hw):
         return bool(hw[needs]["found"]), "" if hw[needs]["found"] else hw[needs]["detail"]
     if needs == "rockchip_npu":
         found = hw.get("rockchip_npu", {})
-        return bool(found.get("found")), "" if found.get("found") else \
-            found.get("detail", "no Rockchip NPU found")
+        if not found.get("found"):
+            return False, found.get("detail", "no Rockchip NPU found")
+        if not hw.get("rknn"):
+            return False, "a Rockchip NPU is here, but rknnlite isn't installed"
+        return True, ""
     if needs == "apple":
         return bool(hw["apple"]["found"]), "" if hw["apple"]["found"] else \
             "Core ML runs on a Mac only"
