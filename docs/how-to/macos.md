@@ -14,9 +14,9 @@ alias. Pick a free address outside your router's DHCP pool first.
 > These steps haven't been run on 2.0 yet. If something differs, please open an issue.
 
 ```bash
-brew install postgresql@17 pgvector ffmpeg python@3.14
+brew install postgresql@17 pgvector ffmpeg python@3.13
 git clone https://github.com/hutchx86/diy-key && cd diy-key
-python3 -m venv venv && venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
+python3.13 -m venv venv && venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 mkdir -p ~/.diy-key/main && install -m 600 deploy/macos/diykey.env.example ~/.diy-key/main/diykey.env
 uuidgen | tr A-Z a-z                      # the key's device ID
 ```
@@ -61,7 +61,7 @@ keep the key running across reboots, see [Run](#run).
 ## Prerequisites
 
 ```bash
-brew install postgresql@17 pgvector ffmpeg python@3.14
+brew install postgresql@17 pgvector ffmpeg python@3.13
 ```
 
 - A COCO object detector exported to ONNX in the Ultralytics anchor-free layout
@@ -77,7 +77,7 @@ brew install postgresql@17 pgvector ffmpeg python@3.14
 From the repository root:
 
 ```bash
-python3 -m venv venv
+python3.13 -m venv venv
 venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 # Add the extras you use, e.g. ".[lpr,clip]": clip (Find Anything, torch), clip-openvino,
 # vlm (DIYKEY_VLM=transformers), openvino.

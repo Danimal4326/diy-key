@@ -78,7 +78,7 @@ python3 -m venv ~/diykey-venv
 #   lpr            DIYKEY_LPR
 #   vlm            DIYKEY_VLM=transformers
 #   openvino       DIYKEY_ACCEL=openvino (Intel GPU)
-#   rknn           DIYKEY_FACE_DEVICE=npu (RK3588 NPU, see Face recognition)
+#   (the Rockchip NPU needs a local rknn-toolkit-lite2 wheel, see Face recognition)
 ```
 
 The install is editable: the venv runs the checkout in place, so a `git pull` needs no reinstall
@@ -116,8 +116,13 @@ CPU.
 
 It needs three things:
 
-- **The runtime.** `~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr,rknn]"`.
-  This needs Python 3.12 or older, so not Debian 13's own `python3`.
+- **The runtime.** Install the key first:
+  `~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"`.
+  Then install the Rockchip wheel matching your Python and `librknnrt` 2.3.2 from the board's
+  vendor image or `rknn-toolkit2/rknn-toolkit-lite2/packages/`:
+  `~/diykey-venv/bin/pip install ./rknn_toolkit_lite2-2.3.2-cp311-cp311-linux_aarch64.whl`.
+  The wheel is not on PyPI, so it is not a pyproject extra; it needs Python 3.11 or 3.12 to
+  match the wheel.
 - **`librknnrt.so`** in `/usr/lib`, from the board's vendor image or
   [rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) 2.3.2.
 - **The model**, `RetinaFace_mobile320.rknn` in the face model folder. Convert it on an x86-64
