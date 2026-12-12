@@ -554,12 +554,12 @@ dialog p{color:var(--muted)}
 a.pill:hover{text-decoration:none;filter:brightness(1.08)}
 .panel.attn{
   background:color-mix(in srgb,var(--warn-soft) 45%,var(--panel));
-  border-color:color-mix(in srgb,var(--warn) 40%,var(--line));
+  border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));
   padding:16px 17px;
 }
 .panel.attn.bad{
   background:color-mix(in srgb,var(--bad-soft) 45%,var(--panel));
-  border-color:color-mix(in srgb,var(--bad) 40%,var(--line));
+  border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line));
 }
 .panel.attn .panel-head{margin-bottom:4px}
 .panel.attn .panel-head h2{color:var(--warn)}
