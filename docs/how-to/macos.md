@@ -16,7 +16,7 @@ alias. Pick a free address outside your router's DHCP pool first.
 ```bash
 brew install postgresql@17 pgvector ffmpeg python@3.14
 git clone https://github.com/hutchx86/diy-key && cd diy-key
-python3 -m venv venv && venv/bin/pip install -e ".[lpr]"
+python3 -m venv venv && venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 mkdir -p ~/.diy-key/main && install -m 600 deploy/macos/diykey.env.example ~/.diy-key/main/diykey.env
 uuidgen | tr A-Z a-z                      # the key's device ID
 ```
@@ -78,7 +78,7 @@ From the repository root:
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -e ".[lpr]"
+venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 # Add the extras you use, e.g. ".[lpr,clip]": clip (Find Anything, torch), clip-openvino,
 # vlm (DIYKEY_VLM=transformers), openvino.
 venv/bin/python -m unittest discover -s diykey/tests -t .   # tests that need a model skip if it isn't installed

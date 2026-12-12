@@ -16,7 +16,7 @@ outside your router's DHCP pool first.
 ```bash
 sudo apt-get install -y python3-venv ffmpeg postgresql postgresql-<major>-pgvector
 git clone https://github.com/hutchx86/diy-key && cd diy-key
-python3 -m venv ~/diykey-venv && ~/diykey-venv/bin/pip install -e ".[lpr]"
+python3 -m venv ~/diykey-venv && ~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 sudo -u postgres psql < deploy/postgres/init.sql
 ```
 
@@ -71,13 +71,14 @@ sudo apt-get install -y python3-venv ffmpeg postgresql isc-dhcp-client
 
 # From the repository root (Python 3.11 or newer):
 python3 -m venv ~/diykey-venv
-~/diykey-venv/bin/pip install -e ".[lpr]"
+~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 # Add the extras for the features you enable, e.g. ".[lpr,clip-openvino]":
 #   clip           DIYKEY_CLIP=1 (torch + open_clip)
 #   clip-openvino  DIYKEY_CLIP_MODEL (the OpenVINO export, no torch)
 #   lpr            DIYKEY_LPR
 #   vlm            DIYKEY_VLM=transformers
 #   openvino       DIYKEY_ACCEL=openvino (Intel GPU)
+#   rknn           DIYKEY_FACE_DEVICE=npu (RK3588 NPU, see Face recognition)
 ```
 
 The install is editable: the venv runs the checkout in place, so a `git pull` needs no reinstall
@@ -86,6 +87,48 @@ wheel. `torch` + `open_clip_torch` are in the `clip` extra because they are larg
 is slow; leave Find Anything off unless you want it on the board. On x86-64,
 `DIYKEY_CLIP_MODEL` runs the same model through OpenVINO instead (CPU, or an Intel iGPU with
 `DIYKEY_CLIP_DEVICE=GPU`), without torch.
+
+## Face recognition
+
+The Docker image fetches the two face models; on a checkout, fetch them once from the repository
+root:
+
+```bash
+mkdir -p diykey/models
+z=https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
+curl -fsSL -o diykey/models/face_detection_yunet_2023mar.onnx \
+  $z/face_detection_yunet/face_detection_yunet_2023mar.onnx
+curl -fsSL -o diykey/models/face_recognition_sface_2021dec.onnx \
+  $z/face_recognition_sface/face_recognition_sface_2021dec.onnx
+```
+
+This runs on the CPU, which is the default and the recommended setting on the board.
+
+### Rockchip NPU (optional)
+
+`DIYKEY_FACE_DEVICE=npu` moves face detection to the RK3588 NPU. Faces are still embedded on the
+CPU.
+
+> [!NOTE]
+> In a 2026-11 test on 100 face crops from 83 to 493 px, the NPU detector (RetinaFace, 320 px
+> input) did worse than the CPU one (YuNet): 80 faces against 91 at the thresholds in use, and
+> 12 ms against 4.6 ms. The comparison has not been repeated on 2.0.
+
+It needs three things:
+
+- **The runtime.** `~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr,rknn]"`.
+  This needs Python 3.12 or older, so not Debian 13's own `python3`.
+- **`librknnrt.so`** in `/usr/lib`, from the board's vendor image or
+  [rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) 2.3.2.
+- **The model**, `RetinaFace_mobile320.rknn` in the face model folder. Convert it on an x86-64
+  Linux host with Python 3.10 and `rknn-toolkit2==2.3.2`:
+
+  ```bash
+  git clone https://github.com/airockchip/rknn_model_zoo
+  cd rknn_model_zoo/examples/RetinaFace/model && sh download_model.sh
+  cd ../python
+  python convert.py ../model/RetinaFace_mobile320.onnx rk3588 i8 ../model/RetinaFace_mobile320.rknn
+  ```
 
 ## PostgreSQL for AI results
 

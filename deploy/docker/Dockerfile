@@ -78,11 +78,11 @@ RUN apt-get update \
 
 WORKDIR /opt/diy-key/diykey
 
-# Only pyproject.toml decides these layers, so a code change doesn't reinstall them.
-COPY pyproject.toml tools/requirements.py /opt/diy-key/build/
+# Only pyproject.toml and the constraints decide these layers, so a code change doesn't reinstall them.
+COPY pyproject.toml tools/requirements.py deploy/constraints.txt /opt/diy-key/build/
 COPY diykey/lpr-models.sha256 ./
 RUN python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml lpr > /tmp/req.txt \
-    && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt
+    && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt
 
 # Plate models fetched at build time, so plate tasks never download them. Names only: a local
 # OCR model is set at run time (DIYKEY_LPR_OCR_MODEL, docs/reference/models.md).
@@ -148,14 +148,14 @@ RUN d=$(mktemp -d) && cd "$d" \
        $(find ./npu -name 'intel-driver-compiler-npu_*.deb' -o -name 'intel-level-zero-npu_*.deb') \
     && rm -rf /var/lib/apt/lists/* "$d"
 RUN python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml --only-extras openvino > /tmp/req.txt \
-    && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt
+    && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt
 
 FROM base-${ACCEL} AS deps
 ARG WITH_CLIP
 # With the openvino extra, so openvino-telemetry keeps its pin on the CPU variant too.
 RUN if [ "$WITH_CLIP" = 1 ]; then \
         python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml --only-extras openvino clip-openvino > /tmp/req.txt \
-        && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt; \
+        && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt; \
     fi
 
 # The code without its tests, for the runtime image.

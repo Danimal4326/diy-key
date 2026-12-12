@@ -19,7 +19,7 @@ Stage Verification and no longer sends the flags 7.3 reads, so on 7.3 those feat
    In your virtual environment, from the repository root:
 
    ```bash
-   venv/bin/pip install -e ".[lpr]"        # add clip, clip-openvino, vlm, openvino as you use them
+   venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"        # add clip, clip-openvino, vlm, openvino as you use them
    ```
 
 2. **Orchestrator settings** are called `DIYKEY_ORCHESTRATOR_*` instead of `DIY_ORCHESTRATOR_*`.

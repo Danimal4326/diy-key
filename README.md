@@ -233,7 +233,7 @@ From the repository root:
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -e .
+venv/bin/pip install -c deploy/constraints.txt -e .
 PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .
 docker build -f deploy/docker/Dockerfile --target test .
 ```
