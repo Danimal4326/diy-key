@@ -42,7 +42,7 @@ journalctl -u diy-key-instance-main -f         # "WSS CONNECTED" once adopted
 ```
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
-licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+licence plates, AI Summary, speech to text. [features.md](../reference/features.md) says where for each one.
 
 Object tags need a detector model (`DIYKEY_RAM_MODEL`, see [Configure an instance](#configure-an-instance)).
 
@@ -119,7 +119,7 @@ cd pgvector && make && sudo make install
 **Deep Analysis search (optional, x86-64 Debian/Ubuntu with PostgreSQL 17).** Protect returns
 no session search results unless this database also has VectorChord-bm25, pg_tokenizer and
 PL/Python, and diy-key runs the two text models (`DIYKEY_E5_MODEL`, `DIYKEY_RERANK_MODEL`,
-[models.md](models.md#deep-analysis-search)). `deploy/postgres/postgres-hybrid/Dockerfile` has the pinned
+[models.md](../reference/models.md#deep-analysis-search)). `deploy/postgres/postgres-hybrid/Dockerfile` has the pinned
 package versions and their sha256; on the host the same steps are:
 
 ```bash
@@ -199,9 +199,9 @@ sudoedit /var/lib/diy-key/main/diykey.env
 sudo systemctl restart diy-key-instance-main
 ```
 
-[settings.md](settings.md) has the same settings as a reference. On the board the usual ones are
+[settings.md](../reference/settings.md) has the same settings as a reference. On the board the usual ones are
 `DIYKEY_RAM_MODEL` (the COCO ONNX detector, e.g. pi-port's `yolov9-s-320.onnx`, which
-[`tools/model_export/`](../tools/model_export/README.md) builds), `DIYKEY_RAM_TAGS` and
+[`tools/model_export/`](../../tools/model_export/README.md) builds), `DIYKEY_RAM_TAGS` and
 `DIYKEY_FW_DIR`. Linux has no mlx, so an AI Summary uses `DIYKEY_VLM=transformers` (the `vlm`
 extra) or `DIYKEY_VLM=openai` with a VLM server.
 

@@ -38,7 +38,7 @@ docker compose logs -f diykey             # "WSS CONNECTED" once Protect has ado
 ```
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
-licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+licence plates, AI Summary, speech to text. [features.md](../reference/features.md) says where for each one.
 
 This host can't reach the key's address itself (a macvlan limit); the console and other machines
 on the LAN can. The rest of this guide covers the Intel GPU and NPU, AI Summary, speech to text
@@ -50,7 +50,7 @@ and the optional models.
 |---|---|---|
 | Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
 | Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
-| Licence plates | yes | fast-alpr (pinned), models fetched at build time and sha256-checked; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](models.md#licence-plates)) |
+| Licence plates | yes | fast-alpr (pinned), models fetched at build time and sha256-checked; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](../reference/models.md#licence-plates)) |
 | RAM tags, retroactive processing | yes | YOLOv9-s 320 px, built by `tools/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP) | yes | CLIP ViT-L/14 as OpenVINO IR, no torch; `DIYKEY_WITH_CLIP=0` in `.env` leaves it out |
@@ -119,7 +119,7 @@ address, the identity and which optional models go into the image; `diykey.env` 
 settings. Put optional files (such as `ram_tags.csv`) in `models/`, see [Your own files](#your-own-files).
 
 `.env`, `diykey.env`, `pg_superuser.secret`, `models/`, `models-lib/` and `pg-ssl/` are
-git-ignored. Every setting `diykey.env` can hold is in [settings.md](settings.md); notes marked
+git-ignored. Every setting `diykey.env` can hold is in [settings.md](../reference/settings.md); notes marked
 *Docker* there say what differs in a container.
 
 ### Moving from docker/ to deploy/docker/
@@ -190,7 +190,7 @@ container is recreated. To use your own, put `server.crt` and `server.key` in `d
 
 ## Models
 
-The image build runs [`tools/model_export/`](../tools/model_export/README.md) in a separate
+The image build runs [`tools/model_export/`](../../tools/model_export/README.md) in a separate
 stage: each script downloads pinned code and weights, exports the model and checks it against
 the original before writing it, and only the exported files reach the image. CLIP is exported
 from a venv of its own (open_clip and RAM++ need different `timm` versions). The first build
@@ -199,7 +199,7 @@ export; later builds reuse Docker's cache.
 
 ### Models in the image
 
-Every model, its setting and how to get it without Docker: [models.md](models.md).
+Every model, its setting and how to get it without Docker: [models.md](../reference/models.md).
 
 | Model | Build (`.env`) | Size in the image | Settings (`diykey.env`) | CPU / Intel GPU |
 |---|---|---|---|---|
@@ -471,7 +471,7 @@ placeholders such as "unknown", are dropped. A 2B model sometimes guesses wrong,
 what it can't see well, such as a vehicle's use or a person's hair. `DIYKEY_VLM_ATTR_TIMEOUT`
 limits each attribute request, and `DIYKEY_VLM_VEHICLE_DETAIL=1` also keeps a vehicle's brand,
 model and year, which a small VLM often gets wrong
-([settings](settings.md#ai-summary-and-deep-understanding)).
+([settings](../reference/settings.md#ai-summary-and-deep-understanding)).
 
 **Slow hardware.** The key describes one session at a time, so in a burst a session can wait
 for the ones before it. A description may take as long as it needs until
@@ -479,7 +479,7 @@ for the ones before it. A description may take as long as it needs until
 it failed, since Protect gives up on it at 3 minutes anyway. Keep it under 180 (default 170).
 `DIYKEY_VLM_TIMEOUT` (default 14 s) limits one request for the sentence, for an AI Summary and a
 description alike: raise it when your VLM is slower, but a summary you open in the app still has
-to arrive within Protect's 15 s ([settings](settings.md#ai-summary-and-deep-understanding)).
+to arrive within Protect's 15 s ([settings](../reference/settings.md#ai-summary-and-deep-understanding)).
 
 To search sessions by their descriptions, add [Deep Analysis search](#deep-analysis-search).
 
@@ -638,7 +638,7 @@ hides results it scores low. A search in another language therefore usually show
 try another cross-encoder, put its folder (one `.onnx` and its `tokenizer.json`) under
 `deploy/docker/models` and set `DIYKEY_RERANK_MODEL=/models/<folder>` in `.env`. Its scores then need
 `DIYKEY_RERANK_MIDPOINT` and `DIYKEY_RERANK_TEMPERATURE` in `diykey.env`
-([models.md](models.md#deep-analysis-search)).
+([models.md](../reference/models.md#deep-analysis-search)).
 
 **Turn it off.** First remove what Protect added, since the plain image can't read it:
 
@@ -700,7 +700,7 @@ It works best with **CLIP** (in the image by default) and **RAM++** (`DIYKEY_WIT
   score can be lower; without it the score must clear `DIYKEY_PACKAGE_MIN` + 0.1.
 
 Raise `DIYKEY_PACKAGE_MIN` (default 0.25) if bins or mats come through. `DIYKEY_PACKAGE_FRAMES`
-and `DIYKEY_PACKAGE_DEVICE` are in [settings](settings.md#package-detection).
+and `DIYKEY_PACKAGE_DEVICE` are in [settings](../reference/settings.md#package-detection).
 
 **Plan for**, on the listed cameras only (other cameras cost nothing):
 

@@ -55,12 +55,12 @@ class TestExporterTable(unittest.TestCase):
             for key, value in e["pins"].items():
                 self.assertEqual(consts.get(key), value, f"{e['script']} {key}")
 
-    @unittest.skipUnless(os.path.isdir(_SCRIPTS) and os.path.isfile(os.path.join(_REPO, "docs", "models.md")),
+    @unittest.skipUnless(os.path.isdir(_SCRIPTS) and os.path.isfile(os.path.join(_REPO, "docs", "reference", "models.md")),
                          "tools/model_export or docs/ not in this checkout")
     def test_entries_and_licences_match_the_scripts_and_readme(self):
         with open(os.path.join(_SCRIPTS, "README.md"), encoding="utf-8") as f:
             readme = f.read()
-        with open(os.path.join(_REPO, "docs", "models.md"), encoding="utf-8") as f:
+        with open(os.path.join(_REPO, "docs", "reference", "models.md"), encoding="utf-8") as f:
             models_doc = f.read()
         rows = {m.group(1): m.group(0) for m in re.finditer(r"^\| `(export_\w+\.py)` \|.*$",
                                                              readme, re.M)}

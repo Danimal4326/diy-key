@@ -124,7 +124,7 @@ The reporter starts by default and idles until configured, in the web console or
 | `DIYKEY_TRUST_CLAIMED_TYPE` | `0` | all | 1 tags every object crop with the type Protect claims. Default: with RAM++, only when COCO or RAM++ sees that kind of object. |
 | `DIYKEY_SPECIES_MIN_PX` | `160` | all | Animal crops keep RAM++'s species when the whole frames name it; without whole frames the crop's short side must reach this many pixels. |
 | `DIYKEY_CLIP_VETO` **console** | `0.9` | all | A claimed animal loses its animal tags when CLIP is this sure it's something else (0 = off). |
-| `DIYKEY_SCENE_MEMORY` | `1` | all | Learn per camera what is always in the picture and leave it out of tags and summaries (needs CLIP, and re-ID for people). Thresholds: DIYKEY_SCENE_* in docs/settings.md. |
+| `DIYKEY_SCENE_MEMORY` | `1` | all | Learn per camera what is always in the picture and leave it out of tags and summaries (needs CLIP, and re-ID for people). Thresholds: DIYKEY_SCENE_* in docs/reference/settings.md. |
 
 ## Find Anything (CLIP)
 
@@ -182,13 +182,13 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 |---|---|---|---|
 | `DIYKEY_LPR_THRESH` **console** | `0.5` | all | Plate-detector score floor. |
 | `DIYKEY_LPR_MIN_PX` **console** | `60` | all | Narrowest plate read, in px. |
-| `DIYKEY_LPR_OCR_MODEL` **console** | `cct-s-v2-global-model` | all | A fast-plate-ocr model name or a local model folder (docs/models.md). |
+| `DIYKEY_LPR_OCR_MODEL` **console** | `cct-s-v2-global-model` | all | A fast-plate-ocr model name or a local model folder (docs/reference/models.md). |
 | `DIYKEY_LPR_DETECTOR_MODEL` **console** | `yolo-v9-t-384-license-plate-end2end` | all |  |
 | `DIYKEY_LPR_OCR_MIN` **console** | `0.4` | all | A plate is dropped when its least certain character reads under this. |
 
 ## AI Summary and Deep Understanding
 
-*Docker:* No VLM in the image: with DIYKEY_VLM=off the AI Summary is hidden rather than advertised. compose.vlm.yaml adds one (docs/docker.md).
+*Docker:* No VLM in the image: with DIYKEY_VLM=off the AI Summary is hidden rather than advertised. compose.vlm.yaml adds one (docs/how-to/docker.md).
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
@@ -208,7 +208,7 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 
 ## Deep Analysis search
 
-Folders from tools/fetch/fetch-session-search.sh; PostgreSQL also needs search extensions (docs/models.md).
+Folders from tools/fetch/fetch-session-search.sh; PostgreSQL also needs search extensions (docs/reference/models.md).
 
 *Docker:* On with compose.session-search.yaml, which sets the two model folders.
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Colours, fonts and corners follow the shared design guide (docs/design.md):
+/* Colours, fonts and corners follow the shared design guide (docs/explanation/design.md):
    Geist in light mode, Paper (Flexoki) in dark. Components use these tokens only. */
 @font-face{font-family:"Geist";font-weight:400 700;font-display:swap;src:url("fonts/Geist.woff2") format("woff2")}
 @font-face{font-family:"Geist Mono";font-weight:400 600;font-display:swap;src:url("fonts/GeistMono.woff2") format("woff2")}

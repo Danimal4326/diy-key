@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Speech to text on the host's Intel GPU: OpenVINO Model Server with OpenVINO's export of Whisper
-# large-v3-turbo, over compose.yaml (and compose.vlm.yaml, if used). docs/docker.md, "Speech to
+# large-v3-turbo, over compose.yaml (and compose.vlm.yaml, if used). docs/how-to/docker.md, "Speech to
 # text":
 #
 #   ../../tools/fetch/fetch-stt.sh

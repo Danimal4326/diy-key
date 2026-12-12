@@ -3,11 +3,11 @@
 # DIY-Key for a Linux x86-64 host. Build from the repository root:
 #   docker build -f deploy/docker/Dockerfile -t diy-key .
 # --build-arg ACCEL=openvino adds Intel's GPU runtime and OpenVINO (DIYKEY_ACCEL=openvino).
-# --build-arg WITH_CLIP=0, WITH_FACE_ENHANCE=1, WITH_RAM_PLUS=1, WITH_PACKAGE=1: docs/docker.md,
+# --build-arg WITH_CLIP=0, WITH_FACE_ENHANCE=1, WITH_RAM_PLUS=1, WITH_PACKAGE=1: docs/how-to/docker.md,
 # "Models in the image".
 #
 # Protect's ram_tags.csv is Ubiquiti's, so it is never in the image: mount it under /models and
-# set DIYKEY_RAM_TAGS (see docs/docker.md).
+# set DIYKEY_RAM_TAGS (see docs/how-to/docker.md).
 
 ARG ACCEL=cpu
 ARG WITH_CLIP=1
@@ -85,7 +85,7 @@ RUN python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyp
     && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt
 
 # Plate models fetched at build time, so plate tasks never download them. Names only: a local
-# OCR model is set at run time (DIYKEY_LPR_OCR_MODEL, docs/models.md).
+# OCR model is set at run time (DIYKEY_LPR_OCR_MODEL, docs/reference/models.md).
 ARG LPR_OCR_MODEL=cct-s-v2-global-model
 ARG LPR_DETECTOR_MODEL=yolo-v9-t-384-license-plate-end2end
 ENV DIYKEY_LPR_OCR_MODEL=${LPR_OCR_MODEL} DIYKEY_LPR_DETECTOR_MODEL=${LPR_DETECTOR_MODEL}

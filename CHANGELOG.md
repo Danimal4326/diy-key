@@ -4,7 +4,7 @@
 ## 2.0.0 (not released yet)
 
 The repository is reorganised by what the code is for, and support narrows to Protect 7.4. The
-key keeps its identity; [docs/upgrade-v2.md](docs/upgrade-v2.md) lists what existing setups need
+key keeps its identity; [docs/how-to/upgrade-v2.md](docs/how-to/upgrade-v2.md) lists what existing setups need
 to do.
 
 ### Changed
@@ -28,7 +28,7 @@ to do.
   key's first start, moves an older folder whole, and leaves the old one untouched if the move
   fails. `refresh` keeps the interpreter the unit was created with.
 - Every setting is described once, in `diykey/core/env_reference.py`. The three
-  `diykey.env.example` files and `docs/settings.md` are generated from it, and a test checks the
+  `diykey.env.example` files and `docs/reference/settings.md` are generated from it, and a test checks the
   code reads no setting it lacks.
 - The orchestrator settings are `DIYKEY_ORCHESTRATOR_*`; the old `DIY_ORCHESTRATOR_*` names still
   work.
@@ -44,16 +44,16 @@ to do.
 
 ### Added
 
-- `docs/spec.md`: the project specification.
+- `docs/reference/spec.md`: the project specification.
 - `CONTRIBUTING.md`: how to propose a change and what a pull request needs.
 - A new README: what diy-key is and why you'd want it, how it fits into Protect, quick starts
   for Docker, Linux and macOS, and a tour of the web console. Each runtime guide opens with the
   same quick start.
 - Issue and pull request templates, and `.gitattributes`. `SECURITY.md` says how to report a
   vulnerability privately.
-- `docs/settings.md`, `docs/orchestrator.md`, `docs/upgrade-v2.md`, `deploy/linux/diykey.env.example`.
+- `docs/reference/settings.md`, `docs/how-to/orchestrator.md`, `docs/how-to/upgrade-v2.md`, `deploy/linux/diykey.env.example`.
 - `python -m diykey` starts the key, as `diykey/run_all.py` does.
-- `tools/check_imports.py` checks the import rules in `docs/spec.md`.
+- `tools/check_imports.py` checks the import rules in `docs/reference/spec.md`.
 
 ### Removed
 

@@ -3,7 +3,7 @@
 
 Thanks for helping. This page says how to propose a change and what a pull request needs before
 it can be merged. The project's layout, import rules and conventions are in
-[docs/spec.md](docs/spec.md); read sections 2 and 9 before your first change.
+[docs/reference/spec.md](docs/reference/spec.md); read sections 2 and 9 before your first change.
 
 DIY-Key is an interoperability project. Every change must keep it that way: it speaks Protect's
 wire protocol and never ships or modifies Ubiquiti code.
@@ -62,10 +62,10 @@ wire protocol and never ships or modifies Ubiquiti code.
   `diykey/targets/` and `deploy/`. If yours is the first test of a release on a runtime,
   change its README badge from pending to tested.
 - **Layout and imports.** Absolute imports, and each package imports only the ones below it
-  ([docs/spec.md, Import rules](docs/spec.md#import-rules)). Loggers are `diykey.<part>`.
+  ([docs/reference/spec.md, Import rules](docs/reference/spec.md#import-rules)). Loggers are `diykey.<part>`.
 - **Settings.** A new setting goes in `diykey/core/env_reference.py` (and `env_schema.py` when the
   web console edits it); then run `python3 tools/gen_env_examples.py`. A test fails until both
-  are done. Never list settings by hand in the docs; link to [docs/settings.md](docs/settings.md).
+  are done. Never list settings by hand in the docs; link to [docs/reference/settings.md](docs/reference/settings.md).
 - **Licence header.** Every new file starts with `SPDX-License-Identifier: AGPL-3.0-or-later` in
   its comment syntax.
 - **Comments say why, briefly.** Keep a comment only if someone would likely break the code

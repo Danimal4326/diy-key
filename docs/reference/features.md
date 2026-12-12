@@ -7,8 +7,8 @@ Written for Protect 7.4.114.
 Each feature needs two things:
 
 - **On the key**: the setting and model. The settings are listed in [settings.md](settings.md),
-  how to set them per runtime in [docker.md](docker.md), [linux.md](linux.md) and
-  [macos.md](macos.md), and the models are in [models.md](models.md). A feature the key is not set up for is not offered to Protect, so its
+  how to set them per runtime in [docker.md](../how-to/docker.md), [linux.md](../how-to/linux.md) and
+  [macos.md](../how-to/macos.md), and the models are in [models.md](models.md). A feature the key is not set up for is not offered to Protect, so its
   option stays greyed out. Face recognition, licence plates and Face Enhance are the exception:
   like a real AI Key, the key offers them unless set to `0`, and without their model their
   tasks fail.
@@ -93,7 +93,7 @@ press it.
 
 - **Key:** GFPGAN (`DIYKEY_FACE_ENHANCE_MODEL`) and the face detector from
   `DIYKEY_FACE_MODELS`, which lines the face up first. Mind GFPGAN's non-commercial licence
-  terms ([docker.md](docker.md#models-in-the-image)).
+  terms ([docker.md](../how-to/docker.md#models-in-the-image)).
 - **Protect:** Face Enhance must be set to **all cameras**. See the known issue
   [Enhance does nothing](#enhance-does-nothing).
 - The enhanced face comes back at twice the size of Protect's crop
@@ -126,7 +126,7 @@ A written summary of what happens in an event.
 - **Protect:** turn on AI Summary for the cameras.
 - **On-demand summary:** the button that asks for a summary appears only on events that don't
   have one yet.
-- Setting it up: [docker.md](docker.md#ai-summary-vlm), or `DIYKEY_VLM` on Linux and macOS.
+- Setting it up: [docker.md](../how-to/docker.md#ai-summary-vlm), or `DIYKEY_VLM` on Linux and macOS.
 - To free the model's memory when it isn't used, set `DIYKEY_IDLE_UNLOAD_MIN` (minutes); it
   loads again in seconds when the next event comes in. This applies to a model the key runs
   itself (`mlx`, `transformers`), not to a VLM server.
@@ -153,7 +153,7 @@ colour, vehicle type or species.
   needs more than 14 s.
 - **Works when:** the key's log shows `describe … POST … -> 200` for each session, and with
   attributes, `describe attributes (person): […]`.
-- Setting it up: [docker.md](docker.md#deep-understanding); on Linux and macOS, the same
+- Setting it up: [docker.md](../how-to/docker.md#deep-understanding); on Linux and macOS, the same
   settings in the instance's `diykey.env`.
 
 ## Deep Analysis search
@@ -165,7 +165,7 @@ Search sessions by what their descriptions say ("a man walking a dog at night").
   only logs a warning.
 - Only sessions described after it is on can be found.
 - **Works when:** the key's log shows `NL_PARSE … -> e5 embed 384` for each search.
-- Setting it up: [docker.md](docker.md#deep-analysis-search), or [linux.md](linux.md) for a
+- Setting it up: [docker.md](../how-to/docker.md#deep-analysis-search), or [linux.md](../how-to/linux.md) for a
   Debian/Ubuntu host. Not supported on macOS yet: the PostgreSQL extensions have no macOS
   builds.
 
@@ -177,7 +177,7 @@ Captions of what people say near a camera.
   the text is stored on the console. List the cameras the key may transcribe in
   `DIYKEY_STT_CAMERAS`. The key refuses any other camera before fetching its audio.
 - **Protect:** turn on speech to text for the same cameras.
-- Setting it up: [docker.md](docker.md#speech-to-text).
+- Setting it up: [docker.md](../how-to/docker.md#speech-to-text).
 
 ## Known issues
 

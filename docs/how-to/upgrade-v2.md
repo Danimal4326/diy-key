@@ -3,7 +3,7 @@
 
 Version 2.0 reorganises the repository and works with Protect 7.4 only. The key keeps its
 identity, so Protect sees no change, but some files, commands and settings moved. What changed in
-full: [CHANGELOG.md](../CHANGELOG.md).
+full: [CHANGELOG.md](../../CHANGELOG.md).
 
 ## Before you start
 
@@ -31,7 +31,7 @@ Stage Verification and no longer sends the flags 7.3 reads, so on 7.3 those feat
    `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`, `DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY`,
    `DIYKEY_STT_CAMERAS`). Change those on the key's own web console.
 
-Every setting is described in [settings.md](settings.md), and each runtime has an example
+Every setting is described in [settings.md](../reference/settings.md), and each runtime has an example
 `diykey.env` under `deploy/`.
 
 ## Docker
@@ -97,7 +97,7 @@ Instance folders (`~/.diy-key/<instance>/`) don't move.
 ## Developers
 
 - Code imports the package: `from diykey.ai import clip_embed`. The module map is in
-  [spec.md](spec.md).
+  [spec.md](../reference/spec.md).
 - Tests: `python -m unittest discover -s diykey/tests -t .` from the repository root, or
   `docker build -f deploy/docker/Dockerfile --target test .`.
 - Parts run as modules: `python -m diykey.webui.server`, `python -m diykey.protocol.ucp4.client`.

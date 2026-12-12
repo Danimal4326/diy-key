@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The import rules in docs/spec.md hold for the code (tools/check_imports.py)."""
+"""The import rules in docs/reference/spec.md hold for the code (tools/check_imports.py)."""
 import importlib.util
 import os
 import tempfile

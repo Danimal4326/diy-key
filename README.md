@@ -12,9 +12,9 @@
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later"></a>
 <img src="https://img.shields.io/badge/UniFi%20Protect-7.4.114-0559c9" alt="Works with UniFi Protect 7.4.114">
-<a href="docs/docker.md"><img src="https://img.shields.io/badge/Docker-tested-2ea44f?logo=docker&logoColor=white" alt="Docker: tested"></a>
-<a href="docs/linux.md"><img src="https://img.shields.io/badge/Linux-pending-dfb317?logo=linux&logoColor=white" alt="Linux with systemd: 2.0 test pending"></a>
-<a href="docs/macos.md"><img src="https://img.shields.io/badge/macOS-pending-dfb317?logo=apple&logoColor=white" alt="macOS: 2.0 test pending"></a>
+<a href="docs/how-to/docker.md"><img src="https://img.shields.io/badge/Docker-tested-2ea44f?logo=docker&logoColor=white" alt="Docker: tested"></a>
+<a href="docs/how-to/linux.md"><img src="https://img.shields.io/badge/Linux-pending-dfb317?logo=linux&logoColor=white" alt="Linux with systemd: 2.0 test pending"></a>
+<a href="docs/how-to/macos.md"><img src="https://img.shields.io/badge/macOS-pending-dfb317?logo=apple&logoColor=white" alt="macOS: 2.0 test pending"></a>
 
 </div>
 
@@ -68,7 +68,7 @@ docker compose logs -f diykey             # "WSS CONNECTED" once Protect has ado
 ```
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
-licence plates, AI Summary, speech to text. [docs/features.md](docs/features.md) says where for
+licence plates, AI Summary, speech to text. [docs/reference/features.md](docs/reference/features.md) says where for
 each one.
 
 **Out of the box** the image does object tags, Find Anything, faces, licence plates, person re-ID
@@ -76,11 +76,11 @@ and retroactive processing. AI Summary, Deep Understanding, speech to text, Face
 detection, Deep Analysis search and RAM++ tags each need a model or a server added first.
 
 This host can't reach the key's address itself (a macvlan limit); the console and other machines
-on the LAN can. The [Docker guide](docs/docker.md) covers the Intel GPU and NPU, AI Summary,
+on the LAN can. The [Docker guide](docs/how-to/docker.md) covers the Intel GPU and NPU, AI Summary,
 speech to text and the optional models.
 
-Not using Docker? Quick starts for [Linux with systemd](docs/linux.md#quick-start) and
-[macOS](docs/macos.md#quick-start).
+Not using Docker? Quick starts for [Linux with systemd](docs/how-to/linux.md#quick-start) and
+[macOS](docs/how-to/macos.md#quick-start).
 
 ## At a glance
 
@@ -139,7 +139,7 @@ Protect sends the work as events happen, and the key sends the results straight 
 speaks the vendor wire protocol only: UDP discovery, HTTPS adoption, the mTLS `ucp4` WebSocket,
 the nl-search socket, AI task dispatch and result callbacks. It is an AI Key, not a camera: it
 never pulls video by itself. Search rows go into the key's own PostgreSQL, which Protect queries.
-The full protocol and directory rules are in [docs/spec.md](docs/spec.md).
+The full protocol and directory rules are in [docs/reference/spec.md](docs/reference/spec.md).
 
 ## Features
 
@@ -157,15 +157,15 @@ The full protocol and directory rules are in [docs/spec.md](docs/spec.md).
 | | **Speech to text** | Captions of what people say, on the cameras you list |
 | | **Retroactive processing** | Older recordings get tags too, once the key is adopted |
 
-How to turn each one on, and its known issues: [docs/features.md](docs/features.md).
+How to turn each one on, and its known issues: [docs/reference/features.md](docs/reference/features.md).
 
 ## Requirements
 
 | Runtime | Hardware | Guide |
 |---|---|---|
-| Docker | Linux x86-64, optionally with an Intel GPU or NPU | [docs/docker.md](docs/docker.md) |
-| Linux with systemd | Orange Pi 5 Plus (RK3588) or any Linux host | [docs/linux.md](docs/linux.md) |
-| macOS with launchd | Apple Silicon | [docs/macos.md](docs/macos.md) |
+| Docker | Linux x86-64, optionally with an Intel GPU or NPU | [docs/how-to/docker.md](docs/how-to/docker.md) |
+| Linux with systemd | Orange Pi 5 Plus (RK3588) or any Linux host | [docs/how-to/linux.md](docs/how-to/linux.md) |
+| macOS with launchd | Apple Silicon | [docs/how-to/macos.md](docs/how-to/macos.md) |
 
 With every model loaded the key itself uses about 6.4 GB of RAM, 3.7 GB of it for RAM++ tags
 (Docker with OpenVINO); features you leave off use none. A self-hosted summary model or speech
@@ -174,10 +174,10 @@ server runs separately and needs its own; summaries from a cloud service need no
 Works with UniFi Protect 7.4.114. Protect 7.3 is no longer supported: it needs Second Stage
 Verification and feature flags that 7.4 removed, so run the `v1` branch for a 7.3 console.
 
-Models, and how to get or export them: [docs/models.md](docs/models.md).
+Models, and how to get or export them: [docs/reference/models.md](docs/reference/models.md).
 
 Upgrading from a version before 2.0 (files moved, settings renamed, state moved out of the
-checkout): [docs/upgrade-v2.md](docs/upgrade-v2.md).
+checkout): [docs/how-to/upgrade-v2.md](docs/how-to/upgrade-v2.md).
 
 ## Repository layout
 
@@ -199,8 +199,8 @@ tools/                 model export, model downloads, the settings docs generato
 docs/                  guides; start at docs/README.md
 ```
 
-The project specification, with the rule for each directory: [docs/spec.md](docs/spec.md). The
-web console's design rules: [docs/design.md](docs/design.md). Open work: [BACKLOG.md](BACKLOG.md).
+The project specification, with the rule for each directory: [docs/reference/spec.md](docs/reference/spec.md). The
+web console's design rules: [docs/explanation/design.md](docs/explanation/design.md). Open work: [BACKLOG.md](BACKLOG.md).
 The docs index is [docs/README.md](docs/README.md).
 
 ## Install / Usage
@@ -208,18 +208,18 @@ The docs index is [docs/README.md](docs/README.md).
 The Docker quick start above is the shortest path. The runtime guides cover installation,
 service setup and upgrades:
 
-- [Docker](docs/docker.md)
-- [Linux with systemd](docs/linux.md)
-- [macOS with launchd](docs/macos.md)
-- [Upgrading to 2.0](docs/upgrade-v2.md)
+- [Docker](docs/how-to/docker.md)
+- [Linux with systemd](docs/how-to/linux.md)
+- [macOS with launchd](docs/how-to/macos.md)
+- [Upgrading to 2.0](docs/how-to/upgrade-v2.md)
 
-The local web console is described in [docs/webui.md](docs/webui.md). A key can report to a
-diy-orchestrator and take its commands: [docs/orchestrator.md](docs/orchestrator.md).
+The local web console is described in [docs/how-to/webui.md](docs/how-to/webui.md). A key can report to a
+diy-orchestrator and take its commands: [docs/how-to/orchestrator.md](docs/how-to/orchestrator.md).
 
 ## Configuration
 
 Each runtime reads a `diykey.env`; its example under [`deploy/`](deploy/) lists every setting,
-and [docs/settings.md](docs/settings.md) describes them. The identity defaults live in
+and [docs/reference/settings.md](docs/reference/settings.md) describes them. The identity defaults live in
 `diykey/diykey.cfg`. A `DIYKEY_*` variable overrides the file, and a command-line flag overrides
 both. The web console changes the common ones for you.
 
@@ -249,7 +249,7 @@ pull request.
 - AI Summary, Deep Understanding, speech to text, Face Enhance, package detection, Deep Analysis
   search and RAM++ tags need their model or server configured first.
 - No Ubiquiti firmware or binaries are included; the key implements the public protocol only.
-- Open work is tracked in [BACKLOG.md](BACKLOG.md) and [docs/future-backlog.md](docs/future-backlog.md).
+- Open work is tracked in [BACKLOG.md](BACKLOG.md) and [docs/explanation/future-backlog.md](docs/explanation/future-backlog.md).
 
 ## Contributing
 

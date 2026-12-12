@@ -2,7 +2,7 @@
 #
 # The key's PostgreSQL with what Protect needs for Deep Analysis session search, over the same
 # pgvector image compose.yaml runs (so an existing database volume carries over). Built by
-# compose.session-search.yaml; docs/docker.md, "Deep Analysis search".
+# compose.session-search.yaml; docs/how-to/docker.md, "Deep Analysis search".
 #
 # When Protect connects it provisions these itself (ensureHybridSearchObjects, Protect 7.3.74):
 #   vchord_bm25 + pg_tokenizer  a BM25 column on the session table, tokenized with the e5

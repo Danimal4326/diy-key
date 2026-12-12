@@ -24,7 +24,7 @@ format is refused at load time, with a warning in the log, and that feature stay
 Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_CLIP_DEVICE`,
 `DIYKEY_REID_DEVICE`, `DIYKEY_FACE_ENHANCE_PROVIDER`, `DIYKEY_PACKAGE_DEVICE`, `DIYKEY_E5_DEVICE`,
 `DIYKEY_RERANK_DEVICE`) is described in [settings.md](settings.md), and for Docker in
-[docker.md](docker.md#models-in-the-image).
+[docker.md](../how-to/docker.md#models-in-the-image).
 
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for
@@ -47,8 +47,8 @@ downloads.
 
 | Exporter | Output | Download | Memory |
 |---|---|---|---|
-| `export_osnet.py` | 9.5 MB | 17 MB | — |
-| `export_yolov9.py` | 28 MB | weights and a git checkout | — |
+| `export_osnet.py` | 9.5 MB | 17 MB | - |
+| `export_yolov9.py` | 28 MB | weights and a git checkout | - |
 | `export_gfpgan.py` | 342 MB | 349 MB | about 3 GB |
 | `export_owlv2.py` | 343 MB | 0.6 GB | about 4 GB |
 | `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
@@ -71,7 +71,7 @@ It uses at most 8 CPUs; on a host with fewer, set `DIYKEY_CONVERT_CPUS` in `.env
 more CPUs than the host has). Stopping it during a job marks the job failed; Retry runs it again.
 
 **macOS and Linux.** Run the converter from a checkout, in the export venv from
-[tools/model_export/README.md](../tools/model_export/README.md#setup), with the console's
+[tools/model_export/README.md](../../tools/model_export/README.md#setup), with the console's
 jobs folder (`<state-dir>/convert-jobs`, or `DIYKEY_CONVERT_JOBS`) and model library
 (`<state-dir>/models`, or `DIYKEY_MODEL_LIBRARY`). The waiting job's card shows the command with
 this instance's paths. On macOS:
@@ -118,7 +118,7 @@ model, put it in the folder mounted at `/models` and set
 ## Deep Analysis search
 
 Deep Analysis search needs both models and a PostgreSQL with search extensions; how to set it
-all up in Docker is in [docker.md](docker.md#deep-analysis-search). Each model is a folder with
+all up in Docker is in [docker.md](../how-to/docker.md#deep-analysis-search). Each model is a folder with
 one `.onnx` (at the top or under `onnx/`) and the publisher's `tokenizer.json`, which is what
 `tools/fetch/fetch-session-search.sh` downloads (pinned revision, sha256-checked). Both run on
 onnxruntime on the CPU, which needs no setup; `DIYKEY_E5_DEVICE` / `DIYKEY_RERANK_DEVICE` set to

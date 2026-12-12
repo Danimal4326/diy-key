@@ -27,7 +27,7 @@ allocator keeps the FP32 pages). On an M1 Pro after 16 frames: +1,088 MB vs +2,8
 44 camera crops x 15 queries moved cosine by <= 0.0009, i.e. <= 0.28
 points of Protect's (cos-0.08)/0.32 similarity, no result crossed 50 %, every top-3 the same.
 FP32-stored image vectors still match FP16 queries (<= 0.04 points), so no re-index is needed.
-docs/notes/memory-speed-2026-11.md.
+docs/explanation/notes/memory-speed-2026-11.md.
 """
 import logging
 import os

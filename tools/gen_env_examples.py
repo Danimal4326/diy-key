@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Write the three diykey.env examples and docs/settings.md from diykey/core/env_reference.py.
+"""Write the three diykey.env examples and docs/reference/settings.md from diykey/core/env_reference.py.
 
 Run it after changing a setting there: python3 tools/gen_env_examples.py
 --check only reports which files are out of date (the test suite runs it that way).
@@ -33,7 +33,7 @@ OUTPUTS = {
     ref.LINUX: "deploy/linux/diykey.env.example",
     ref.MACOS: "deploy/macos/diykey.env.example",
 }
-SETTINGS_MD = "docs/settings.md"
+SETTINGS_MD = "docs/reference/settings.md"
 WIDTH = 100
 
 
