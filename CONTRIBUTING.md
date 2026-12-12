@@ -47,8 +47,8 @@ wire protocol and never ships or modifies Ubiquiti code.
 
 ## The change itself
 
-- **Tests.** Run them from the repository root before you push. There is no CI yet, so this is
-  the check:
+- **Tests.** Run them from the repository root before you push. CI runs the unit suite on every
+  push and pull request; run the Docker target too when dependencies or the image change:
 
   ```bash
   venv/bin/python -m unittest discover -s diykey/tests -t .
