@@ -1,323 +1,299 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-# diy-key: a UniFi Protect AI Key emulator on an Orange Pi
-
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+  <img src="docs/images/banner-light.svg" width="860" alt="diy-key: a self-hosted AI Key">
+</picture>
+
+### Self-hosted AI for UniFi Protect, on a computer you already own.
+
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later"></a>
+<img src="https://img.shields.io/badge/UniFi%20Protect-7.4.114-0559c9" alt="Works with UniFi Protect 7.4.114">
+<a href="docs/docker.md"><img src="https://img.shields.io/badge/Docker-tested-2ea44f?logo=docker&logoColor=white" alt="Docker: tested"></a>
+<a href="docs/linux.md"><img src="https://img.shields.io/badge/Linux-pending-dfb317?logo=linux&logoColor=white" alt="Linux with systemd: 2.0 test pending"></a>
+<a href="docs/macos.md"><img src="https://img.shields.io/badge/macOS-pending-dfb317?logo=apple&logoColor=white" alt="macOS: 2.0 test pending"></a>
 
-**A reverse-engineering / interoperability proof of concept that makes a stock
-Orange Pi 5 Plus present itself to a real UniFi Protect console as genuine AI Key
-hardware (device class `aiprocessors`, type `UP-AI-KEY`, sysid `0xa5f0`).**
+**diy-key is a self-hosted AI Key for UniFi Protect.** It turns a Linux PC, a mini PC, an
+Orange Pi or a Mac into an AI Key that Protect adopts like the real thing and hands the AI work:
+search your footage in plain words, recognise faces and licence plates, and get a sentence about
+every event. The models run on your hardware, and your footage stays home.
 
-**It speaks the vendor wire protocol only (UDP discovery, HTTPS adoption, the
-mTLS `ucp4` WebSocket, on-demand AI task dispatch and result callbacks), with no
-firmware modification, no controller database writes, and no Ubiquiti code or
-binaries.**
+<table>
+<tr>
+<td align="center" width="280">🏠<br><b>100% self-hosted</b><br>Every model runs on your hardware</td>
+<td align="center" width="280">🔌<br><b>Seamless in Protect</b><br>Adopt it with one click</td>
+<td align="center" width="280">☁️<br><b>Cloud only if you want it</b><br>Summaries self-hosted, cloud or off</td>
+</tr>
+</table>
+
+[Quick start](#quick-start-with-docker) · [Features](docs/features.md) · [Web console](docs/webui.md) · [Models](docs/models.md) · [Settings](docs/settings.md)
 
 </div>
 
+> [!NOTE]
+> Not affiliated with, endorsed by, or connected to Ubiquiti Inc. "UniFi", "UniFi Protect",
+> "AI Key" and "AI Port" are trademarks of Ubiquiti Inc. No Ubiquiti firmware or binaries are
+> distributed here. Built with AI assistance under human review. See [Legal](#legal).
+
+## Why you'd want it
+
+On many consoles, Protect's smartest features only switch on with an AI Key attached: Find
+Anything, face and plate recognition, AI summaries, captions. diy-key is that AI Key, self-hosted
+on hardware you have.
+
+- 🏠 **Self-hosted.** Runs on the mini PC, home server or Mac you already have. Every model runs
+  there, and your footage stays on your network.
+- 🧠 **Your choice of models.** Swap the model behind any feature and run it on the CPU, GPU or
+  NPU you have.
+- ☁️ **Cloud only if you want it.** AI Summary and Deep Understanding can use Claude, ChatGPT or
+  any OpenAI-compatible service, for the cameras you pick, instead of a summary model you host
+  yourself. That takes the heaviest job off your machine, so a modest PC is enough. Or leave
+  summaries off: tags, search, faces and plates work without either. Nothing is sent until you
+  connect a service.
+- 🖥️ **See what it's doing.** Its own web console shows every task, what isn't working and why,
+  and changes settings with a click.
+- 🔓 **Open source.** AGPL, and interoperability only: no firmware changes, no writes to the
+  console's database, no Ubiquiti code.
+
+## Seamless in Protect
+
+```mermaid
+flowchart LR
+    cams["📷 Your cameras"] --> protect["UniFi Protect<br/>console"]
+    protect -- "events, clips,<br/>Find Anything" --> key["🔑 diy-key<br/>on your PC or Mac"]
+    key -- "tags, faces, plates,<br/>summaries, captions" --> protect
+    protect --> app["📱 Protect app"]
+    key -- "self-hosted,<br/>cloud or off" --> vlm["📝 AI Summary<br/>🧠 Deep Understanding"]
+    classDef diy fill:#13233d,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    class key diy
+```
+
+Nothing new to learn for everyday use. Protect adopts diy-key like any UniFi device, with one
+click on **Adopt**, and its results appear where Protect always puts them, wherever you use
+Protect:
+
+- Type **"white van at night"**, **"person with an umbrella"** or **"dog in the garden"** into
+  Find Anything, or search with a photo.
+- Open an event and its summary is already there, like *"A courier leaves a parcel by the front
+  door and walks back to the van."*
+- Tap a person in a recording to find them on your other cameras.
+- Name a face once, and Protect knows who it is from then on.
+- See the plate of the car that drove past, and captions of what was said at the door.
+
+Nothing to set up between them: Protect sends the work as events happen, and the key sends the
+results straight back.
+
+## Your own AI Key console
+
+Protect shows the results; the key's web console shows the machine behind them. Turn each
+feature on or off, pick its model and the chip it runs on, watch tasks as they happen, and see
+what needs attention. Guide: [docs/webui.md](docs/webui.md).
+
+<p align="center">
+<img src="docs/images/web-console-tour.gif" width="860" alt="A tour of the key's web console: the Overview, the Features page with a model menu and a feature moved to the GPU, and the Activity feed">
+</p>
+
+## What you get
+
+| | Feature | What it does in Protect |
+|---|---|---|
+| 🏷️ | **Object tags** | Tags and a short description on every event: what is in it, colours, the scene |
+| 🔎 | **Find Anything** | Search all your recordings in plain words, or with a picture |
+| 🗂️ | **Deep Analysis search** | Find sessions by what happened in them, best match first |
+| 🙂 | **Faces** | Finds faces and groups them by person; **Enhance** sharpens one when you ask |
+| 🧍 | **Person re-ID** | Tap a person to find them on your other cameras |
+| 🚗 | **Licence plates** | Reads plates, plus the vehicle's colour and type |
+| 📦 | **Package detection** | Spots parcels left at the door |
+| 📝 | **AI Summary** | A sentence about each event, from a model you host or, for the cameras you pick, from Claude, ChatGPT or any OpenAI-compatible service |
+| 🧠 | **Deep Understanding** | Describes whole sessions, with labels like clothing colour, vehicle type or species |
+| 🎙️ | **Speech to text** | Captions of what people say, on the cameras you list |
+| ⏪ | **Retroactive processing** | Older recordings get tags too, once the key is adopted |
+
+How to turn each one on, and its known issues: [docs/features.md](docs/features.md).
+
 > [!WARNING]
-> Proof of concept, not production software. It runs discovery, an HTTPS
-> adoption endpoint and the AI task plumbing, and expects a PostgreSQL instance
-> for AI results. Use it only with hardware and a Protect console you own. It
-> presents a synthetic device identity; do not run it on a network you do not
-> control. See [Disclaimer](#disclaimer).
+> Not production software. It runs a device identity your console trusts, an HTTPS adoption
+> endpoint and the AI work, and it needs its own PostgreSQL for Protect's search results. Use it
+> only with hardware and a Protect console you own, on a network you control. See
+> [Disclaimer](#disclaimer).
 
-> [!NOTE]
-> Not affiliated with, endorsed by, or connected to Ubiquiti Inc. "UniFi",
-> "UniFi Protect", "AI Key" and "AI Port" are trademarks of Ubiquiti Inc. No
-> Ubiquiti firmware or binaries are distributed here. Built with AI assistance
-> under human review. See [Legal](#legal).
+## Where it runs
 
-## Quick start
+| Runtime | Hardware | Guide |
+|---|---|---|
+| Docker | Linux x86-64, optionally with an Intel GPU or NPU | [docs/docker.md](docs/docker.md) |
+| Linux with systemd | Orange Pi 5 Plus (RK3588) or any Linux host | [docs/linux.md](docs/linux.md) |
+| macOS with launchd | Apple Silicon | [docs/macos.md](docs/macos.md) |
+
+With every model loaded the key itself uses about 6.4 GB of RAM, 3.7 GB of it for RAM++ tags
+(Docker with OpenVINO); features you leave off use none. A self-hosted summary model or speech
+server runs separately and needs its own; summaries from a cloud service need none.
+
+Works with UniFi Protect 7.4.114. Protect 7.3 is no longer supported: it needs Second Stage
+Verification and feature flags that 7.4 removed, so run the `v1` branch for a 7.3 console.
+
+Models, and how to get or export them: [docs/models.md](docs/models.md).
+
+Upgrading from a version before 2.0 (files moved, settings renamed, state moved out of the
+checkout): [docs/upgrade-v2.md](docs/upgrade-v2.md).
+
+## Quick start with Docker
+
+You need:
+
+- a UniFi Protect console on 7.4.114 that you own;
+- a Linux x86-64 host with Docker and Compose, **wired** to the console's LAN (the key's own
+  address uses macvlan, which usually doesn't work over Wi-Fi);
+- enough memory for the features you want (see [Where it runs](#where-it-runs)).
+
+Protect finds an AI Key on its own LAN, so the key gets its own address there. Pick a free
+address outside your router's DHCP pool first.
 
 ```bash
-git clone https://github.com/hutchx86/diy-key && cd diy-key
-
-sudo apt-get install -y python3-venv openssl
-python3 -m venv ~/diykey-venv && . ~/diykey-venv/bin/activate
-pip install -r diykey/requirements.txt
-# Optional, only for the features you enable:
-# pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
-# pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
-# pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
-#   (DIYKEY_VLM=openai needs no install: DIYKEY_VLM_URL + DIYKEY_VLM_MODEL name a VLM server)
-
-cd diykey
-sudo ~/diykey-venv/bin/python run_all.py --iface <your-interface>
+git clone https://github.com/hutchx86/diy-key && cd diy-key/deploy/docker
+cp .env.example .env && install -m 600 diykey.env.example diykey.env
+openssl rand -hex 24 > pg_superuser.secret
+uuidgen                                   # the key's device ID, for .env
 ```
 
-Then click **Adopt** on the `AI Key` device in Protect. For a reboot-surviving
-systemd instance with a fixed identity:
+Then set the network and identity in `.env`:
 
 ```bash
-cd diykey
-sudo python3 core/instance_manager.py create main --parent-iface <your-interface>
-journalctl -u diy-key-instance-main -f
+DIYKEY_PARENT_IFACE=eth0                  # this host's network card on the console's LAN (ip -br link)
+DIYKEY_SUBNET=192.0.2.0/24                # that LAN
+DIYKEY_GATEWAY=192.0.2.1                  # its router
+DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the DHCP pool
+DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
+DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_DEVICE_ID=                         # paste the uuidgen output
 ```
 
-PostgreSQL setup (needed for the console to deliver AI results), migration of an
-already-adopted identity, and the component-level detail live in
-[`diykey/README.md`](diykey/README.md) and `implementation.md` in the private
-workspace.
+Start it, then click **Adopt** on the `AI Key` device in Protect:
 
-> [!NOTE]
-> **macOS:** DIY-Key runs on a Mac against Protect 7.3 with real Basic Understanding tags, Second
-> Stage Verification, retroactive processing, Find Anything search (the AI Key's nl-search
-> connection + CLIP ViT-L/14) and a simulated firmware update. Build, configure and run it from
-> [`docs/macos.md`](docs/macos.md); open work is in [`BACKLOG.md`](BACKLOG.md).
+```bash
+docker compose up -d --build
+docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
+```
 
-> [!NOTE]
-> **Linux / Orange Pi:** the AI stages run on the deployed RK3588 runtime. Instance setup, the
-> per-instance `diykey.env` for the detector/CLIP, and the current limits (CPU inference, shared
-> PostgreSQL, no RKNN path yet) are in [`docs/linux.md`](docs/linux.md).
+Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
+licence plates, AI Summary, speech to text. [docs/features.md](docs/features.md) says where for
+each one.
 
-> [!NOTE]
-> **Docker (Linux x86-64):** an image built from this checkout plus a compose file with the
-> AI Key on its own macvlan address and its PostgreSQL + pgvector. Face recognition, licence
-> plates and the COCO detector are in the image (RAM++ optional). See
-> [`docs/docker.md`](docs/docker.md).
+**Out of the box** the image does object tags, Find Anything, faces, licence plates, person re-ID
+and retroactive processing. AI Summary, Deep Understanding, speech to text, Face Enhance, package
+detection, Deep Analysis search and RAM++ tags each need a model or a server added first.
 
-## At a glance
+This host can't reach the key's address itself (a macvlan limit); the console and other machines
+on the LAN can. The [Docker guide](docs/docker.md) covers the Intel GPU and NPU, AI Summary,
+speech to text and the optional models.
 
-|  |  |
-| --- | --- |
-| **What** | Emulates the UniFi Protect AI Key device role |
-| **Hardware** | Orange Pi 5 Plus (RK3588 NPU), verified live; any Linux host for the protocol stack |
-| **Protocol / interface** | UBNT discovery UDP/10001; HTTPS :8080 adopt; mTLS WSS :7442 (`ucp4`); callbacks to console :7444; Postgres :5432; gRPC :50051 (stub) |
-| **Language** | Python 3.11+ |
-| **Status** | Proof of concept: adoption and the live RPC handshake verified against a real UNVR; face pipeline NPU-proven but not yet wired into dispatch |
-| **License** | AGPL-3.0-or-later |
+Not using Docker? Quick starts for [Linux with systemd](docs/linux.md#quick-start) and
+[macOS](docs/macos.md#quick-start).
+
+## Configuration
+
+Each runtime reads a `diykey.env`; its example under [`deploy/`](deploy/) lists every setting,
+and [docs/settings.md](docs/settings.md) describes them. The identity defaults live in
+`diykey/diykey.cfg`. A `DIYKEY_*` variable overrides the file, and a command-line flag
+overrides both. The web console changes the common ones for you.
+
+Once a console has adopted the key, keep its MAC and device ID, and don't regenerate
+`server.crt`/`server.key` without removing the key from Protect first: Protect pins that
+certificate's fingerprint, and a new MAC or device ID is a new AI Key to it.
 
 ## How it works
 
 ```
-Protect console                         DIY-Key (Orange Pi)
+Protect console                          diy-key
       │  UDP/10001 discovery (multicast)      │
-      ├──────────────────────────────────────►│  stage1_discovery/beacon.py
+      ├──────────────────────────────────────►│  protocol/discovery.py
       │  HTTPS :8080 GET /api/info            │
-      │  HTTPS :8080 POST /api/adopt ────────►│  stage1_http/adopt_http.py
+      │  HTTPS :8080 POST /api/adopt ────────►│  protocol/adopt_http.py
       │                                       │    └─ adopt_state.json (0600)
-      │  mTLS WSS :7442 "ucp4" ◄─────────────►│  stage3_wss/ucp4_client.py
-      │    getInfo / metrics / tasks          │    ├─ systemMetrics (RK3588 telemetry)
-      │    recognizeKeyFrames / RequestAI     │    └─ result POSTs back to :7444
-      │  PostgreSQL :5432 ◄───────────────────│  (console-owned schema + pgvector)
+      │  mTLS WSS :7442 "ucp4" ◄─────────────►│  protocol/ucp4/  (actions.py: Protect's RPCs)
+      │    getInfo / metrics / AI tasks       │    └─ ai/handlers/  ──► results to :7444
+      │  WSS :7443 nl-search ◄───────────────►│  protocol/ucp4/nl_search_socket.py
+      │  PostgreSQL :5432 ◄───────────────────│  Protect's own schema + pgvector
 ```
 
-The device is an **AI Key**, not a camera: it never pulls RTSP video. The console
-dispatches work on demand (a clip URL for `recognizeKeyFrames`, or a local
-model-inference request for `RequestAI`), and the device reports results over the
-console's internal API and/or Postgres. Identity is a persistent MAC/device-id
-plus an EC P-256 client certificate whose fingerprint the console pins at
-adoption; the token is single-use.
+Protect sees a device of class `aiprocessors`, type `UP-AI-KEY`, sysid `0xa5f0`. The key speaks
+the vendor wire protocol only: UDP discovery, HTTPS adoption, the mTLS `ucp4` WebSocket, the
+nl-search socket, AI task dispatch and result callbacks.
 
-| Component | Role |
-| --- | --- |
-| `diykey/core/config.py` | One config/identity source (`diykey.cfg` + `DIYKEY_*`), iface/MAC/IP resolution, atomic state |
-| `diykey/core/instance_manager.py` | One systemd unit per emulated device (macvlan or physical), reboot persistence |
-| `diykey/stage1_discovery/beacon.py` | UBNT discovery responder (real TLV set/order) |
-| `diykey/stage1_http/adopt_http.py` | HTTPS control API, adoption persistence, cert generation |
-| `diykey/stage3_wss/ucp4_client.py` | Outbound mTLS `ucp4` client, RPC dispatch, task callbacks |
-| `diykey/stage3_wss/system_stats.py` | RK3588 CPU/GPU/NPU/RAM metrics for `systemMetrics` |
-| `diykey/stage4_modelserver/model_server.py` | `ui-infer-gateway`-shaped inference endpoint on :7788 |
-| `diykey/stage2_grpc/` | Stub `ProtectAPI` gRPC server on :50051 (not yet confirmed dialed) |
-| `diykey/stage5_faceid/` | RKNN face detection + embedding pipeline (NPU-proven, not wired) |
+The key is an AI Key, not a camera: it never pulls video by itself. Protect sends work on
+demand (a clip or image to tag, a picture to describe, audio to transcribe), the key fetches it
+from the console and posts the result back. Search rows go into the key's own PostgreSQL, which
+Protect queries. Identity is a persistent MAC and device ID plus a client certificate whose
+fingerprint the console pins at adoption; the adoption token is used once.
 
-## Features
+## Orchestrator
 
-What each AI feature does in Protect, how to turn it on and the known issues:
-[docs/features.md](docs/features.md).
+A key can report to a diy-orchestrator and take its commands: [docs/orchestrator.md](docs/orchestrator.md).
 
-- Live-verified adoption flow: discovery → flat `/api/adopt` → mTLS `ucp4`.
-- Exact AI-Key RPC set: `getInfo`, `networkStatus`, `changeUserPassword`,
-  `systemMetrics`, `getTaskQueueInfo`, `recognizeKeyFrames`, `RequestAI`; unknown
-  actions are acked and logged for capture.
-- Tokenless reconnect with a pinned cert, single-use adoption tokens, and
-  re-adoption watcher (readopt/unadopt forces a clean session).
-- Real RK3588 telemetry (CPU, GPU, memory, plus NPU for diagnostics), sampled every
-  second and averaged over 30 s/300 s like the firmware, returned as 0-1 fractions
-  in `systemMetrics`.
-- Task plumbing for RAM/reverification results, multipart `ram` upload and the
-  console's `/internal/aiprocessors/*` callbacks.
-- Shared config/state layer, per-instance systemd units, and 1013 unit tests.
-- Wired AI work in `stage3_wss/`: SFace face recognition, fast-alpr plates, GFPGAN
-  enhancement, VLM summaries, OSNet re-ID and per-camera scene memory.
-- Face detection (`RetinaFace_mobile320`) and embedding (`w600k_mbf`) running on
-  the RK3588 NPU; see the limitation below before using the embeddings.
-
-## Requirements
-
-- Orange Pi 5 Plus (RK3588) for the verified path; the protocol stack runs on any
-  Linux host. Root is needed for interface scoping/macvlan (the listeners are on
-  unprivileged ports).
-- Python 3.11+, `python3-venv`, `openssl`.
-- Optional: Rockchip `rknn-toolkit-lite2` + `librknnrt` 2.3.2 for the face
-  pipeline (`diykey/requirements.txt` explains the wheel).
-- PostgreSQL 15 + `pgvector` for the console's AI-results channel.
-
-## Repository layout
-
-```
-.
-├── diykey/                 # source: stages, core, tests, diykey.cfg
-│   ├── core/               # config/state + systemd instance manager
-│   ├── stage1_discovery/   # UDP/10001
-│   ├── stage1_http/        # HTTPS/8080
-│   ├── stage2_grpc/        # ProtectAPI stub + generated bindings
-│   ├── stage3_wss/         # ucp4 client + RK3588 telemetry
-│   ├── stage4_modelserver/ # inference endpoint stub
-│   ├── stage5_faceid/      # RKNN face pipeline
-│   └── tests/              # unittest suite
-├── scripts/                # deploy/SSH helpers
-├── rknn_convert/           # host-side model conversion
-├── CREDITS.md
-└── LICENSE
-```
-
-## Install and usage
-
-The full walkthrough (venv, generated bindings, PostgreSQL/pgvector, the macvlan
-instance, and migrating an already-adopted identity without changing the pinned
-cert) is in [`diykey/README.md`](diykey/README.md). The short version:
+## Development
 
 ```bash
-cd diykey
-sudo python3 run_all.py --iface <iface> --hostname diy-key   # foreground
-sudo python3 core/instance_manager.py list                  # instances + live IPs
+python3 -m venv venv && venv/bin/pip install -e ".[lpr]"    # add clip, vlm, openvino, ... as needed
+venv/bin/python -m unittest discover -s diykey/tests -t .
+docker build -f deploy/docker/Dockerfile --target test .     # the same tests in the image
+python3 tools/gen_env_examples.py                              # after changing a setting
 ```
 
-The adopt token, TLS keypair and per-instance state live under
-`diykey/stage1_http/` for a single instance, or `diykey/instances/<name>/` with the
-manager. The key is mode 0600; never commit the state directory.
+<details>
+<summary>Repository layout</summary>
 
-## Configuration
-
-`diykey/diykey.cfg` holds `[identity]` (MAC, hostname, platform, sysid, firmware,
-device-id), `[network]`, `[console]` and `[logging]`. Every value has a
-`DIYKEY_*` environment override and CLI flags; CLI wins, then env, then the file.
-Do not change `device_id`/MAC once a console has adopted the device, and
-do not regenerate `server.crt`/`server.key` without un-adopting first; the
-console pins the fingerprint.
-
-There is no guid setting: Protect looks up the AI Key's product guid by sysid
-and uses it for the device image. A `guid` line in `diykey.cfg`, `DIYKEY_GUID` or
-`--guid` is ignored. An AI Key that Protect already holds another guid for keeps
-it until you remove the device from Protect and adopt it again.
-## Local web UI
-
-Each instance runs a management console on `http://127.0.0.1:8091` by default.
-Its Activity view shows CPU/GPU/NPU, memory, storage, temperature, the adopted
-console, 24-hour counters, the task feed and stage times. Services shows the key
-core, PostgreSQL and the model endpoints. Modules edits every AI feature and its
-settings; Models shows the configured model per feature and the summary and
-speech endpoints; Settings holds the key-level settings and the orchestrator
-form. Settings are written to `diykey.env`, not to a second file. [`webui.md`](docs/webui.md)
-documents the views and the API.
-
-| Target | Settings file | Apply |
-|---|---|---|
-| Linux systemd | `<state-dir>/diykey.env` | `systemctl restart <unit>` |
-| macOS launchd | `~/.diy-key/<instance>/diykey.env` | touches the instance's `restart` file |
-| Docker | `/config/diykey.env`, mounted from `docker/diykey.env` | `docker compose up -d` |
-
-Saving keeps a `0600` backup, preserves comments and unknown keys, and never
-returns a saved key to the browser. Docker cannot recreate itself without the
-Docker socket, so the console asks you to run `docker compose up -d`.
-
-- `DIYKEY_WEBUI_PORT` sets the port; use a different one per instance.
-- `DIYKEY_WEBUI_BIND` sets the bind address; loopback is the default.
-- `DIYKEY_WEBUI_ALLOW_REMOTE=1` permits a non-loopback bind. There is no TLS;
-  prefer an SSH tunnel to exposing it.
-- `DIYKEY_WEBUI_TOKEN` sets the access token needed to save or clear settings,
-  read logs and restart. Without it the UI creates `<state-dir>/webui-token`
-  (mode `0600`) on first start; enter its contents in the Access token field.
-  Reading status needs no token.
-- `DIYKEY_WEBUI_HOSTS` lists extra host names (comma-separated) the UI answers
-  to. IP addresses and `localhost` always work; any other `Host` header gets
-  421, which blocks DNS-rebinding pages.
-- `DIYKEY_WEBUI=0` disables the process.
-
-The form writes `<state-dir>/orchestrator.json` at mode `0600`. Keys are never
-returned to the browser. A blank key field keeps the current value while the
-endpoint stays the same; changing the endpoint requires the report key (and the
-control key, or ticking Remove) again, so stored keys never go to a new server.
-The reporter reloads the file on its next cycle, so no restart is needed.
-
-## diy-orchestrator
-
-The instance can report to a diy-orchestrator and accept its control commands.
-The reporter is a separate `stage6_orchestrator` child that starts
-automatically and idles until it is configured in the local web UI or with the
-environment variables below.
-
-The web UI's `orchestrator.json` takes precedence over the environment. Use the
-environment when the device is provisioned without a UI, normally
-`diykey/instances/<name>/diykey.env` (mode `0600`), which the generated systemd
-unit loads. The environment is also the fallback after the saved file is
-cleared. `DIYKEY_ORCHESTRATOR=0` disables the reporter child.
-
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `DIY_ORCHESTRATOR_ENDPOINT` | env | Full report URL, `https://orch.example/api/v1/report` |
-| `DIY_ORCHESTRATOR_KEY` | env | Report key, `diyo_<id>_<secret>` |
-| `DIY_ORCHESTRATOR_CONTROL_KEY` | no | Control key; enables the poll loop and `host.reboot` |
-| `DIY_ORCHESTRATOR_INTERVAL` | no | Report period in seconds, default 30 |
-| `DIY_ORCHESTRATOR_CA` | no | CA bundle for a private orchestrator certificate |
-| `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT` | no | Commands URL when it is not the report URL with `/report` → `/commands` |
-
-The report carries host CPU/GPU/memory/temperature/storage, adoption and console
-state, AI mode, and the queue and model state from the ucp4 stage. The ucp4
-client writes `runtime.json` in the instance state directory every 5 seconds;
-the reporter treats a missing or older-than-30-second snapshot as stale. The
-control loop polls every 5 seconds and implements `host.reboot`; it posts the
-success result before scheduling `shutdown -r now`. Seen command IDs are kept in
-`<state-dir>/orchestrator-commands.json`, so a command redelivered after the
-reboot is answered again rather than rebooting a second time; if that file
-cannot be written the reboot is refused. HTTP redirects are never followed, so
-the keys only go to the configured URL. The reporter and web UI are optional
-children: if either exits, `run_all.py` logs it and the device keeps running.
-Keys are never logged.
-
-## Verification
-
-No hardware needed:
-
-```bash
-cd diykey && python3 -m unittest discover -s tests -v   # 1096 tests
+```
+diykey/                the key itself, one Python package
+  run_all.py           starts and supervises every part (python -m diykey.<module>)
+  core/                config, identity, state folders, the settings schema (env_schema.py,
+                       env_reference.py) and what it means for each feature (features.py)
+  protocol/            what Protect sees: discovery, adoption, ucp4, the nl-search socket
+  ai/                  one module per AI job; ai/handlers/ turns Protect's tasks into results
+  host/                the machine: system stats, PostgreSQL, activity log, runtime snapshot
+  library/             the model library the web console manages, and its converter
+  targets/             runtime knowledge: Docker, launchd, systemd, diykey.env, restarts
+  orchestrator/        optional reporting to a diy-orchestrator
+  webui/               the local web console (server.py, *_api.py; page code in js/)
+  tests/               unit tests
+deploy/                what you run or edit for one runtime: docker/, linux/, macos/, postgres/
+tools/                 model export, model downloads, the settings docs generator
+docs/                  guides; docs/spec.md describes the whole project
 ```
 
-Verified live on an Orange Pi 5 Plus against a real UNVR (2026-09-07): discovery,
-adoption, the `ucp4` handshake and RPCs, and `recognizeKeyFrames`/`RequestAI`
-placeholder results accepted (HTTP 200). The protocol facts are documented in the
-private `protocol.md` (§1 discovery, §2 adoption, §3 ucp4, §5 inference contracts,
-§6 Postgres, §7 face recognition, §7.1 face-DB embedding space).
+</details>
 
-Verified on the board since 2026-10-30: systemd instance, adoption, RAM tagging
-and event delivery. Not yet verified: CLIP/Find Anything on the board, the gRPC
-service being dialled by a console, and face results delivered end to end.
+The project specification, with the rule for each directory: [docs/spec.md](docs/spec.md). The
+web console's design rules: [docs/design.md](docs/design.md). Open work: [BACKLOG.md](BACKLOG.md).
+How to propose a change and what a pull request needs: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Known limitations
+## Getting help
 
-- **Face embeddings are the wrong space for Protect.** Protect's face library is
-  128-d SFace; `stage5_faceid/` uses 512-d MobileFaceNet. Detection/alignment are
-  fine; the embeddings cannot be enrolled as-is (`protocol.md` §7.1).
-- RAM tagging and second-stage verification need `DIYKEY_RAM_MODEL`; without it
-  the result is a placeholder. LPR, face recognition, face enhancement and VLM
-  descriptions are implemented but need their models and `DIYKEY_*` switch.
-  Speech-to-text needs a Whisper server (`DIYKEY_STT`, `docs/docker.md`).
-- The gRPC `ProtectAPI` server is a stub; no console has been observed dialling it.
-- Video-frame delivery is unsolved for the AI-Key path (on-demand clip fetch is
-  the likely route; not implemented).
-- Open work is tracked in [`BACKLOG.md`](BACKLOG.md).
+Questions, bugs and ideas: [open an issue](https://github.com/hutchx86/diy-key/issues). Before
+you paste logs, remove your console's name, addresses and any event text (tags, summaries,
+plates). A security problem goes privately instead, as [SECURITY.md](SECURITY.md) describes.
+
+## Security
+
+- Report a vulnerability privately: [SECURITY.md](SECURITY.md).
+- The adopt token and TLS private key are written mode 0600 and are gitignored;
+  keep the state directory out of version control and backups you share.
+- Neither side checks the other's certificate against a CA, as with the real firmware.
+  Protect pins the key's certificate fingerprint at adoption: the security is that pin and
+  the device identity, not a trusted PKI.
+- The emulator accepts the console's adoption POST without authentication, like
+  the real device. Do not expose it to an untrusted network.
+- Protect first connects to the key's PostgreSQL with the real device's default password,
+  then rotates it with `changeUserPassword`, which the key applies to that role. Under Docker
+  only the console's address may connect over TCP, with SSL, and the local superuser's
+  password comes from a secret file.
 
 ## Credits
 
-Shared infrastructure is derived from the sibling **pi-port** project (same
-author, AGPL-3.0-or-later): config/state, instance manager, discovery, adopt HTTP,
-ucp4 framing/reconnect, run_all supervision and the test harness. The exact file
-list and third-party attributions are in [`CREDITS.md`](CREDITS.md). Face models:
-`RetinaFace_mobile320` from `airockchip/rknn_model_zoo`; `w600k_mbf` from
-insightface's `buffalo_sc` pack, converted locally with `rknn-toolkit2`.
+Shared infrastructure is derived from the sibling **pi-port** project (same author,
+AGPL-3.0-or-later): config and state, the instance manager, discovery, adoption, ucp4 framing
+and reconnect, run_all supervision and the test harness. The exact file list and third-party
+attributions are in [`CREDITS.md`](CREDITS.md).
 
 <a id="legal"></a>
 <details>
@@ -329,9 +305,7 @@ affiliated with, endorsed by, sponsored by, or connected to Ubiquiti Inc.
 used here only to describe the hardware this project interoperates with.
 
 No Ubiquiti firmware, binaries, model files or other proprietary code are
-distributed in this repository. The `.proto` files under `diykey/proto/` are
-interface definitions used for interoperability; no vendor implementation is
-included. All trademarks remain the property of their respective owners.
+distributed in this repository. All trademarks remain the property of their respective owners.
 
 This project was built with AI assistance under human review. Treat every claim
 as something to verify on your own hardware.
@@ -353,18 +327,6 @@ impersonate devices on networks you do not own. You are responsible for
 complying with the laws and terms that apply to you.
 
 </details>
-
-## Security
-
-- The adopt token and TLS private key are written mode 0600 and are gitignored;
-  keep the state directory out of version control and backups you share.
-- The console does not validate the device certificate, and the device does not
-  validate the console certificate (matching the real firmware); transport
-  security here is identity pinning, not a trusted PKI.
-- The emulator accepts the console's adoption POST without authentication, like
-  the real device. Do not expose it to an untrusted network.
-- The default PostgreSQL credentials are the console's own defaults and are only
-  suitable for a lab.
 
 ## License
 

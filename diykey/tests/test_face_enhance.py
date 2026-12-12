@@ -3,7 +3,6 @@
 size, and the firmware's return-the-original fallback."""
 import importlib.util
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -11,13 +10,8 @@ from unittest import mock
 import cv2
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-from stage3_wss import face_enhance as fe  # noqa: E402
+from diykey.ai import face_enhance as fe
 
 HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
 
@@ -210,6 +204,11 @@ class FaceEnhanceTest(unittest.TestCase):
             self.assertIs(fe.enhance(src, session=FakeSession()), src)
             self.assertIs(fe.enhance(src, session=FakeSession()), src)
         self.assertIn("no_detector", fe._logged)
+
+    def test_warm_up_fails_without_a_model(self):
+        with mock.patch.dict(os.environ, {fe.ENV_MODEL: "/nonexistent/gfpgan.onnx"}):
+            with self.assertRaisesRegex(RuntimeError, "no usable model"):
+                fe.warm_up()
 
     def test_missing_model_returns_original(self):
         src = _jpeg(64, 64)
@@ -427,7 +426,7 @@ class ProviderChoiceTest(unittest.TestCase):
 
     @unittest.skipUnless(HAS_ORT, "onnxruntime not installed")
     def test_load_caps_threads_and_keeps_providers(self):
-        from core import config
+        from diykey.core import config
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "gfpgan.onnx")
             open(path, "wb").close()

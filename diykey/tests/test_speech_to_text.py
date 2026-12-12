@@ -1,25 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/speech_to_text.py against a fake transcription server."""
+"""Tests for ai/speech_to_text.py against a fake transcription server."""
 import email.parser
 import http.server
 import io
 import json
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
 import wave
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import speech_to_text as stt  # noqa: E402
+from diykey.ai import speech_to_text as stt
 
 
 def _wav(path, samples):
@@ -33,11 +27,18 @@ def _wav(path, samples):
 class _FakeServer(http.server.BaseHTTPRequestHandler):
     requests = []
     auth = []
-    status, reply = 200, b""
+    status, reply, location = 200, b"", ""
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).auth.append(self.headers.get("Authorization"))
+        if self.location and self.path != self.location:
+            type(self).requests.append((self.path, {}))
+            self.send_response(307)
+            self.send_header("Location", self.location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         msg = email.parser.BytesParser().parsebytes(
             b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body)
         fields = {part.get_param("name", header="content-disposition"):
@@ -69,6 +70,7 @@ class TranscribeTest(unittest.TestCase):
 
     def setUp(self):
         _FakeServer.requests, _FakeServer.auth, _FakeServer.status = [], [], 200
+        _FakeServer.location = ""
         _FakeServer.reply = json.dumps({"text": " Hello there. Bye.", "segments": [
             {"text": " Hello there.", "start": 0.0, "end": 1.5},
             {"text": " Bye.", "start": 1.5, "end": 2.25}]}).encode()
@@ -108,6 +110,12 @@ class TranscribeTest(unittest.TestCase):
         _FakeServer.status, _FakeServer.reply = 404, b'{"error": "graph not found"}'
         with self.assertRaisesRegex(RuntimeError, "404"):
             stt.transcribe(self.wav, self._env())
+
+    def test_a_redirect_is_not_followed(self):
+        _FakeServer.location = "/elsewhere"
+        with self.assertRaisesRegex(RuntimeError, "307"):
+            stt.transcribe(self.wav, self._env(DIYKEY_STT_API_KEY="sk-test"))
+        self.assertEqual([path for path, _ in _FakeServer.requests], ["/v3/audio/transcriptions"])
 
     def test_bad_url_raises(self):
         with self.assertRaises(ValueError):

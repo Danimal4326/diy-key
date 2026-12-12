@@ -2,18 +2,12 @@
 # Copyright (C) 2026 hutchx86
 """Unit tests for the diykey.env reader and writer."""
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for _path in (_ROOT, os.path.join(_ROOT, "stage7_webui")):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
 
-import envfile  # noqa: E402
+from diykey.targets import envfile
 
 
 class TestEnvFile(unittest.TestCase):
@@ -108,16 +102,33 @@ class TestEnvFile(unittest.TestCase):
             self.assertIn("DIYKEY_FACE=0", f.read())
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
-    def test_secret_is_masked_in_public_values(self):
-        envfile.write(self.path, {"DIYKEY_STT_API_KEY": "sk-secret"})
-        with mock.patch.dict(os.environ, {"DIYKEY_CLIP": "0"}, clear=False):
-            values, error = envfile.public_values(self.path)
-        self.assertEqual(error, "")
-        self.assertTrue(values["DIYKEY_STT_API_KEY"]["set"])
-        self.assertEqual(values["DIYKEY_STT_API_KEY"]["value"], "")
-        self.assertFalse(values["DIYKEY_CLIP"]["from_file"])
-        self.assertTrue(values["DIYKEY_CLIP"]["from_env"])
-        self.assertEqual(values["DIYKEY_CLIP"]["value"], "0")
+    def test_cleared_keys_return_to_the_image_default(self):
+        image = os.path.join(self.tmp.name, "image.env")
+        with open(image, "w") as f:
+            f.write("DIYKEY_CLIP=0\n")
+        envfile.write(self.path, {"DIYKEY_FACE_MIN_PX": "64", "DIYKEY_CLIP": "1"})
+        created = {"DIYKEY_FACE_MIN_PX": "64", "DIYKEY_CLIP": "1", "DIYKEY_LPR_THRESH": "0.7",
+                   "DIYKEY_BIND_IP": "192.0.2.9"}
+        with mock.patch.object(envfile, "IMAGE_ENV", image):
+            self.assertNotIn("DIYKEY_FACE_MIN_PX",
+                             envfile.container_changes(created, self.path))
+            # The last one is only in the container's environment, not in the file.
+            clear = {k: "" for k in ("DIYKEY_FACE_MIN_PX", "DIYKEY_CLIP", "DIYKEY_LPR_THRESH")}
+            changed, _ = envfile.write(self.path, clear, mark_cleared=True)
+            self.assertEqual(sorted(changed), sorted(clear))
+            self.assertEqual(envfile.write(self.path, clear, mark_cleared=True)[0], [])
+            changes = envfile.container_changes(created, self.path)
+            self.assertEqual({k: changes[k] for k in clear}, {
+                "DIYKEY_FACE_MIN_PX": None, "DIYKEY_CLIP": "0", "DIYKEY_LPR_THRESH": None})
+            envfile.write(self.path, {"DIYKEY_LPR_THRESH": "0.6"}, mark_cleared=True)
+            self.assertEqual(envfile.cleared(self.path), {"DIYKEY_FACE_MIN_PX", "DIYKEY_CLIP"})
+            self.assertEqual(envfile.container_changes(created, self.path)["DIYKEY_LPR_THRESH"],
+                             "0.6")
+
+    def test_container_keeps_settings_the_console_does_not_own(self):
+        with open(self.path, "a") as f:
+            f.write("DIYKEY_BIND_IP=192.0.2.1\n")
+        self.assertNotIn("DIYKEY_BIND_IP", envfile.container_changes({}, self.path))
 
 
 if __name__ == "__main__":

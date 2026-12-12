@@ -22,7 +22,8 @@ PROJECT_DIR = os.path.dirname(PACKAGE_DIR)
 DEFAULT_CONFIG_PATH = os.path.join(PROJECT_DIR, "diykey.cfg")
 # Historical location of adopt_state.json/server.crt/server.key; keeping it as
 # the default preserves an already-adopted device's pinned TLS fingerprint.
-DEFAULT_STATE_DIR = os.path.join(PROJECT_DIR, "stage1_http")
+# Before v2 a standalone key kept its state here; core/state.py moves it out of the checkout.
+LEGACY_STATE_DIR = os.path.join(PROJECT_DIR, "stage1_http")
 
 # Real Ubiquiti OUI; a non-Ubiquiti one makes the controller report "Unknown".
 UBNT_OUI = "FCECDA"
@@ -110,6 +111,32 @@ def get_bool(cfg, key):
     return str(cfg.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+# What turns a DIYKEY_* capability switch off. Blank counts as off for a switch, but as
+# unset for a model path.
+OFF_VALUES = ("", "0", "off", "false", "no")
+_off_logged = set()
+
+
+def switched_off(value):
+    """True when a setting is present and says off (blank included)."""
+    return value is not None and value.strip().lower() in OFF_VALUES
+
+
+def model_path(key, env=None, what="model"):
+    """The expanded path in a model setting, or "" when it is unset, blank or an off value.
+
+    DIYKEY_RAM_MODEL=0 both hides capabilities from Protect and names the model, so a loader
+    must never open "0" as a file; an off value is logged once per key instead."""
+    env = os.environ if env is None else env
+    raw = (env.get(key) or "").strip()
+    if raw.lower() in OFF_VALUES:
+        if raw and key not in _off_logged:
+            _off_logged.add(key)
+            logging.getLogger("diykey.config").info("%s turned off by %s=%s", what, key, raw)
+        return ""
+    return os.path.expanduser(raw)
+
+
 # Secrets that appear in logged payloads/headers: the console's password,
 # adoption tokens and console-session cookies.
 _REDACTIONS = [
@@ -188,10 +215,13 @@ def load_config_and_logging(argv=None):
 
 
 def state_dir_path(state_dir=None):
-    """The directory holding this instance's adopt token and TLS keypair
-    (``--state-dir``, else the historical stage1_http/ path). No side effects:
-    readers must be able to point at a directory that does not exist yet."""
-    return os.path.abspath(state_dir or DEFAULT_STATE_DIR)
+    """The directory holding this instance's adopt token and TLS keypair (``--state-dir``,
+    else the standalone default, core/state.py). No side effects: readers must be able to
+    point at a directory that does not exist yet."""
+    if state_dir:
+        return os.path.abspath(state_dir)
+    from diykey.core import state  # here: state imports this module
+    return os.path.abspath(state.current_default())
 
 
 def resolve_state_dir(state_dir=None):

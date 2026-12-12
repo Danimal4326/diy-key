@@ -12,14 +12,14 @@ from unittest import mock
 import cv2
 import numpy as np
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import ram_tagger  # noqa: E402
-import reid_model  # noqa: E402
-import ucp4_client  # noqa: E402
+from diykey.ai import ram_tagger
+from diykey.ai import reid_model
+from diykey.ai import clip_fetch
+from diykey.ai.handlers import segment
+from diykey.ai.handlers import warmup
+from diykey.protocol.ucp4 import state as ucp4_state
+import requests
 
 ENV = {"DIYKEY_REID_MODEL": "/m.pth"}
 HAS_TORCH = importlib.util.find_spec("torch") is not None
@@ -188,6 +188,12 @@ class OnnxBackendTest(unittest.TestCase):
         self.assertEqual(raw, [2.0] * 512)
         self.assertEqual(len(padded), 1024)
 
+    def test_openvino_npu_gets_no_f32_hint(self):
+        ov, seen = _fake_openvino()
+        self._embed({"DIYKEY_REID_DEVICE": "NPU"}, {"openvino": ov, "onnxruntime": None})
+        self.assertEqual((seen["device"], seen["config"]), ("NPU", {}))
+        self.assertEqual(reid_model.where, "OpenVINO NPU f16")
+
     def test_openvino_cpu_capped_threads(self):
         ov, seen = _fake_openvino()
         self._embed({"DIYKEY_REID_DEVICE": "CPU-OV"}, {"openvino": ov, "onnxruntime": None})
@@ -283,7 +289,7 @@ class SegmentTest(unittest.TestCase):
         tagger = FakeTagger([("person", 0.9, (100, 50, 200, 250)), ("car", 0.9, (0, 0, 9, 9)),
                              ("person", 0.4, (5, 5, 50, 50))])
         with mock.patch.object(reid_model, "embed", return_value=[1.0] * 1024):
-            res = ucp4_client._segment_results(tagger, img)
+            res = segment._segment_results(tagger, img)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["bbox"], [100, 100, 300, 600])
         self.assertEqual(res[0]["objectType"], "person")
@@ -295,11 +301,11 @@ class SegmentTest(unittest.TestCase):
                 "videoUrl": "/internal/aiprocessors/video/export?start=5000&end=15000&format=ubv"}}
         fetch = mock.Mock(return_value=None)
         with mock.patch.dict(os.environ, ENV), \
-                mock.patch.object(ucp4_client, "STATE_DIR", "/tmp/x"), \
-                mock.patch.object(ucp4_client, "_get_tagger", return_value=FakeTagger()), \
-                mock.patch.object(ucp4_client.clip_fetch, "fetch_clip", fetch), \
-                mock.patch.object(ucp4_client.requests, "post", post):
-            ucp4_client._segment_video("192.0.2.5", "fcecdaaabbcc", body)
+                mock.patch.object(ucp4_state, "STATE_DIR", "/tmp/x"), \
+                mock.patch.object(warmup, "_get_tagger", return_value=FakeTagger()), \
+                mock.patch.object(clip_fetch, "fetch_clip", fetch), \
+                mock.patch.object(requests, "post", post):
+            segment._segment_video("192.0.2.5", "fcecdaaabbcc", body)
         url = fetch.call_args[0][0]
         self.assertIn("start=9000&end=11000", url)
         self.assertEqual(post.call_args.kwargs["json"], {"error": "Failed to download video"})

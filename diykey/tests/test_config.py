@@ -5,17 +5,12 @@ import json
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
 
-from core import config  # noqa: E402
+from diykey.core import config
 
 
 class TestNetmask(unittest.TestCase):

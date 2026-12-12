@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Bug report
+description: Something doesn't work the way the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you paste anything, remove your console's name, IP and MAC addresses, camera names
+        and any event text (tags, summaries, plates). A security problem goes privately instead:
+        see SECURITY.md.
+  - type: input
+    id: protect
+    attributes:
+      label: Protect version
+      placeholder: "7.4.114"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options: [Docker, Linux with systemd, macOS]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: diy-key version or commit
+      placeholder: "2.0.0, or the commit id"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      placeholder: "Intel mini PC with an iGPU, Orange Pi 5 Plus, Mac mini M2, ..."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The steps to make it happen, if you know them.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: The key's log around the problem, with the details above removed.
+      render: text
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed my console's name, addresses, camera names and event text.
+          required: true

@@ -5,21 +5,61 @@ How to run the AI work on the deployed runtime: Debian/Ubuntu on an Orange Pi 5 
 systemd unit per instance, a system PostgreSQL with pgvector. For macOS see
 [`macos.md`](macos.md).
 
+## Quick start
+
+Each key is a systemd unit on its own macvlan address on the console's LAN. Pick a free address
+outside your router's DHCP pool first.
+
+> [!NOTE]
+> These steps haven't been run on 2.0 yet. If something differs, please open an issue.
+
+```bash
+sudo apt-get install -y python3-venv ffmpeg postgresql postgresql-<major>-pgvector
+git clone https://github.com/hutchx86/diy-key && cd diy-key
+python3 -m venv ~/diykey-venv && ~/diykey-venv/bin/pip install -e ".[lpr]"
+sudo -u postgres psql < deploy/postgres/init.sql
+```
+
+Let the console reach PostgreSQL, then restart it (`sudo systemctl restart postgresql`):
+
+```bash
+# /etc/postgresql/<major>/main/postgresql.conf
+listen_addresses = '*'
+# /etc/postgresql/<major>/main/pg_hba.conf
+hostssl unifi-protect unifi-protect 192.0.2.1/32 scram-sha-256    # your console's address
+```
+
+Create the key with its own address (it gets a fresh MAC and device ID), give it its settings,
+then click **Adopt** on the `AI Key` device in Protect:
+
+```bash
+sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py create main \
+  --parent-iface eth0 --ip 192.0.2.18 --gateway 192.0.2.1
+sudo install -m 600 deploy/linux/diykey.env.example /var/lib/diy-key/main/diykey.env
+sudoedit /var/lib/diy-key/main/diykey.env      # set DIYKEY_CONSOLE_HOST; delete the Identity lines
+sudo systemctl restart diy-key-instance-main
+journalctl -u diy-key-instance-main -f         # "WSS CONNECTED" once adopted
+```
+
+Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
+licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+
+Object tags need a detector model (`DIYKEY_RAM_MODEL`, see [Configure an instance](#configure-an-instance)).
+
 ## What runs where
 
-| | macOS (`diykey_service.sh`) | Linux (this doc) |
+| | macOS (`deploy/macos/service.sh`) | Linux (this doc) |
 |---|---|---|
-| Process supervision | shell wrapper, `~/.diy-key/<name>/` | systemd, `core/instance_manager.py` |
+| Process supervision | shell wrapper, `~/.diy-key/<name>/` | systemd, `diykey/core/instance_manager.py` |
 | Address | `ifconfig <if> alias` | macvlan child interface (or a real NIC) |
-| State | `~/.diy-key/<name>/state/` | `diykey/instances/<name>/` |
+| State | `~/.diy-key/<name>/state/` | `/var/lib/diy-key/<name>/` |
 | PostgreSQL | per-instance cluster in `pg/` | system cluster on `:5432` (role/db `unifi-protect`) |
 | Rotated PG password | `DIYKEY_PG_SOCKET=<name>/pg` | automatic: psql as `postgres` over `/var/run/postgresql` |
 | Settings file | `~/.diy-key/<name>/diykey.env` | `<state-dir>/diykey.env` (unit `EnvironmentFile`) |
 
 The AI code itself is platform-neutral: the COCO detector runs through `onnxruntime`
 (CPUExecutionProvider), and CLIP uses whichever of MPS/CUDA/CPU torch finds. Nothing in
-`ram_tagger`, `clip_embed`, `nl_search`, `second_verifier`, `clip_fetch` or `firmware` is
-macOS-specific.
+`diykey/ai/` or `diykey/protocol/` is macOS-specific.
 
 ## Dependencies
 
@@ -29,33 +69,33 @@ sudo apt-get install -y python3-venv ffmpeg postgresql isc-dhcp-client
 # release (Debian 13 is PG17, Ubuntu 24.04 is PG16). The DHCP client is only needed
 # when create runs without --ip.
 
+# From the repository root (Python 3.11 or newer):
 python3 -m venv ~/diykey-venv
-. ~/diykey-venv/bin/activate
-pip install -r diykey/requirements.txt
-# Optional AI stacks, only for the features you enable:
-# pip install -r diykey/requirements-clip.txt   # DIYKEY_CLIP
-# pip install -r diykey/requirements-clip-openvino.txt  # DIYKEY_CLIP_MODEL (no torch)
-# pip install -r diykey/requirements-lpr.txt    # DIYKEY_LPR
-# pip install -r diykey/requirements-vlm.txt    # DIYKEY_VLM=transformers
-# pip install -r diykey/requirements-openvino.txt  # DIYKEY_ACCEL=openvino (Intel GPU)
+~/diykey-venv/bin/pip install -e ".[lpr]"
+# Add the extras for the features you enable, e.g. ".[lpr,clip-openvino]":
+#   clip           DIYKEY_CLIP=1 (torch + open_clip)
+#   clip-openvino  DIYKEY_CLIP_MODEL (the OpenVINO export, no torch)
+#   lpr            DIYKEY_LPR
+#   vlm            DIYKEY_VLM=transformers
+#   openvino       DIYKEY_ACCEL=openvino (Intel GPU)
 ```
 
-`onnxruntime` (RAM tags, verification) is a normal aarch64 wheel. `torch` + `open_clip_torch`
-live in `requirements-clip.txt` because they are large and CPU CLIP is slow; leave Find
-Anything off unless you want it on the board. On x86-64, `DIYKEY_CLIP_MODEL` runs the same model
-through OpenVINO instead (CPU, or an Intel iGPU with `DIYKEY_CLIP_DEVICE=GPU`), without torch.
+The install is editable: the venv runs the checkout in place, so a `git pull` needs no reinstall
+unless `pyproject.toml` changed. `onnxruntime` (RAM tags) is a normal aarch64
+wheel. `torch` + `open_clip_torch` are in the `clip` extra because they are large and CPU CLIP
+is slow; leave Find Anything off unless you want it on the board. On x86-64,
+`DIYKEY_CLIP_MODEL` runs the same model through OpenVINO instead (CPU, or an Intel iGPU with
+`DIYKEY_CLIP_DEVICE=GPU`), without torch.
 
 ## PostgreSQL for AI results
 
 Protect connects directly to the key's database and writes `ramDetections` and the session
 search tables there. A RAM-only instance can skip this; Find Anything, alarms and tap-to-find
-need it. Use the same role and database as the real key, then allow the console:
+need it. `deploy/postgres/init.sql` creates the same role and database as the real key; then
+allow the console:
 
 ```bash
-sudo -u postgres createuser --superuser unifi-protect
-sudo -u postgres createdb -O unifi-protect unifi-protect
-sudo -u postgres psql -c "ALTER ROLE \"unifi-protect\" PASSWORD 'unifi-protect';"
-sudo -u postgres psql -d unifi-protect -c "CREATE EXTENSION IF NOT EXISTS pg_freespacemap;"
+sudo -u postgres psql < deploy/postgres/init.sql      # from the repository root
 # /etc/postgresql/<major>/main/postgresql.conf: listen_addresses = '*'
 # /etc/postgresql/<major>/main/pg_hba.conf:
 #   hostssl unifi-protect unifi-protect <console-ip>/32 scram-sha-256
@@ -64,19 +104,28 @@ sudo -u postgres psql -d unifi-protect -c "CREATE EXTENSION IF NOT EXISTS pg_fre
 sudo systemctl restart postgresql
 ```
 
-The console runs its own schema migration. The default password is the real device's default;
-change it on both sides if the network is not isolated.
+The console runs its own schema migration, which creates extensions (`vector` among them), so
+the role is a superuser. The default password is the real device's default; Protect rotates it
+later and DIY-Key applies the new one. SSL is on by default with Debian's snakeoil certificate,
+which is enough: the console does not check it.
+
+If your release has no pgvector package, build it from source before the key connects:
+
+```bash
+git clone --depth 1 https://github.com/pgvector/pgvector.git
+cd pgvector && make && sudo make install
+```
 
 **Deep Analysis search (optional, x86-64 Debian/Ubuntu with PostgreSQL 17).** Protect returns
 no session search results unless this database also has VectorChord-bm25, pg_tokenizer and
 PL/Python, and diy-key runs the two text models (`DIYKEY_E5_MODEL`, `DIYKEY_RERANK_MODEL`,
-[models.md](models.md#deep-analysis-search)). `docker/postgres-hybrid/Dockerfile` has the pinned
+[models.md](models.md#deep-analysis-search)). `deploy/postgres/postgres-hybrid/Dockerfile` has the pinned
 package versions and their sha256; on the host the same steps are:
 
 ```bash
 sudo apt install ./postgresql-17-vchord-bm25_<version>-1_amd64.deb \
     ./postgresql-17-pg-tokenizer_<version>-1_amd64.deb postgresql-plpython3-17
-docker/fetch-session-search.sh multilingual-e5-small /opt/diy-key-models/multilingual-e5-small
+tools/fetch/fetch-session-search.sh multilingual-e5-small /opt/diy-key-models/multilingual-e5-small
 sudo install -D -m 644 /opt/diy-key-models/multilingual-e5-small/tokenizer.json \
     /usr/local/lib/e5-small/tokenizer.json   # Protect reads it from this path
 # postgresql.conf:
@@ -90,79 +139,75 @@ Protect creates its search objects the next time the key connects. The reranker 
 is AGPL-3.0 or ELv2 (used under the AGPL); the rest is Apache-2.0, MIT or the PostgreSQL licence.
 The RK3588 board has no packages for these extensions.
 
-## Configure an instance
+## Try it by hand
 
-Create the unit (identity is fixed at creation):
+Before making a unit, you can run the key in the foreground to watch it adopt. Review
+`diykey/diykey.cfg` (identity, console host), then from the repository root:
 
 ```bash
-cd diykey
-sudo "$HOME/diykey-venv/bin/python" core/instance_manager.py create main --parent-iface <board-nic> \
-  --mac FCECDA000001 --device-id <device-id> --state-dir instances/main
+sudo ~/diykey-venv/bin/python diykey/run_all.py --iface eth0 --hostname diy-key
 ```
 
-The unit records the interpreter that runs `create`, so use the venv's python: plain
-`sudo python3` writes `/usr/bin/python3` into `ExecStart` and the unit fails on the first
-missing import.
+It needs root for interface scoping (`SO_BINDTODEVICE`) and macvlan; the ports themselves are
+unprivileged. Its state goes to `/var/lib/diy-key/default/`. Click **Adopt** in Protect and the
+terminal shows the discovery probes, the `/api/adopt` POST, the WSS connect and the RPC
+handshake. Each part can also be run alone, e.g. `python -m diykey.webui.server`.
 
-Then put the AI settings in the per-instance env file the unit reads:
+## Configure an instance
+
+Create the unit (identity is fixed at creation), from the repository root:
 
 ```bash
-sudo tee /path/to/diy-key/diykey/instances/main/diykey.env >/dev/null <<'EOF'
-# COCO ONNX detector (Ultralytics anchor-free export, e.g. pi-port's yolov9-s-320.onnx;
-# scripts/model_export/ builds it).
-DIYKEY_RAM_MODEL=/root/models/yolov9-s-320.onnx
-# Find Anything (CLIP ViT-L/14 + the nl-search WebSocket). Optional, heavy.
-# DIYKEY_CLIP=1
-# Or the OpenVINO export of the same model (no torch); turns CLIP on by itself.
-# DIYKEY_CLIP_MODEL=/root/models/clip-vit-l-14-openvino
-# DIYKEY_CLIP_DEVICE=GPU   # Intel iGPU (needs Intel's GPU runtime); default CPU
-# DIYKEY_NL_SEARCH=1
-# DIYKEY_RAM_TAGS=/root/up/app/fixtures/ram_tags.csv
-# DIYKEY_FW_DIR=/root/diy-key-firmware
-# Features advertised to Protect are on by default, like the firmware. Set a key to 0/off to
-# hide that capability; a missing model fails its task, not the device.
-# DIYKEY_FACE=0          # hide face recognition
-# DIYKEY_FACE_MODELS=/path/to/models
-# DIYKEY_LPR=0           # hide licence plate recognition
-# DIYKEY_LPR_OCR_MODEL=cct-s-v2-global-model  # or a local model folder: docs/models.md
-# DIYKEY_FACE_ENHANCE=0  # hide face enhancement
-# DIYKEY_FACE_ENHANCE_MODEL=/path/to/gfpgan_1.3.onnx
-# DIYKEY_VLM=transformers  # AI summary on Linux (mlx is macOS only); needs pip install transformers
-# DIYKEY_VLM_MODEL=/path/to/InternVL2.5-1B   # local checkpoint for transformers
-# DIYKEY_VLM=openai       # or a VLM server with an OpenAI-compatible chat endpoint:
-# DIYKEY_VLM_URL=http://127.0.0.1:8000/v3/chat/completions   # full URL (OVMS /v3, most others /v1)
-# DIYKEY_VLM_MODEL=<model name the server expects>
-# DIYKEY_DEEP_MODE=1      # Deep Understanding: describe sessions instead of tagging events (needs DIYKEY_VLM)
-# DIYKEY_DESCRIBE_ATTRS=1 # and answer Protect's attribute questions with the VLM (any backend)
-# DIYKEY_IDLE_UNLOAD_MIN=60  # free the VLM and face enhance after this many idle minutes
-# DIYKEY_STT=openai       # speech to text via an OpenAI-compatible Whisper server; default off
-# DIYKEY_STT_URL=http://127.0.0.1:8001/v3/audio/transcriptions   # full URL (OVMS /v3, most others /v1)
-# DIYKEY_STT_MODEL=<model name the server expects>
-# DIYKEY_STT_CAMERAS=<camera id>,<camera id>   # only these cameras; others refused before any fetch
-# DIYKEY_STT_LANGUAGE=en  # unset = detected
-# DIYKEY_ACCEL=openvino  # detector + RAM++ via OpenVINO; needs requirements-openvino.txt
-# DIYKEY_OPENVINO_DEVICE=GPU  # Intel GPU (needs Intel's GPU runtime), or CPU
-# DIYKEY_REID_MODEL=/root/models/osnet_ain_x1_0_msmt17.onnx  # person re-ID, onnxruntime CPU
-# DIYKEY_REID_DEVICE=GPU  # re-ID on an Intel GPU via OpenVINO (pip install openvino), f32
-# DIYKEY_E5_MODEL=/opt/diy-key-models/multilingual-e5-small     # Deep Analysis search (deep mode); DIYKEY_E5=1 alone does nothing
-# DIYKEY_RERANK_MODEL=/opt/diy-key-models/ms-marco-MiniLM-L6-v2  # its reranker on 127.0.0.1:8123
-# Package detection (off by default; docker.md, "Package detection"): adds package objects to
-# events of the listed cameras only. export_owlv2.py builds the model.
-# DIYKEY_PACKAGE_MODEL=/root/models/package/owlv2-package.onnx
-# DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>   # unset = no camera
-# DIYKEY_PACKAGE_MIN=0.25   # detector score a parcel needs; +0.1 without RAM++
-# DIYKEY_PACKAGE_FRAMES=2   # last key frames searched per event, a second or more each on the CPU
-# DIYKEY_PACKAGE_DEVICE=CPU-OV  # OpenVINO CPU, or GPU; default onnxruntime CPU
-# DIYKEY_TASK_WORKERS=1
-# DIYKEY_TASK_QUEUE_MAX=200
-EOF
+sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py create main --parent-iface <board-nic> \
+  --mac FCECDA000001 --device-id <device-id>
+```
+
+Without `--mac` and `--device-id` it makes a fresh identity. The unit records the interpreter
+that runs `create`, so use the venv's python: plain `sudo python3` writes `/usr/bin/python3`
+into `ExecStart` and the unit fails on the first missing import. `refresh` keeps the recorded
+interpreter (`--python <path>` changes it). The same command manages the instances afterwards;
+all of it needs `sudo`, because the registry and state folders are root's:
+
+```bash
+sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py refresh main   # rewrite the unit, restart
+sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py destroy main   # --keep-state keeps the folder
+sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py list
+```
+
+To move a key Protect has already adopted onto a new unit, pass its old `--mac`, `--device-id`
+and `--state-dir` (the folder with `adopt_state.json`, `server.crt` and `server.key`), so the
+console sees the same certificate.
+
+**State.** Each instance keeps its adoption state (token, certificate, firmware version) and its
+`diykey.env` in `/var/lib/diy-key/<name>/`, readable by root only; the list of instances is
+`/var/lib/diy-key/registry.json`. Older versions kept these in `diykey/instances/` inside the
+checkout. After updating, run `refresh` once for each instance: it stops the instance, moves the
+whole folder to its new place and rewrites the unit to name it. An instance that starts before
+that moves its own folder and leaves a `MOVED.txt` in the old one that names the new folder,
+plus links to `diykey.env`, `dhclient.conf` and `dhclient.leases`, so the old unit keeps its
+settings and its DHCP setup; Protect sees the same key. The move switches over only once the
+copy is complete, so a failure leaves the old folder as it was. If the new folder already holds
+state, nothing is moved or merged: the key keeps using the old folder and logs a warning.
+[upgrade-v2.md](upgrade-v2.md) has the details.
+
+Then put the settings in the per-instance env file the unit reads. Start from the example, which
+lists every setting with a short note:
+
+```bash
+sudo install -m 600 deploy/linux/diykey.env.example /var/lib/diy-key/main/diykey.env
+sudoedit /var/lib/diy-key/main/diykey.env
 sudo systemctl restart diy-key-instance-main
 ```
 
+[settings.md](settings.md) has the same settings as a reference. On the board the usual ones are
+`DIYKEY_RAM_MODEL` (the COCO ONNX detector, e.g. pi-port's `yolov9-s-320.onnx`, which
+[`tools/model_export/`](../tools/model_export/README.md) builds), `DIYKEY_RAM_TAGS` and
+`DIYKEY_FW_DIR`. Linux has no mlx, so an AI Summary uses `DIYKEY_VLM=transformers` (the `vlm`
+extra) or `DIYKEY_VLM=openai` with a VLM server.
+
 `EnvironmentFile` is `-`-prefixed, so a missing file does not stop the unit. Identity and
-network stay in the unit (macvlan MAC, `--state-dir`); the env file is for the AI settings
-only. The AI settings keys are in `scripts/diykey.env.example`; identity and network overrides
-are in `core/config.py`.
+network stay in the unit (macvlan MAC, device ID, `--state-dir`), so remove the example's
+Identity lines from your copy.
 
 **Firmware version.** At its first start a new instance asks Ubiquiti's firmware server for the
 latest AI Key release and reports that version from then on (kept in `<state-dir>/fw_version.json`,
@@ -193,11 +238,18 @@ the first `recognizeKeyFrames` task followed by `event …: <description>` and
 
 ## Known limits on this runtime
 
-- **No NPU path for the new stages.** `stage5_faceid/` still uses `rknnlite`, but RAM tagging,
-  CLIP and verification run on CPU via onnxruntime/torch. Feeding the detector through RKNN is
-  not implemented.
+- **No NPU path.** RAM tagging, CLIP and faces run on the CPU through
+  onnxruntime/torch; nothing uses the RK3588 NPU yet.
 - **One shared PostgreSQL.** The console's result database is the host cluster, so several
   instances on one board would share `:5432`; the macOS per-instance cluster is not used.
 - **CLIP is untested on the board.** RAM tagging runs on the board's CPU; CLIP and Find Anything
   have not been tried there yet.
-- `scripts/diykey_*.sh` remain the macOS service; the Linux path is systemd only.
+- `deploy/macos/` holds the macOS service; the Linux path is systemd only.
+
+## Tests
+
+No hardware needed; from the repository root:
+
+```bash
+~/diykey-venv/bin/python -m unittest discover -s diykey/tests -t .
+```

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.png binary
+*.gif binary
+*.woff2 binary
+*.onnx binary
+# Third-party licence texts stay exactly as published.
+diykey/webui/fonts/*.txt -text -whitespace

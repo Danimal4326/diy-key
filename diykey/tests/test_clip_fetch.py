@@ -2,18 +2,12 @@
 """Unit tests for clip_fetch.py: URL construction and clip pruning."""
 import os
 import shutil
-import sys
 import tempfile
 import time
 import unittest
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import clip_fetch  # noqa: E402
+from diykey.ai import clip_fetch
 
 
 class TestClipFetch(unittest.TestCase):

@@ -2,20 +2,14 @@
 """Unit tests for face_recog.py: faceInferenceSchema shape, best-face selection, square
 crops and face tracker ids. infer is mocked, so no model files are needed."""
 import os
-import sys
 import unittest
 from unittest import mock
 
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import cv2  # noqa: E402
-import face_recog  # noqa: E402
+import cv2
+from diykey.ai import face_recog
 
 
 def emb(seed, norm=8.0):

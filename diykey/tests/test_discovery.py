@@ -1,20 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 hutchx86
 """Unit tests for the discovery response builder (no sockets)."""
-import os
 import socket
 import struct
-import sys
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage1_discovery")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import beacon  # noqa: E402
+from diykey.protocol import discovery as beacon
 
 
 def parse_tlvs(payload):

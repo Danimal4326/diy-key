@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The key's Python dependencies, with an extra for each optional AI stack, so a board that only
+# tags objects never installs torch. A checkout runs in place:
+#   python -m venv venv && venv/bin/pip install -e ".[lpr]"
+# Docker installs the same lists without the package (tools/requirements.py), so a code change
+# doesn't reinstall them.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diykey"
+version = "2.0.0.dev0"
+description = "Self-hosted AI Key for UniFi Protect: a Linux or macOS host that Protect adopts as an AI Key, and that does its AI work"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=12.0",
+    "requests>=2.31",
+    # Also imported directly (protocol/ucp4/client.py), not only through requests.
+    "urllib3>=1.26",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    # Object tags with a COCO ONNX detector (DIYKEY_RAM_MODEL), and the e5 and rerank text models.
+    "onnxruntime>=1.18",
+    "tokenizers>=0.20",
+    # Claude for summaries (ai/cloud/vision.py); loaded only when it is chosen.
+    "anthropic==2.12.0",
+    # Checks OpenAI's signature when signing in with ChatGPT.
+    "cryptography>=42",
+]
+
+[project.urls]
+Homepage = "https://github.com/hutchx86/diy-key"
+Documentation = "https://github.com/hutchx86/diy-key/tree/main/docs"
+Issues = "https://github.com/hutchx86/diy-key/issues"
+Changelog = "https://github.com/hutchx86/diy-key/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+# Find Anything with torch and open_clip (DIYKEY_CLIP=1).
+clip = ["torch>=2.4", "open_clip_torch>=2.24", "Pillow>=10"]
+# Find Anything from the OpenVINO export (DIYKEY_CLIP_MODEL), no torch. ftfy and regex make the
+# tokenizer match open_clip on unusual text too.
+clip-openvino = ["openvino==2026.4.1", "Pillow>=10", "ftfy>=6", "regex"]
+# Licence plates (DIYKEY_LPR). Pinned with the two model libraries: their tables name the plate
+# model files, whose sha256 deploy/docker/Dockerfile checks against diykey/lpr-models.sha256.
+lpr = ["fast-alpr==0.4.0", "fast-plate-ocr==1.1.0", "open-image-models==0.6.0"]
+# AI Summary with DIYKEY_VLM=transformers. On Apple Silicon the mlx backend is tested with
+# mlx-vlm==0.7.12.
+vlm = ["transformers>=5", "Pillow>=10"]
+# DIYKEY_ACCEL=openvino: Intel GPU and NPU (also needs Intel's runtime). openvino-telemetry is
+# pinned because the CPU variant would otherwise take it unpinned.
+openvino = ["openvino==2026.4.1", "openvino-telemetry==2026.5.0"]
+
+[tool.setuptools.packages.find]
+include = ["diykey*"]
+exclude = ["diykey.tests*"]
+
+[tool.setuptools.package-data]
+diykey = ["diykey.cfg", "lpr-models.sha256"]
+"diykey.webui" = ["webui.html", "webui.css", "webui-mode.js", "js/*.js", "fonts/*"]

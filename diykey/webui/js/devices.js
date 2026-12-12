@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// CPU, GPU and NPU choices.
+import {rowMods, rows, sentence, serverRow} from "./board-data.js";
+import {changed} from "./changes.js";
+import {setEdit} from "./lookup.js";
+import {toast} from "./render.js";
+import {S} from "./state.js";
+import {curVal, saved} from "./status.js";
+import {arr, isObj} from "./util.js";
+
+// ---------- devices ----------
+export const savedDev = (m) => arr(m.device.keys).some((k) => k in S.applying) ? devMatch(m, saved) : m.device.current;
+export function devMatch(m, get) {
+  const c = arr(m.device.choices).find((x) => arr(m.device.keys).every((k) => String((x.env || {})[k] ?? "").toUpperCase() === String(get(k) ?? "").trim().toUpperCase()));
+  return c ? c.id : "";
+}
+export const curDev = (m) => arr(m.device.keys).some((k) => k in S.edits) ? devMatch(m, curVal) : savedDev(m);
+export const DEVS = {cpu: "CPU", gpu: "GPU", npu: "NPU", coreml: "Core ML", mlprogram: "ANE"};
+export function rowDev(r, id) {
+  const ms = rowMods(r), name = r.n;
+  if (!ms.some((m) => m.device)) return id === "cpu" ? {on: true, fixed: true} : {why: name + " runs on the CPU only"};
+  for (const m of ms) {
+    const d = m.device || {}, c = arr(d.choices).find((x) => x.id === id);
+    if (c && c.available !== false) continue;
+    return {why: (isObj(d.missing) && d.missing[id]) || (c && c.why) || name + " runs on the CPU " + (arr(d.choices).some((x) => x.id === "coreml") ? "here" : "only")};
+  }
+  return {on: ms.every((m) => curDev(m) === id)};
+}
+export const rowDevIds = (r) => rowMods(r).some((m) => m.device && arr(m.device.choices).some((c) => c.id === "coreml" && c.available !== false)) ? ["cpu", "coreml", "mlprogram"] : ["cpu", "gpu", "npu"];
+export function setDev(r, id) {
+  for (const m of rowMods(r)) {
+    const c = m.device && arr(m.device.choices).find((x) => x.id === id && x.available !== false);
+    if (!c) continue;
+    for (const k of arr(m.device.keys)) { if (savedDev(m) === id) delete S.edits[k]; else setEdit(k, (c.env || {})[k] ?? ""); }
+  }
+}
+export function moveAll(id) {
+  const was = JSON.stringify(S.edits), can = rows().filter((r) => !serverRow(r) && rowMods(r).some((m) => m.device) && !rowDev(r, id).why);
+  if (!can.length) { const r = rows().find((x) => rowMods(x).some((m) => m.device)); toast(r ? sentence(rowDev(r, id).why) : "No feature can move."); return; }
+  can.forEach((r) => setDev(r, id));
+  if (was === JSON.stringify(S.edits)) toast("Everything that can run on the " + DEVS[id] + " already does.");
+  else changed();
+}

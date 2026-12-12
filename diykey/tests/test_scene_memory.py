@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/scene_memory.py: real frames on disk, a scripted detector, and a
+"""Tests for ai/scene_memory.py: real frames on disk, a scripted detector, and a
 fingerprint that is the crop's mean colour, so "same look" means "same colour" (no models load).
 The scenario is the one seen live on 2026-11-08 Camera A: a car parked in frame while others pass."""
 import importlib
 import json
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -14,13 +13,8 @@ from unittest import mock
 import cv2
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import scene_memory as sm  # noqa: E402
+from diykey.ai import scene_memory as sm
 
 SIZE = 400
 T0 = 1_790_000_000_000

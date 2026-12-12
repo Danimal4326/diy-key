@@ -6,6 +6,44 @@ Docker, next to its PostgreSQL. The image is built from this checkout; nothing v
 it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 [`macos.md`](macos.md).
 
+## Quick start
+
+Protect finds an AI Key on its own LAN, so the key gets its own address there (a macvlan
+network, see [Network](#network)). Pick a free address outside your router's DHCP pool first.
+
+```bash
+git clone https://github.com/hutchx86/diy-key && cd diy-key/deploy/docker
+cp .env.example .env && install -m 600 diykey.env.example diykey.env
+openssl rand -hex 24 > pg_superuser.secret
+uuidgen                                   # the key's device ID, for .env
+```
+
+Then set the network and identity in `.env`:
+
+```bash
+DIYKEY_PARENT_IFACE=eth0                  # this host's network card on the console's LAN (ip -br link)
+DIYKEY_SUBNET=192.0.2.0/24                # that LAN
+DIYKEY_GATEWAY=192.0.2.1                  # its router
+DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the DHCP pool
+DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
+DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+```
+
+Start it, then click **Adopt** on the `AI Key` device in Protect:
+
+```bash
+docker compose up -d --build
+docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
+```
+
+Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
+licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+
+This host can't reach the key's address itself (a macvlan limit); the console and other machines
+on the LAN can. The rest of this guide covers the Intel GPU and NPU, AI Summary, speech to text
+and the optional models.
+
 ## What you get
 
 | Feature | In the image | Notes |
@@ -13,14 +51,14 @@ it. For the Orange Pi / systemd runtime see [`linux.md`](linux.md), for macOS
 | Discovery, adoption, ucp4, firmware update (simulated) | yes | `DIYKEY_FW_DOWNLOAD=0`: nothing is downloaded |
 | Face recognition | yes | YuNet + SFace (OpenCV zoo, pinned, sha256-checked) |
 | Licence plates | yes | fast-alpr (pinned), models fetched at build time and sha256-checked; choose them with `DIYKEY_LPR_OCR_MODEL` / `DIYKEY_LPR_DETECTOR_MODEL` ([models.md](models.md#licence-plates)) |
-| RAM tags, Second Stage Verification, retroactive processing | yes | YOLOv9-s 320 px, built by `scripts/model_export/` during the image build |
+| RAM tags, retroactive processing | yes | YOLOv9-s 320 px, built by `tools/model_export/` during the image build |
 | RAM++ tags | optional | `DIYKEY_WITH_RAM_PLUS=1` in `.env` builds it in; then set `DIYKEY_RAM_PLUS_MODEL` |
 | Find Anything (CLIP) | yes | CLIP ViT-L/14 as OpenVINO IR, no torch; `DIYKEY_WITH_CLIP=0` in `.env` leaves it out |
 | Person re-ID (tap-to-find) | yes | OSNet-AIN as ONNX |
 | Face enhancement (Faces page) | optional | `DIYKEY_WITH_FACE_ENHANCE=1` in `.env` builds GFPGAN in; hidden from Protect otherwise |
 | AI summary (VLM) | optional | a second container on an Intel GPU: [AI Summary (VLM)](#ai-summary-vlm); otherwise hidden from Protect |
 | Speech to text | optional | another container, Whisper on an Intel GPU or the CPU: [Speech to text](#speech-to-text); off and hidden from Protect otherwise |
-| Deep Analysis search | optional | text models fetched into `docker/models` and a PostgreSQL image with search extensions: [Deep Analysis search](#deep-analysis-search); off otherwise |
+| Deep Analysis search | optional | text models fetched into `deploy/docker/models` and a PostgreSQL image with search extensions: [Deep Analysis search](#deep-analysis-search); off otherwise |
 | Package detection | optional | `DIYKEY_WITH_PACKAGE=1` in `.env` builds OWLv2 in; then list the cameras: [Package detection](#package-detection) |
 
 Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
@@ -29,26 +67,32 @@ Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 ## Layout
 
 ```
-docker/
-├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models
-├── Dockerfile.dockerignore  # only diykey/, scripts/model_export/ and its test photo go into the build
-├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17
+deploy/docker/
+├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models; --target test runs the tests
+├── Dockerfile.dockerignore  # only diykey/, pyproject.toml and tools/ (model export, requirements) go into the build
+├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
+├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
 ├── .env.example             # network + identity (compose variables)
 ├── diykey.env.example       # AI settings (container environment)
 ├── compose.vlm.yaml         # optional: AI Summary (VLM) server on the Intel GPU
-├── fetch-vlm.sh             # downloads and checks its model
-├── vlm/                     # its OVMS graph and the model's checksums
+├── vlm/                     # its OVMS graph
 ├── compose.stt.yaml         # optional: speech-to-text server (Whisper) on the Intel GPU or CPU
-├── fetch-stt.sh             # downloads and checks its model
-├── stt/, stt-cpu/           # its OVMS graphs (GPU, CPU) and the models' checksums
-├── compose.session-search.yaml  # optional: Deep Analysis search (text models, PostgreSQL extensions)
-├── fetch-session-search.sh  # downloads and checks its text models
-├── session-search/          # their checksums
-├── postgres-hybrid/         # the PostgreSQL image with BM25, the tokenizer and PL/Python
-└── init/10-unifi-protect.sql
+├── stt/, stt-cpu/           # its OVMS graphs (GPU, CPU)
+└── compose.session-search.yaml  # optional: Deep Analysis search (text models, PostgreSQL extensions)
+
+deploy/postgres/
+├── init.sql                 # the unifi-protect role and database, on the first start
+└── postgres-hybrid/         # the PostgreSQL image with BM25, the tokenizer and PL/Python
+
+tools/fetch/
+├── fetch-vlm.sh, fetch-stt.sh, fetch-session-search.sh   # download and check the optional models
+└── vlm/, stt/, session-search/                            # the models' checksums
 ```
+
+Your own files live in `deploy/docker/` too: `.env`, `diykey.env`, `pg_superuser.secret`,
+`models/`, `models-lib/` and `pg-ssl/`. All of them are git-ignored.
 
 ## Network
 
@@ -70,19 +114,36 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 
 ## Setup
 
+The [Quick start](#quick-start) covers the first run. `.env` holds the network, the console's
+address, the identity and which optional models go into the image; `diykey.env` holds the AI
+settings. Put optional files (such as `ram_tags.csv`) in `models/`, see [Your own files](#your-own-files).
+
+`.env`, `diykey.env`, `pg_superuser.secret`, `models/`, `models-lib/` and `pg-ssl/` are
+git-ignored. Every setting `diykey.env` can hold is in [settings.md](settings.md); notes marked
+*Docker* there say what differs in a container.
+
+### Moving from docker/ to deploy/docker/
+
+The Docker files used to live in `docker/` at the top of the repository. After the `git pull`
+that moves them, your own files are still in `docker/`. Move them once, from the repository root,
+and start the key from its new folder:
+
 ```bash
-cd docker
-cp .env.example .env                 # network, console address, identity
-cp diykey.env.example diykey.env     # AI settings
-openssl rand -hex 24 > pg_superuser.secret
-mkdir -p models                      # optional files, see below
-docker compose up -d --build
-docker compose logs -f diykey
+for f in .env diykey.env pg_superuser.secret models models-lib pg-ssl; do
+  if [ -e "docker/$f" ]; then mv "docker/$f" deploy/docker/; fi
+done
+cd deploy/docker && docker compose up -d --build
 ```
 
-Then click **Adopt** on the `AI Key` in Protect.
-
-`.env`, `diykey.env`, `pg_superuser.secret`, `models/` and `pg-ssl/` are git-ignored.
+- The compose project is still named `diy-key`, so this replaces the running containers and
+  keeps the volumes (`state`, `pgdata`, the compile caches): the adopted identity and the
+  database carry over, and Protect sees the same key.
+- `COMPOSE_FILE` and paths such as `./models/...` or `./stt-cpu` in `.env` are relative to
+  `deploy/docker/` now and work unchanged. A relative path that pointed outside `docker/` needs
+  one more `../`; absolute paths are unchanged.
+- The fetch scripts are in `tools/fetch/` and still write to the folder compose mounts,
+  `deploy/docker/models/`.
+- Once it runs, `docker/` holds nothing the key uses.
 
 **Identity.** Set `DIYKEY_MAC` (Ubiquiti OUI `FC:EC:DA` plus three bytes unique on your LAN)
 and `DIYKEY_DEVICE_ID` (a `uuidgen` value) once. Protect pins them, and the TLS keypair in the
@@ -95,13 +156,13 @@ moved by Protect's firmware updates). If the server can't be reached it reports 
 again at the next start. To choose the version yourself, set `DIYKEY_FW_VERSION` in
 `diykey.env` before the first start; `DIYKEY_FW_LOOKUP=0` skips the lookup.
 
-**PostgreSQL.** `init/10-unifi-protect.sql` creates the `unifi-protect` superuser role and
+**PostgreSQL.** `deploy/postgres/init.sql` creates the `unifi-protect` superuser role and
 database the console expects, with the real device's default password, on the first start of an
 empty volume. Protect connects over SSL, runs its own schema migration and later rotates the
 password; DIY-Key applies the new one as OS user `postgres` over the shared
 `/var/run/postgresql` socket.
 
-Access matches upstream's `scripts/diykey_pg_init.sh`. On every start, `pg-entrypoint.sh` sets
+Access matches macOS's `deploy/macos/pg_init.sh`. On every start, `pg-entrypoint.sh` sets
 `ssl = on` and writes `pg_hba.conf` from `DIYKEY_CONSOLE_HOST`:
 
 ```
@@ -124,12 +185,12 @@ keeps the key's results out of search, so a console that moved to another addres
 
 The console does not check the server certificate, so a self-signed one
 (`CN=diy-key`, 10 years) is made the first time the container starts, and again if the
-container is recreated. To use your own, put `server.crt` and `server.key` in `docker/pg-ssl/`
+container is recreated. To use your own, put `server.crt` and `server.key` in `deploy/docker/pg-ssl/`
 (or the folder named by `DIYKEY_PG_SSL_DIR` in `.env`); they are copied in on every start.
 
 ## Models
 
-The image build runs [`scripts/model_export/`](../scripts/model_export/README.md) in a separate
+The image build runs [`tools/model_export/`](../tools/model_export/README.md) in a separate
 stage: each script downloads pinned code and weights, exports the model and checks it against
 the original before writing it, and only the exported files reach the image. CLIP is exported
 from a venv of its own (open_clip and RAM++ need different `timm` versions). The first build
@@ -189,7 +250,7 @@ models: `CLIP-LICENSE` and `OPEN_CLIP-LICENSE` in `models/clip/`, `OSNET-LICENSE
 
 ### Your own files
 
-A host folder is mounted read-only at `/models` (default `docker/models`, or `DIYKEY_MODELS_DIR`
+A host folder is mounted read-only at `/models` (default `deploy/docker/models`, or `DIYKEY_MODELS_DIR`
 in `.env`) for files that are not built in:
 
 | File | Setting | Source |
@@ -206,8 +267,10 @@ from your own console (`/usr/share/unifi-protect/app/fixtures/ram_tags.csv`, set
 `DIYKEY_RAM_TAGS=/models/ram_tags.csv`), more than half of RAM++'s 4,585 tags get through, and
 RAM++ is worth turning on. The detector's tags (person, car, dog, …) do not depend on the file.
 
-Restart after changing settings: `docker compose restart diykey`. After changing a
-`DIYKEY_WITH_*` setting, rebuild: `docker compose up -d --build`.
+After changing settings, run `docker compose up -d` (with the same `-f` files, if you pass them):
+it recreates `diykey` with them.
+`docker compose restart diykey` keeps the settings the container was created with. After
+changing a `DIYKEY_WITH_*` setting, rebuild: `docker compose up -d --build`.
 
 ## Intel GPU (OpenVINO)
 
@@ -253,8 +316,8 @@ CLIP ViT-L-14 (openai) loaded on OpenVINO GPU.0 (Intel(R) Graphics (iGPU), f32, 
 re-ID: osnet_ain_x1_0_msmt17.onnx on OpenVINO CPU f32
 ```
 
-The override's `DIYKEY_REID_DEVICE` replaces the one in `diykey.env`; to run re-ID elsewhere with
-it (`GPU`, or `CPU` for onnxruntime), set `DIYKEY_REID_DEVICE` in `.env`.
+To run re-ID elsewhere (`GPU`, `NPU`, or `CPU` for onnxruntime), choose it in the web console or
+set `DIYKEY_REID_DEVICE` in `diykey.env`, which wins over the override's value.
 
 CLIP's first start on the GPU compiles for a few seconds; the result is cached in the `state`
 volume (`openvino-cache`, about 1.7 GB), so later starts are quicker. If the GPU cannot be opened, diy-key logs
@@ -265,7 +328,29 @@ failed ...` and runs on the CPU. OpenVINO's telemetry is turned off in the image
 and run `docker compose up -d`. Without `DIYKEY_ACCEL` the same image runs everything on the CPU,
 so no rebuild is needed.
 
+### Intel NPU
+
+The same image can run the detector and RAM++, person re-ID and package detection on the NPU of
+an Intel Core Ultra. Find Anything stays on the CPU or GPU, because the NPU's lower precision
+changes its picture vectors; session search and the reranker stay there too.
+
+The host kernel must bind the NPU to `intel_vpu`, which creates `/dev/accel/accel0`. It usually
+has the same group as the render node (`stat -c %g /dev/accel/accel0`). Add the override in
+`.env`, then run `docker compose up -d --build`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.igpu.yaml:compose.npu.yaml
+```
+
+Pick **NPU** under **Runs on** in the web console, or set `DIYKEY_OPENVINO_DEVICE=NPU` (detector
+and RAM++), `DIYKEY_REID_DEVICE=NPU` or `DIYKEY_PACKAGE_DEVICE=NPU`. The first start on the NPU
+prepares each model, over a minute for RAM++; later starts read it from the `state` volume. The
+feature's details in the console say where each model really runs: one the NPU can't take runs on
+the CPU instead.
+
 ## Operations
+
+From `deploy/docker/`:
 
 ```bash
 docker compose ps
@@ -280,9 +365,11 @@ The console is on port 8091 inside the key's network namespace. It binds loopbac
 is then reachable from the network, like the real device's page. It needs the access token
 (`DIYKEY_WEBUI_TOKEN`, or `/state/webui-token` created on first start).
 
-`compose.yaml` mounts `diykey.env` read-write at `/config/diykey.env`, so Modules writes the same
-file Compose reads. Applying an env change needs the container recreated:
-`docker compose up -d`. Build-time choices (`DIYKEY_WITH_*` in `.env`) still need
+`compose.yaml` mounts `diykey.env` read-write at `/config/diykey.env`, so the console writes the
+same file Compose reads. The key reads it again every time it starts, and restarts itself after a
+change in the console. For the settings the console offers, `diykey.env` wins over `environment:`
+in a compose file. After editing other settings by hand, run `docker compose up -d`. Build-time
+choices (`DIYKEY_WITH_*` in `.env`) still need
 `docker compose up -d --build`. See [`webui.md`](webui.md).
 
 Roll back: remove the AI Key in Protect, then `docker compose down`. `down -v` also deletes the
@@ -313,17 +400,18 @@ for d in /sys/class/drm/renderD*; do echo "$d $(cat $d/device/vendor)"; done
 stat -c %g /dev/dri/renderD128
 ```
 
-**Turn it on.** Fetch the model (1.7 GB, into `docker/models/Qwen3-VL-2B-Instruct-int4-ov`):
+**Turn it on.** Fetch the model (1.7 GB, into `deploy/docker/models/Qwen3-VL-2B-Instruct-int4-ov`):
 
 ```bash
-cd docker
-./fetch-vlm.sh
+cd deploy/docker
+../../tools/fetch/fetch-vlm.sh
 ```
 
 It downloads a pinned revision from Hugging Face and checks every file against
-`vlm/Qwen3-VL-2B-Instruct-int4-ov.sha256`; run again, it fetches only files that do not match.
-The model is not in the image or the repository. To keep it elsewhere, pass the folder
-(`./fetch-vlm.sh /srv/models/qwen3-vl`) and set the same one as `DIYKEY_VLM_DIR` in `.env`.
+`tools/fetch/vlm/Qwen3-VL-2B-Instruct-int4-ov.sha256`; run again, it fetches only files that do
+not match. The model is not in the image or the repository. To keep it elsewhere, pass the folder
+(`../../tools/fetch/fetch-vlm.sh /srv/models/qwen3-vl`) and set the same one as `DIYKEY_VLM_DIR`
+in `.env`.
 Then in `.env`:
 
 ```bash
@@ -365,7 +453,7 @@ keeps to white cars.
 DIYKEY_DEEP_MODE=1
 ```
 
-`docker compose restart diykey`, reload Protect in the browser, and turn on Deep Understanding
+`docker compose up -d`, reload Protect in the browser, and turn on Deep Understanding
 in Protect. Person sessions also get re-ID vectors from the OSNet model in the image. The key's
 log shows one line per session: `describe <ids> pass=...: POST ... -> 200`.
 
@@ -380,27 +468,23 @@ DIYKEY_DESCRIBE_ATTRS=1
 The log then shows `describe attributes (person): [...]` per session. Each description takes a
 few seconds longer, which Protect still accepts. Answers Protect has no value for, and
 placeholders such as "unknown", are dropped. A 2B model sometimes guesses wrong, most often on
-what it can't see well, such as a vehicle's use or a person's hair. Two more settings:
-
-| Setting | Default | |
-|---|---|---|
-| `DIYKEY_VLM_ATTR_TIMEOUT` | `20` | seconds one attribute request may take. It gets at most the time left before `DIYKEY_DESCRIBE_DEADLINE_S`, and is skipped (no labels) when less than 3 s remain |
-| `DIYKEY_VLM_VEHICLE_DETAIL` | off | `1` also keeps the vehicle's brand, model and year. A small VLM often gets them wrong, which puts wrong answers in search; turn it on only with a model that reads them reliably |
+what it can't see well, such as a vehicle's use or a person's hair. `DIYKEY_VLM_ATTR_TIMEOUT`
+limits each attribute request, and `DIYKEY_VLM_VEHICLE_DETAIL=1` also keeps a vehicle's brand,
+model and year, which a small VLM often gets wrong
+([settings](settings.md#ai-summary-and-deep-understanding)).
 
 **Slow hardware.** The key describes one session at a time, so in a burst a session can wait
 for the ones before it. A description may take as long as it needs until
 `DIYKEY_DESCRIBE_DEADLINE_S`, counted from when Protect asked for it; after that the key reports
-it failed, since Protect gives up on it at 3 minutes anyway.
-
-| Setting | Default | |
-|---|---|---|
-| `DIYKEY_VLM_TIMEOUT` | `14` | seconds one request for the sentence may take, for an AI Summary and a description alike. Raise it when your VLM is slower. A summary you open in the app still has to arrive within Protect's 15 s |
-| `DIYKEY_DESCRIBE_DEADLINE_S` | `170` | seconds a description may take, waiting included, before the key reports it failed (10 to 1800). Keep it under 180: Protect gives up after 3 minutes |
+it failed, since Protect gives up on it at 3 minutes anyway. Keep it under 180 (default 170).
+`DIYKEY_VLM_TIMEOUT` (default 14 s) limits one request for the sentence, for an AI Summary and a
+description alike: raise it when your VLM is slower, but a summary you open in the app still has
+to arrive within Protect's 15 s ([settings](settings.md#ai-summary-and-deep-understanding)).
 
 To search sessions by their descriptions, add [Deep Analysis search](#deep-analysis-search).
 
 **Turn it off.** Turn Deep Understanding off in Protect, or remove `DIYKEY_DEEP_MODE` and
-restart. Descriptions already written stay.
+`docker compose up -d`. Descriptions already written stay.
 
 ## Speech to text
 
@@ -438,17 +522,17 @@ in `diykey.env`.
 
 **Turn it on.** Needs the same Intel GPU render node and group as the VLM ([AI Summary
 (VLM)](#ai-summary-vlm), "Host"). Fetch the model (1.6 GB, into
-`docker/models/whisper-large-v3-turbo-fp16-ov`):
+`deploy/docker/models/whisper-large-v3-turbo-fp16-ov`):
 
 ```bash
-cd docker
-./fetch-stt.sh
+cd deploy/docker
+../../tools/fetch/fetch-stt.sh
 ```
 
 It downloads a pinned revision from Hugging Face and checks every file against
-`stt/whisper-large-v3-turbo-fp16-ov.sha256`. To keep it elsewhere, pass the model and folder
-(`./fetch-stt.sh whisper-large-v3-turbo-fp16-ov /srv/models/whisper`) and set the folder as
-`DIYKEY_STT_DIR` in `.env`. Then in `.env`:
+`tools/fetch/stt/whisper-large-v3-turbo-fp16-ov.sha256`. To keep it elsewhere, pass the model and
+folder (`../../tools/fetch/fetch-stt.sh whisper-large-v3-turbo-fp16-ov /srv/models/whisper`) and
+set the folder as `DIYKEY_STT_DIR` in `.env`. Then in `.env`:
 
 ```bash
 COMPOSE_FILE=compose.yaml:compose.stt.yaml       # or compose.yaml:compose.vlm.yaml:compose.stt.yaml
@@ -476,7 +560,7 @@ large-v3-turbo is the default.
 
 ```bash
 DIYKEY_STT_GRAPH=./stt-cpu
-DIYKEY_STT_DIR=./models/whisper-base-fp16-ov     # after ./fetch-stt.sh whisper-base-fp16-ov
+DIYKEY_STT_DIR=./models/whisper-base-fp16-ov     # after ../../tools/fetch/fetch-stt.sh whisper-base-fp16-ov
 ```
 
 `stt-cpu/graph.pbtxt` runs on 4 CPU threads; large-v3-turbo works there too (leave
@@ -501,12 +585,12 @@ their publishers; neither is redistributed here.
 
 In deep mode, Protect asks the key to describe each detection session in a sentence. Deep
 Analysis search finds sessions by those descriptions ("a man walking a dog at night").
-Protect 7.3.74 returns no results from an AI Key that lacks any of these three, so
+Protect returns no results from an AI Key that lacks any of these three, so
 `compose.session-search.yaml` adds them together:
 
 - **Text vectors.** diykey encodes each description and each search with multilingual-e5-small
   (`DIYKEY_E5_MODEL`). Find Anything keeps using CLIP.
-- **Keyword search.** postgres is built from `postgres-hybrid/Dockerfile`: the same pgvector
+- **Keyword search.** postgres is built from `deploy/postgres/postgres-hybrid/Dockerfile`: the same pgvector
   image plus VectorChord-bm25, pg_tokenizer, PL/Python and the e5 tokenizer. When the key
   connects, Protect adds a keyword (BM25) index to its session table and a `rerank()` function.
 - **Reranking.** Protect's `rerank()` sends the best 30 or fewer candidates to
@@ -517,11 +601,11 @@ Protect 7.3.74 returns no results from an AI Key that lacks any of these three, 
 a VLM, `DIYKEY_DEEP_MODE=1` in `diykey.env`, and Deep Analysis on in Protect. Only sessions described
 after this is on can be found: older descriptions have no vector.
 
-**Turn it on.** Fetch the two models (580 MB, into `docker/models/`):
+**Turn it on.** Fetch the two models (580 MB, into `deploy/docker/models/`):
 
 ```bash
-cd docker
-./fetch-session-search.sh
+cd deploy/docker
+../../tools/fetch/fetch-session-search.sh
 ```
 
 Then in `.env` add the override, after `compose.vlm.yaml`:
@@ -552,7 +636,7 @@ lists a `descBm25` column. In diykey's log, `NL_PARSE ... -> e5 embed 384` marks
 **Languages.** e5 understands many languages, but the reranker is English-only, and Protect
 hides results it scores low. A search in another language therefore usually shows nothing. To
 try another cross-encoder, put its folder (one `.onnx` and its `tokenizer.json`) under
-`docker/models` and set `DIYKEY_RERANK_MODEL=/models/<folder>` in `.env`. Its scores then need
+`deploy/docker/models` and set `DIYKEY_RERANK_MODEL=/models/<folder>` in `.env`. Its scores then need
 `DIYKEY_RERANK_MIDPOINT` and `DIYKEY_RERANK_TEMPERATURE` in `diykey.env`
 ([models.md](models.md#deep-analysis-search)).
 
@@ -604,7 +688,7 @@ DIYKEY_PACKAGE_CAMERAS=<camera id>,<camera id>
 ```
 
 Camera ids are Protect's: each event's `timing` line in the key's log shows its `camera=`. Then
-`docker compose restart diykey`. For the alert, add an Alarm Manager rule with the trigger **AI
+`docker compose up -d`. For the alert, add an Alarm Manager rule with the trigger **AI
 Trigger**, the sentence `package`, and the front-door camera as its scope. Protect reads a rule's
 sentence once, when the rule is saved: a rule saved with an older diy-key, which did not know
 the word, has to be saved again.
@@ -615,13 +699,8 @@ It works best with **CLIP** (in the image by default) and **RAM++** (`DIYKEY_WIT
 - with RAM++, each parcel the detector finds is checked on its own crop, and the detector's
   score can be lower; without it the score must clear `DIYKEY_PACKAGE_MIN` + 0.1.
 
-| Setting | Default | |
-|---|---|---|
-| `DIYKEY_PACKAGE_MODEL` | unset: off | the `.onnx` file |
-| `DIYKEY_PACKAGE_CAMERAS` | unset: no camera | Protect camera ids, comma-separated |
-| `DIYKEY_PACKAGE_MIN` | `0.25` | the detector's score a parcel needs (0 to 1); raise it if bins or mats come through |
-| `DIYKEY_PACKAGE_FRAMES` | `2` | how many of the event's last key frames are searched (1 to 4); the last one is usually after the courier has left |
-| `DIYKEY_PACKAGE_DEVICE` | onnxruntime on the CPU | `CPU-OV` (OpenVINO's CPU plugin) or `GPU` (Intel GPU, low queue priority) |
+Raise `DIYKEY_PACKAGE_MIN` (default 0.25) if bins or mats come through. `DIYKEY_PACKAGE_FRAMES`
+and `DIYKEY_PACKAGE_DEVICE` are in [settings](settings.md#package-detection).
 
 **Plan for**, on the listed cameras only (other cameras cost nothing):
 
@@ -645,16 +724,17 @@ package: spot [484, 795, 35, 48] empty at 3 events; forgotten
 The event's `timing` line shows `package=<ms>/<frames>`. What diy-key remembers per camera is in
 the `state` volume, `package_memory/`.
 
-**Turn it off.** Empty `DIYKEY_PACKAGE_CAMERAS` or `DIYKEY_PACKAGE_MODEL` and restart. Package
-detections already sent stay on their events.
+**Turn it off.** Empty `DIYKEY_PACKAGE_CAMERAS` or `DIYKEY_PACKAGE_MODEL` and
+`docker compose up -d`. Package detections already sent stay on their events.
 
 **Licence.** OWLv2's weights are Apache-2.0 (Google); `OWLV2-LICENSE` sits next to the model.
 
 ## Tests
 
-The unit tests run in the built image:
+The unit tests run in a build stage of their own, from the repository root:
 
 ```bash
-docker build -f docker/Dockerfile -t diy-key .
-docker run --rm --network none diy-key python -m unittest discover -s tests
+docker build -f deploy/docker/Dockerfile --target test .
 ```
+
+The build fails if a test fails. The runtime image has no tests in it.

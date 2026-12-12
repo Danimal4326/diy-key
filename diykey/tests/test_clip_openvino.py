@@ -17,15 +17,12 @@ from unittest import mock
 import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import clip_embed as ce  # noqa: E402
-from core import config  # noqa: E402
-import clip_tokenizer  # noqa: E402
-import ucp4_client  # noqa: E402
+from diykey.ai import clip_embed as ce
+from diykey.core import config
+from diykey.ai import clip_tokenizer
+from diykey.protocol.ucp4 import client as ucp4_client
+from diykey.protocol.ucp4 import flags as feature_flags
 
 with open(os.path.join(_HERE, "fixtures", "clip_golden.json"), encoding="utf-8") as _f:
     GOLDEN = json.load(_f)
@@ -88,7 +85,7 @@ class PreprocessGoldenTest(unittest.TestCase):
             self.assertEqual(hashlib.sha256(x.tobytes()).hexdigest(), case["sha256"], label)
 
 
-# The fields clip_embed reads, as scripts/model_export/export_clip.py writes them.
+# The fields clip_embed reads, as tools/model_export/export_clip.py writes them.
 MANIFEST = {"embedding": {"dim": 768, "normalized": False},
             "image": {"xml": "clip-vit-l-14-image.xml", "input": "pixel_values",
                       "output": "embeds", "size": 224, "resize": "shortest",
@@ -345,7 +342,7 @@ class ImageSearchFlagTest(unittest.TestCase):
 
     def check(self, env, on):
         with mock.patch.dict(sys.modules, {"torch": None, "open_clip": None}):
-            self.assertEqual(ucp4_client._feature_flags(env)["supportImageSearch"]["enabled"], on)
+            self.assertEqual(feature_flags._feature_flags(env)["supportImageSearch"]["enabled"], on)
             self.assertEqual(ce.enabled(env), on)
             self.assertEqual("DIYKEY_CLIP=1" in ucp4_client.advanced_alarm_gaps(env), not on)
 

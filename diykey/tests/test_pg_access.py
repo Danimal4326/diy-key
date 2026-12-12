@@ -9,15 +9,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import pg_access  # noqa: E402
+from diykey.host import pg_access
 
-# What scripts/diykey_pg_init.sh appends, for the console it was set up with.
+# What deploy/macos/pg_init.sh appends, for the console it was set up with.
 INIT_BLOCK = ("\n# DIY-Key: only the Protect console, only over SSL.\n"
               "hostssl unifi-protect unifi-protect 192.0.2.1/32 scram-sha-256\n")
 STOCK = ("# TYPE  DATABASE        USER            ADDRESS                 METHOD\n"
@@ -161,14 +156,14 @@ class TestEnsureConsole(unittest.TestCase):
         return ok, calls
 
     def test_new_console_is_synced_and_reloaded(self):
-        with self.assertLogs("pg-access", level="INFO") as logs:
+        with self.assertLogs("diykey.pg", level="INFO") as logs:
             ok, calls = self._run()
         self.assertTrue(ok)
         self.assertEqual(calls, [("sync", "192.0.2.15"), "reload"])
         self.assertIn("rule updated and reloaded", "\n".join(logs.output))
 
     def test_unconfirmed_reload_is_not_reported_as_reloaded(self):
-        with self.assertLogs("pg-access", level="INFO") as logs:
+        with self.assertLogs("diykey.pg", level="INFO") as logs:
             ok, _ = self._run(reloaded=False)
         text = "\n".join(logs.output)
         self.assertTrue(ok)
@@ -181,14 +176,14 @@ class TestEnsureConsole(unittest.TestCase):
         self.assertEqual(calls, [("sync", "192.0.2.15")])
 
     def test_parse_errors_stop_the_reload(self):
-        with self.assertLogs("pg-access", level="WARNING") as logs:
+        with self.assertLogs("diykey.pg", level="WARNING") as logs:
             ok, calls = self._run(errors=["line 9: invalid IP address"])
         self.assertFalse(ok)
         self.assertNotIn("reload", calls)
         self.assertIn("keeps its old rules", "\n".join(logs.output))
 
     def test_sync_off_still_verifies(self):
-        with self.assertLogs("pg-access", level="WARNING") as logs:
+        with self.assertLogs("diykey.pg", level="WARNING") as logs:
             ok, calls = self._run(admitted=False, env={"DIYKEY_PG_HBA_SYNC": "0"})
         self.assertFalse(ok)
         self.assertEqual(calls, [])
@@ -196,7 +191,7 @@ class TestEnsureConsole(unittest.TestCase):
 
     def test_hba_file_elsewhere_still_verifies(self):
         # Docker: PostgreSQL's pg_hba.conf is in another container.
-        with self.assertLogs("pg-access", level="INFO") as logs:
+        with self.assertLogs("diykey.pg", level="INFO") as logs:
             ok, calls = self._run(changed=None)
         self.assertTrue(ok)
         self.assertEqual(calls, [("sync", "192.0.2.15")])
@@ -213,14 +208,14 @@ class TestEnsureConsole(unittest.TestCase):
         write.assert_not_called()
 
     def test_not_listening_warns_but_keeps_going(self):
-        with self.assertLogs("pg-access", level="WARNING") as logs:
+        with self.assertLogs("diykey.pg", level="WARNING") as logs:
             ok, _ = self._run(listening=False)
         self.assertTrue(ok)  # the session check still runs and has the last word
         self.assertIn("listen_addresses doesn't include 192.0.2.18", "\n".join(logs.output))
 
     def test_no_postgres_on_this_host(self):
         with mock.patch.object(pg_access, "psql_cmd", return_value=(None, "no DIYKEY_PG_SOCKET")):
-            with self.assertLogs("pg-access", level="INFO") as logs:
+            with self.assertLogs("diykey.pg", level="INFO") as logs:
                 self.assertFalse(pg_access.ensure_console("192.0.2.15"))
         self.assertIn("not checked", "\n".join(logs.output))
 
@@ -231,7 +226,7 @@ class TestSessionCheck(unittest.TestCase):
 
     def test_session_seen(self):
         with mock.patch.object(pg_access, "protect_sessions", return_value=5):
-            with self.assertLogs("pg-access", level="INFO") as logs:
+            with self.assertLogs("diykey.pg", level="INFO") as logs:
                 pg_access._check_session_later(self.gen, "192.0.2.15", 4, 0)
         self.assertIn("opened 1 session", "\n".join(logs.output))
 
@@ -246,7 +241,7 @@ class TestSessionCheck(unittest.TestCase):
                     '"unifi-protect", database "unifi-protect", SSL encryption\n')
         with mock.patch.object(pg_access, "protect_sessions", return_value=4), \
                 mock.patch.dict(os.environ, {"DIYKEY_PG_LOG": log_path}):
-            with self.assertLogs("pg-access", level="WARNING") as logs:
+            with self.assertLogs("diykey.pg", level="WARNING") as logs:
                 pg_access._check_session_later(self.gen, "192.0.2.15", 4, 0)
         out = "\n".join(logs.output)
         self.assertIn("no session from Protect", out)

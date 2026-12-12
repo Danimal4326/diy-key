@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Feature request
+description: Something the key should do, or do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: What you're trying to get done in Protect or on the key, and what stops you.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+  - type: textarea
+    id: protect
+    attributes:
+      label: What Protect does today
+      description: If Protect already asks an AI Key for this, say where you saw it (the feature in Protect, a log line, the Protect version).

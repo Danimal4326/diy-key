@@ -19,13 +19,31 @@ import subprocess
 import sys
 import time
 
-_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-if _THIS_DIR not in sys.path:
-    sys.path.insert(0, _THIS_DIR)
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Installed units and Docker's CMD run this file by path, so the package's parent goes on the path
+# here, and every child gets it through PYTHONPATH.
+REPO = os.path.dirname(HERE)
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
 
-from core import config, fw_release  # noqa: E402
+from diykey.core import config, fw_release  # noqa: E402
 
-HERE = _THIS_DIR
+
+def _reload_settings():
+    """In a container, take the console's settings from the mounted diykey.env on every start."""
+    from diykey.targets import envfile
+    from diykey import targets
+    path = targets.docker.mounted_env_file(os.environ)
+    if not path:
+        return
+    changes = envfile.container_changes(os.environ, path)
+    for key, value in changes.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    if changes:
+        print(f"Settings from {path}: {', '.join(sorted(changes))}")
 
 
 def _stop_all(procs):
@@ -48,6 +66,11 @@ def _stop_all(procs):
 
 
 def main():
+    started_with = dict(os.environ)
+    _reload_settings()
+    # The web UI signals this process to restart the key; a child that finds another parent
+    # (a stage run by hand) must not.
+    os.environ["DIYKEY_SUPERVISOR_PID"] = str(os.getpid())
     cfg = config.load_config_and_logging(sys.argv[1:])
     ap = argparse.ArgumentParser(description=__doc__)
     config.add_common_flags(ap)
@@ -66,12 +89,14 @@ def main():
                          "[console] host/port from diykey.cfg")
     ap.add_argument("--state-dir", default=None,
                     help="adopt_state.json/server.crt/server.key directory; defaults to "
-                         "stage1_http/ (keeps an already-adopted identity)")
+                         "/var/lib/diy-key/default (root) or ~/.diy-key/default/state, and an "
+                         "older one inside the checkout is moved there once")
     ap.add_argument("--device-id", default=cfg["device_id"])
     # Accepted so systemd units and plists that still pass --guid keep starting; unused.
     ap.add_argument("--guid", help=argparse.SUPPRESS)
-    ap.add_argument("--skip-grpc", action="store_true",
-                    help="skip the gRPC stage (also skipped when generated/ is empty)")
+    # Accepted so the Docker image and older units that pass it keep starting; there is no
+    # gRPC stub any more (Protect serves ProtectAPI itself and never calls a device's).
+    ap.add_argument("--skip-grpc", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if os.geteuid() != 0 and sys.platform != "darwin":
@@ -96,7 +121,8 @@ def main():
             print(f"WARNING: could not resolve {args.iface}'s IP, binding 0.0.0.0 -- "
                   f"this instance will collide with any other instance's ports")
 
-    args.state_dir = config.resolve_state_dir(args.state_dir)
+    from diykey.core import state
+    args.state_dir = config.resolve_state_dir(state.settle(args.state_dir))
     print(f"Using state dir {args.state_dir}")
 
     # Stages read the pin live, so discovery must not advertise the default first.
@@ -112,58 +138,50 @@ def main():
     if args.debug:
         common += ["--debug"]
 
-    def stage(script, *extra):
-        return [sys.executable, os.path.join(HERE, *script.split("/")), *extra, *common]
+    child_env = dict(os.environ)
+    child_env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (REPO, os.environ.get("PYTHONPATH", "")) if p)
+
+    def stage(module, *extra):
+        return [sys.executable, "-m", module, *extra, *common]
 
     identity = ["--iface", args.iface, "--bind-ip", args.bind_ip, "--mac", args.mac,
                 "--state-dir", args.state_dir]
-    net_identity = ["--iface", args.iface, "--bind-ip", args.bind_ip, "--mac", args.mac]
 
-    beacon_args = stage("stage1_discovery/beacon.py", *identity, "--hostname", args.hostname,
+    beacon_args = stage("diykey.protocol.discovery", *identity, "--hostname", args.hostname,
                         "--device-id", args.device_id)
-    http_args = stage("stage1_http/adopt_http.py", *identity, "--hostname", args.hostname,
+    http_args = stage("diykey.protocol.adopt_http", *identity, "--hostname", args.hostname,
                       "--device-id", args.device_id)
-    wss_args = stage("stage3_wss/ucp4_client.py", *identity,
+    wss_args = stage("diykey.protocol.ucp4.client", *identity,
                      "--device-id", args.device_id)
-    model_args = stage("stage4_modelserver/model_server.py", "--bind-ip", args.bind_ip)
     if fallback:
         wss_args += ["--fallback-host-port", fallback]
 
     procs = [
-        subprocess.Popen(beacon_args),
-        subprocess.Popen(http_args),
-        subprocess.Popen(wss_args),
-        subprocess.Popen(model_args),
+        subprocess.Popen(beacon_args, env=child_env),
+        subprocess.Popen(http_args, env=child_env),
+        subprocess.Popen(wss_args, env=child_env),
     ]
-
-    if not args.skip_grpc:
-        generated = os.path.join(HERE, "stage2_grpc", "generated")
-        if not os.path.isdir(generated) or not os.listdir(generated):
-            print("!! stage2_grpc/generated is empty -- run stage2_grpc/generate_pb2.sh "
-                  "first, or pass --skip-grpc", file=sys.stderr)
-        else:
-            procs.append(subprocess.Popen(stage(
-                "stage2_grpc/server.py", *net_identity, "--hostname", args.hostname)))
 
     # The reporter and the web UI are optional: their exit is logged and the
     # emulated device keeps running, so an orchestrator problem never takes it down.
     optional = []
     if os.environ.get("DIYKEY_ORCHESTRATOR", "1") != "0":
         optional.append(subprocess.Popen(stage(
-            "stage6_orchestrator/reporter.py",
+            "diykey.orchestrator.reporter",
             "--state-dir", args.state_dir,
             "--bind-ip", args.bind_ip,
             "--hostname", args.hostname,
-            "--device-id", args.device_id)))
+            "--device-id", args.device_id), env=child_env))
     else:
         print("Orchestrator reporter disabled (DIYKEY_ORCHESTRATOR=0)")
 
     if os.environ.get("DIYKEY_WEBUI", "1") != "0":
         optional.append(subprocess.Popen(stage(
-            "stage7_webui/webui.py",
+            "diykey.webui.server",
             "--state-dir", args.state_dir,
             "--hostname", args.hostname,
-            "--device-id", args.device_id)))
+            "--device-id", args.device_id), env=child_env))
     else:
         print("Web UI disabled (DIYKEY_WEBUI=0)")
 
@@ -172,10 +190,19 @@ def main():
     def _on_term(*_):
         raise KeyboardInterrupt
 
+    restart = []
+    signal.signal(signal.SIGHUP, lambda *_: restart.append(True))
     signal.signal(signal.SIGTERM, _on_term)
     signal.signal(signal.SIGINT, _on_term)
     try:
         while True:
+            if restart:
+                print("Restarting every component with the saved settings")
+                _stop_all(procs + optional)
+                sys.stdout.flush()
+                # Same process, so this works whatever the container's restart policy is.
+                os.execve(sys.executable, [sys.executable, os.path.abspath(__file__),
+                                           *sys.argv[1:]], started_with)
             for p in procs:
                 rc = p.poll()
                 if rc is not None:

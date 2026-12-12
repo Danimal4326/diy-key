@@ -2,31 +2,31 @@
 # Features
 
 What each AI feature gives you in UniFi Protect, how to turn it on, and how to tell it works.
-Written for Protect 7.3.74.
+Written for Protect 7.4.114.
 
 Each feature needs two things:
 
-- **On the key**: the setting and model. They are listed in the settings tables of
-  [docker.md](docker.md), [linux.md](linux.md) and [macos.md](macos.md), and the models are in
-  [models.md](models.md). A feature the key is not set up for is not offered to Protect, so its
+- **On the key**: the setting and model. The settings are listed in [settings.md](settings.md),
+  how to set them per runtime in [docker.md](docker.md), [linux.md](linux.md) and
+  [macos.md](macos.md), and the models are in [models.md](models.md). A feature the key is not set up for is not offered to Protect, so its
   option stays greyed out. Face recognition, licence plates and Face Enhance are the exception:
   like a real AI Key, the key offers them unless set to `0`, and without their model their
   tasks fail.
 - **In Protect**: the feature switched on for the cameras you want, in Protect's AI settings.
   Protect only sends the key work for those cameras.
 
-After changing the key's settings, restart it. After the key starts offering a new feature,
-reload Protect in the browser, so the UI shows the option.
+After changing the key's settings, restart it (Docker: `docker compose up -d`, which recreates the
+container with the new settings). After the key starts offering a new feature, reload Protect in
+the browser, so the UI shows the option.
 
 ## At a glance
 
 | Feature | What you get in Protect | Key setting |
 |---|---|---|
 | Object tags and descriptions | Tags and a short description on each event; tag search | `DIYKEY_RAM_MODEL` (`DIYKEY_RAM_PLUS_MODEL` for more tags) |
-| Second Stage Verification | Fewer false person, vehicle and animal events | `DIYKEY_RAM_MODEL`; person also needs `DIYKEY_REID_MODEL` |
 | Retroactive processing | Tags for recordings made before the key was adopted | `DIYKEY_RAM_MODEL` |
 | Find Anything | Search events in plain words ("white van", "dog in the yard") | `DIYKEY_CLIP_MODEL` |
-| Person re-ID | Tap a person to find the same person in other events | `DIYKEY_REID_MODEL` |
+| Person re-ID | Tap a person to find the same person in other events | `DIYKEY_REID_MODEL`; `DIYKEY_PERSON_REID=0` turns it off |
 | Face recognition | Faces grouped into people on the Faces page | `DIYKEY_FACE` |
 | Face Enhance | The Enhance button on the Faces page | `DIYKEY_FACE_ENHANCE_MODEL` |
 | Licence plates | Plate number, vehicle type and colour on each car's card; vehicles grouped by plate | `DIYKEY_LPR` |
@@ -45,25 +45,6 @@ description. Protect shows them on the event and uses them in search.
   event.
 - With `DIYKEY_SCENE_MEMORY=1` the key learns what is always in the picture for each camera, so
   a parked car stops showing up in every event.
-
-## Second Stage Verification
-
-The key looks again at each person, vehicle or animal a camera detects and sends Protect its
-verdict, which Protect shows as the detection's type and confidence. When the key sees the same
-kind of object, the detection keeps its type and its confidence goes up a little. The type
-changes only when the key is very sure the object is something else (`DIYKEY_VERIFY_OVERRIDE`,
-default 0.8); below that, or when it finds nothing, the camera's detection stands.
-
-- **Protect:** turn on Second Stage Verification for each object type, and put the cameras on the
-  AI Key's list: all cameras, or each camera you want checked. Protect sends nothing for a
-  camera that is not on it. See [Second Stage Verification does nothing for a
-  camera](#second-stage-verification-does-nothing-for-a-camera).
-- Detections from UniFi cameras trigger it.
-- **Person is offered by default** (`supportPersonReId`); `DIYKEY_PERSON_REID=0` hides it.
-  `DIYKEY_REID_MODEL` adds the tap-to-find vectors and is not needed for this class. Reload the
-  browser after changing it.
-- **Works when:** the key's log shows `verify <event> … claimed person -> person 0.93 …` and a
-  `fastReverification … -> 200` line, and the detection's confidence in Protect goes up.
 
 ## Retroactive processing
 
@@ -89,6 +70,9 @@ Search all events in plain words. Results are the objects whose picture best mat
 
 Tap a person in an event to find the same person in other events. The key stores a "looks
 like" vector for each person it sees. Events from before the key had the model have none.
+
+- The key offers person re-ID to Protect by default; `DIYKEY_PERSON_REID=0` withdraws it. Reload
+  Protect in the browser after changing it.
 
 ## Face recognition
 
@@ -201,25 +185,14 @@ Captions of what people say near a camera.
 
 **Symptom:** pressing Enhance on a face shows nothing. The key's log shows no `enhanceImage`.
 
-**Cause:** in Protect 7.3.74, Enhance only uses an AI Key when Face Enhance is set to all
-cameras. With a camera list it drops the job without an error, even for a camera on the list.
+**Cause:** Protect (7.3.74 and 7.4.114) only uses an AI Key for Enhance when Face Enhance is set
+to all cameras. With a camera list it drops the job without an error, even for a camera on the list.
 Speech to text and the other features honour the list; Enhance doesn't.
 
 **Workaround:** set Face Enhance to all cameras. Protect's UI has no switch for this, so set it
 through Protect's API: in the NVR's `aiFeatureSettings`, set `faceEnhanceSettings` to
 `{"enabled": true, "allCameras": true, "cameras": []}`. Enhance only runs when you press it, so
 this adds no background work, and Enhance then reaches the key.
-
-### Second Stage Verification does nothing for a camera
-
-**Symptom:** detections from a camera keep the camera's confidence, and the key's log shows no
-`verify` line for them.
-
-**Cause:** Protect sends a detection to the key only when its camera is on the AI Key's Second
-Stage Verification list. For any other camera it skips the check without an error.
-
-**Workaround:** in Protect, set the AI Key's Second Stage Verification to all cameras, or add the
-camera to its list.
 
 ### Descriptions take longer with attributes on
 
@@ -268,6 +241,22 @@ as very long.
 for that phrase restarts the 5 minutes.
 
 **Workaround:** when testing, change the wording.
+
+### Some alarm triggers are greyed out
+
+**Cause:** the Package, PPE Violation and Line Crossing triggers depend on the cameras, not on
+the key. Each turns on once one adopted camera qualifies: Line Crossing needs a line drawn on a
+camera, Package needs a camera that detects packages itself, and PPE Violation needs a camera
+with a helmet or vest safety zone.
+
+**Workaround:** draw a line, or set up the zone, on a camera that supports it.
+
+### Protect logs "Failed to get device details from Network application … 404"
+
+**Cause:** Protect asks the UniFi Network app for each device's uplink and Wi-Fi state. Network
+doesn't know the key's MAC, so it answers 404, and Protect keeps the values it had.
+
+**Workaround:** none needed; it is harmless.
 
 ### Alarm rules can't be added through Protect's API
 

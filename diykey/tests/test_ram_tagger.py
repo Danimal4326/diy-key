@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """build_result: tagObjs from roiMeta (SW:2737-2760), and never searchSnapshots."""
 import os
-import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -9,14 +8,9 @@ import unittest.mock
 import cv2
 import numpy as np
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_HERE = os.path.dirname(os.path.abspath(__file__))
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss"), _HERE):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import ram_tagger  # noqa: E402
-from protect_labels import convert_ram_tags_to_labels  # noqa: E402
+from diykey.ai import ram_tagger
+from diykey.tests.protect_labels import convert_ram_tags_to_labels
 
 
 class FakeTagger:
@@ -504,8 +498,8 @@ class ClipVetoTest(unittest.TestCase):
         self.addCleanup(env.stop)
         for k in ("DIYKEY_TRUST_CLAIMED_TYPE", "DIYKEY_REID_MODEL", "DIYKEY_CLIP_VETO"):
             os.environ.pop(k, None)
-        for target, value in (("clip_embed.image_embed", lambda img: [1.0, 0.0]),
-                              ("clip_embed.blend", lambda vec, tags: vec)):
+        for target, value in (("diykey.ai.clip_embed.image_embed", lambda img: [1.0, 0.0]),
+                              ("diykey.ai.clip_embed.blend", lambda vec, tags: vec)):
             p = unittest.mock.patch(target, value)
             p.start()
             self.addCleanup(p.stop)
@@ -515,7 +509,7 @@ class ClipVetoTest(unittest.TestCase):
         plus = make_plus(self.tmp.name, list(probs), set(self.NAMES), names=self.NAMES,
                          thresholds=[0.5] * 5)
         hint = hint or {"objectType": "animal", "confidence": 91}
-        with unittest.mock.patch("ram_tagger.not_animal_prob", lambda vec: p_not):
+        with unittest.mock.patch("diykey.ai.ram_tagger.not_animal_prob", lambda vec: p_not):
             thumb, = ram_tagger.thumbnail_tags(CocoTagger(list(coco), plus),
                                                [{"trackerID": 7, "keyMomentMs": 1,
                                                  "img": self.img, "hint": hint}], {"cat"})
@@ -544,7 +538,7 @@ class ClipVetoTest(unittest.TestCase):
             self.assertNotIn(t, tags)
 
     def test_clip_failure_keeps_the_tags(self):
-        with unittest.mock.patch("clip_embed.image_embed",
+        with unittest.mock.patch("diykey.ai.clip_embed.image_embed",
                                  side_effect=RuntimeError("mps oom")):
             tags, thumb = self.thumb(0.99)
         self.assertIn("animal", tags)
@@ -556,7 +550,7 @@ class ClipVetoTest(unittest.TestCase):
         self.assertIn("person", tags)
 
     def test_without_clip_nothing_is_vetoed(self):
-        with unittest.mock.patch("clip_embed.image_embed", lambda img: None):
+        with unittest.mock.patch("diykey.ai.clip_embed.image_embed", lambda img: None):
             tags, thumb = self.thumb(0.99)
         self.assertIn("animal", tags)
         self.assertNotIn("imgEmbed", thumb)
@@ -564,7 +558,7 @@ class ClipVetoTest(unittest.TestCase):
 
 class LabelProbsTest(unittest.TestCase):
     def test_softmax_over_cached_label_vectors(self):
-        import clip_embed
+        from diykey.ai import clip_embed
         axes = {"crack in the pavement": [1.0, 0.0], "cat": [0.0, 1.0]}
 
         def fake_text(text):
@@ -572,7 +566,7 @@ class LabelProbsTest(unittest.TestCase):
 
         clip_embed._label_cache.clear()
         self.addCleanup(clip_embed._label_cache.clear)
-        with unittest.mock.patch("clip_embed.text_embed", side_effect=fake_text) as te:
+        with unittest.mock.patch("diykey.ai.clip_embed.text_embed", side_effect=fake_text) as te:
             probs = clip_embed.label_probs([0.995, 0.0999], ["crack in the pavement", "cat"])
             clip_embed.label_probs([0.0, 1.0], ["crack in the pavement", "cat"])
         self.assertAlmostEqual(sum(probs.values()), 1.0, places=6)

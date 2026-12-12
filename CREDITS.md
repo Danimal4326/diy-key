@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Credits
 
 The AI Key emulator's protocol code is original to this project. The shared
@@ -6,10 +7,10 @@ plumbing imported from the sibling **pi-port** project (also by hutchx86) is:
 | File | Origin |
 |---|---|
 | `diykey/core/config.py` | derived from `piport/config.py` |
-| `diykey/core/instance_manager.py` | derived from `piport/instance_manager.py` |
-| `diykey/stage1_discovery/beacon.py` | rewritten on `piport/discovery.py` |
-| `diykey/stage1_http/adopt_http.py` | state/TLS handling from `piport/http_api.py` |
-| `diykey/stage3_wss/ucp4_client.py` | framing/reconnect handling from `piport/ucp4_client.py` |
+| `diykey/targets/systemd.py` (the instance manager) | derived from `piport/instance_manager.py` |
+| `diykey/protocol/discovery.py` | rewritten on `piport/discovery.py` |
+| `diykey/protocol/adopt_http.py` | state/TLS handling from `piport/http_api.py` |
+| `diykey/protocol/ucp4/client.py`, `wire.py` | framing/reconnect handling from `piport/ucp4_client.py` |
 | `diykey/run_all.py` | supervision policy from `piport/run_all.py` |
 | `diykey/tests/*` | adapted from `piport/tests/*` |
 
@@ -23,7 +24,7 @@ The five-view local console (Activity, Services, Modules, Models and Settings), 
 cards and settings layout, the compact task counters and the service and endpoint views are
 based on a prototype by **redalert11** ([GitHub](https://github.com/redalert11)), shared as a
 Claude artifact. The prototype used example data and did not reach a real key; the
-implementation in `diykey/stage7_webui/` is original to this project.
+implementation in `diykey/webui/` is original to this project.
 
 ## Third-party code
 
@@ -31,9 +32,9 @@ Third-party code under its own licence:
 
 | File | Origin | Licence |
 |---|---|---|
-| `diykey/stage3_wss/clip_tokenizer.py` | `SimpleTokenizer` from open_clip 4.2.2 (`open_clip/tokenizer.py`), itself from OpenAI's CLIP; trimmed to encoding, numpy output, ftfy/regex optional | MIT, Copyright (c) 2021 OpenAI and (c) 2012-2021 Gabriel Ilharco et al.; notice kept in the file |
+| `diykey/ai/clip_tokenizer.py` | `SimpleTokenizer` from open_clip 4.2.2 (`open_clip/tokenizer.py`), itself from OpenAI's CLIP; trimmed to encoding, numpy output, ftfy/regex optional | MIT, Copyright (c) 2021 OpenAI and (c) 2012-2021 Gabriel Ilharco et al.; notice kept in the file |
 
-`_build()` in `diykey/stage3_wss/reid_model.py` re-implements the OSNet-AIN x1.0 network of
+`_build()` in `diykey/ai/reid_model.py` re-implements the OSNet-AIN x1.0 network of
 **torchreid** (KaiyangZhou/deep-person-reid, `torchreid/models/osnet_ain.py`), with the same
 module names so its published checkpoints load unchanged. torchreid is under the MIT licence:
 
@@ -62,4 +63,4 @@ SOFTWARE.
 ```
 
 The OSNet-AIN MSMT17 weights (Hugging Face `kaiyangzhou/osnet`, MIT) are downloaded by the user
-or by `scripts/model_export/export_osnet.py`; no weights are in this repository.
+or by `tools/model_export/export_osnet.py`; no weights are in this repository.

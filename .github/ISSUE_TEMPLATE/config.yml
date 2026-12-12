@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/hutchx86/diy-key/security/advisories/new
+    about: Privately, not in a public issue.

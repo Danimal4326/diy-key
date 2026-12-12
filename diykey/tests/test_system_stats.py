@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 hutchx86
 """Unit tests for system_stats.py: CPU delta maths and the firmware-shaped sampler."""
-import os
 import sys
 import time
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import system_stats  # noqa: E402
+from diykey.host import system_stats
 
 
 class TestCpuDelta(unittest.TestCase):

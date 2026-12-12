@@ -8,28 +8,91 @@ format is refused at load time, with a warning in the log, and that feature stay
 
 | Feature | Setting | Recommended | Docker | Manual install |
 |---|---|---|---|---|
-| Tags, verification, retroactive processing | `DIYKEY_RAM_MODEL` | YOLOv9-s 320, ONNX | built in | `scripts/model_export/export_yolov9.py` |
-| Extra tags (optional) | `DIYKEY_RAM_PLUS_MODEL` | RAM++ swin-L, ONNX | `DIYKEY_WITH_RAM_PLUS=1` | `scripts/model_export/export_ram_plus.py` |
-| Find Anything | `DIYKEY_CLIP_MODEL` | CLIP ViT-L/14 (OpenAI weights), OpenVINO IR | built in | `scripts/model_export/export_clip.py` |
-| Person re-ID, tap-to-find | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17, ONNX | built in | `scripts/model_export/export_osnet.py` |
-| Face recognition | `DIYKEY_FACE_MODELS` (folder) | YuNet 2023mar + SFace 2021dec | built in | the two `.onnx` files from opencv_zoo (URLs and sha256 in `docker/Dockerfile`) |
-| Faces-page Enhance (optional) | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.3, ONNX | `DIYKEY_WITH_FACE_ENHANCE=1` | `scripts/model_export/export_gfpgan.py` |
-| Package detection (optional, per camera) | `DIYKEY_PACKAGE_MODEL` | OWLv2 B/16 with fixed prompts, ONNX | `DIYKEY_WITH_PACKAGE=1` | `scripts/model_export/export_owlv2.py` |
+| Tags, verification, retroactive processing | `DIYKEY_RAM_MODEL` | YOLOv9-s 320, ONNX | built in | `tools/model_export/export_yolov9.py` |
+| Extra tags (optional) | `DIYKEY_RAM_PLUS_MODEL` | RAM++ swin-L, ONNX | `DIYKEY_WITH_RAM_PLUS=1` | `tools/model_export/export_ram_plus.py` |
+| Find Anything | `DIYKEY_CLIP_MODEL` | CLIP ViT-L/14 (OpenAI weights), OpenVINO IR | built in | `tools/model_export/export_clip.py` |
+| Person re-ID, tap-to-find | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17, ONNX | built in | `tools/model_export/export_osnet.py` |
+| Face recognition | `DIYKEY_FACE_MODELS` (folder) | YuNet 2023mar + SFace 2021dec | built in | the two `.onnx` files from opencv_zoo (URLs and sha256 in `deploy/docker/Dockerfile`) |
+| Faces-page Enhance (optional) | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.3, ONNX | `DIYKEY_WITH_FACE_ENHANCE=1` | `tools/model_export/export_gfpgan.py` |
+| Package detection (optional, per camera) | `DIYKEY_PACKAGE_MODEL` | OWLv2 B/16 with fixed prompts, ONNX | `DIYKEY_WITH_PACKAGE=1` | `tools/model_export/export_owlv2.py` |
 | Licence plates: reading | `DIYKEY_LPR_OCR_MODEL` | `cct-s-v2-global-model` | built in (build arg `LPR_OCR_MODEL`) | a model name (downloaded on first use), or a local model, see below |
 | Licence plates: finding | `DIYKEY_LPR_DETECTOR_MODEL` | `yolo-v9-t-384-license-plate-end2end` | built in (build arg `LPR_DETECTOR_MODEL`) | a model name (downloaded on first use) |
-| AI Summary | `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_MODEL` | Qwen3-VL-2B int4 on OpenVINO Model Server | `compose.vlm.yaml` + `docker/fetch-vlm.sh` | any OpenAI-compatible server, or `mlx` on macOS |
-| Deep Analysis search: text vectors | `DIYKEY_E5_MODEL` (folder) | multilingual-e5-small, ONNX (MIT) | `compose.session-search.yaml` + `docker/fetch-session-search.sh` | `docker/fetch-session-search.sh multilingual-e5-small <folder>` |
-| Deep Analysis search: reranking | `DIYKEY_RERANK_MODEL` (folder) | ms-marco-MiniLM-L6-v2, ONNX (Apache-2.0) | `compose.session-search.yaml` + `docker/fetch-session-search.sh` | `docker/fetch-session-search.sh ms-marco-MiniLM-L6-v2 <folder>` |
+| AI Summary | `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_MODEL` | Qwen3-VL-2B int4 on OpenVINO Model Server | `compose.vlm.yaml` + `tools/fetch/fetch-vlm.sh` | any OpenAI-compatible server, or `mlx` on macOS |
+| Deep Analysis search: text vectors | `DIYKEY_E5_MODEL` (folder) | multilingual-e5-small, ONNX (MIT) | `compose.session-search.yaml` + `tools/fetch/fetch-session-search.sh` | `tools/fetch/fetch-session-search.sh multilingual-e5-small <folder>` |
+| Deep Analysis search: reranking | `DIYKEY_RERANK_MODEL` (folder) | ms-marco-MiniLM-L6-v2, ONNX (Apache-2.0) | `compose.session-search.yaml` + `tools/fetch/fetch-session-search.sh` | `tools/fetch/fetch-session-search.sh ms-marco-MiniLM-L6-v2 <folder>` |
 
 Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_CLIP_DEVICE`,
 `DIYKEY_REID_DEVICE`, `DIYKEY_FACE_ENHANCE_PROVIDER`, `DIYKEY_PACKAGE_DEVICE`, `DIYKEY_E5_DEVICE`,
-`DIYKEY_RERANK_DEVICE`) is described in
-[docker.md](docker.md#models-in-the-image) and the settings tables of [linux.md](linux.md) and
-[macos.md](macos.md).
+`DIYKEY_RERANK_DEVICE`) is described in [settings.md](settings.md), and for Docker in
+[docker.md](docker.md#models-in-the-image).
 
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for
 multilingual-e5-small by name and stores its 384-d vectors.
+
+## Converting from the console
+
+The web console's model library can run the exporters above for you: **Import or convert…**,
+**Convert**, pick the exporter, **Start conversion**. YOLOv9 (GPL-3.0) and GFPGAN (third-party
+notices, non-commercial weights) ask you to tick their licence note first. The job card shows
+the step (download, verify, export, check, install), the last log lines, and Cancel. The result
+goes into the model library as a folder with a `model.json` (kind, files, sha256, source
+`convert:<exporter>`, licence, pinned source), and the feature's model drop-down lists it.
+
+The exporters need torch, which the key's image does not have, so a separate **converter** runs
+them. The key never starts it: start it yourself when a job says it is waiting for one. It takes
+one job at a time, runs the exporter under `nice -n 15` with at most 8 threads, and downloads
+only the pinned sources, each checked against its sha256. It needs internet access while it
+downloads.
+
+| Exporter | Output | Download | Memory |
+|---|---|---|---|
+| `export_osnet.py` | 9.5 MB | 17 MB | — |
+| `export_yolov9.py` | 28 MB | weights and a git checkout | — |
+| `export_gfpgan.py` | 342 MB | 349 MB | about 3 GB |
+| `export_owlv2.py` | 343 MB | 0.6 GB | about 4 GB |
+| `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
+| `export_ram_plus.py` | 1.85 GB | about 3 GB | several GB |
+
+**Docker.** The converter is the `converter` service, under the compose profile `convert`, built
+from the Dockerfile's `converter` target (the stage that builds the image's models). It shares
+two folders with the key: the jobs volume (`/convert-jobs`) and the model library
+(`DIYKEY_MODEL_LIBRARY_DIR`, default `deploy/docker/models-lib`, mounted at `/models-lib`). It has no
+ports, no Docker socket, none of the key's state, and its own network instead of the key's LAN
+address. From `deploy/docker/`:
+
+```bash
+docker compose --profile convert up -d converter    # start; it waits for jobs
+docker compose logs -f converter
+docker compose --profile convert stop converter      # when you are done
+```
+
+It uses at most 8 CPUs; on a host with fewer, set `DIYKEY_CONVERT_CPUS` in `.env` (Docker refuses
+more CPUs than the host has). Stopping it during a job marks the job failed; Retry runs it again.
+
+**macOS and Linux.** Run the converter from a checkout, in the export venv from
+[tools/model_export/README.md](../tools/model_export/README.md#setup), with the console's
+jobs folder (`<state-dir>/convert-jobs`, or `DIYKEY_CONVERT_JOBS`) and model library
+(`<state-dir>/models`, or `DIYKEY_MODEL_LIBRARY`). The waiting job's card shows the command with
+this instance's paths. On macOS:
+
+```bash
+~/model-export-venv/bin/python tools/model_export/run_job.py \
+    --jobs ~/.diy-key/<instance>/state/convert-jobs --library ~/.diy-key/<instance>/state/models \
+    --clip-python ~/clip-export-venv/bin/python
+```
+
+On Linux the instance folder belongs to root, so run it with `sudo`:
+
+```bash
+sudo ~/model-export-venv/bin/python tools/model_export/run_job.py \
+    --jobs /var/lib/diy-key/<instance>/convert-jobs --library /var/lib/diy-key/<instance>/models \
+    --clip-python ~/clip-export-venv/bin/python
+```
+
+`--clip-python` is only needed for CLIP, which exports from its own venv. Ctrl-C stops it. The
+downloads stay in `<jobs>/.work/` after a failed job, so a retry does not fetch them again; a
+job that succeeds or is cancelled removes them.
 
 ## Licence plates
 
@@ -57,7 +120,7 @@ model, put it in the folder mounted at `/models` and set
 Deep Analysis search needs both models and a PostgreSQL with search extensions; how to set it
 all up in Docker is in [docker.md](docker.md#deep-analysis-search). Each model is a folder with
 one `.onnx` (at the top or under `onnx/`) and the publisher's `tokenizer.json`, which is what
-`docker/fetch-session-search.sh` downloads (pinned revision, sha256-checked). Both run on
+`tools/fetch/fetch-session-search.sh` downloads (pinned revision, sha256-checked). Both run on
 onnxruntime on the CPU, which needs no setup; `DIYKEY_E5_DEVICE` / `DIYKEY_RERANK_DEVICE` set to
 `CPU-OV` or `GPU` run them on OpenVINO instead.
 

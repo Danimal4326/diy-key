@@ -4,25 +4,19 @@
 import io
 import json
 import os
-import sys
 import tempfile
-import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 from urllib import error
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for _path in (_ROOT, os.path.join(_ROOT, "stage6_orchestrator"), os.path.join(_ROOT, "stage3_wss")):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
 
-import client  # noqa: E402
-import control  # noqa: E402
-import payload  # noqa: E402
+from diykey.orchestrator import client
+from diykey import targets
+from diykey.orchestrator import control
+from diykey.orchestrator import payload
 
-for _key in [k for k in os.environ if k.startswith("DIY_ORCHESTRATOR_")]:
+for _key in [k for k in os.environ if k.startswith(("DIYKEY_ORCHESTRATOR_", "DIYKEY_ORCHESTRATOR_"))]:
     os.environ.pop(_key, None)
 
 
@@ -31,12 +25,12 @@ def runtime(now, connected=True, dropped=0):
         "written_at": now.isoformat().replace("+00:00", "Z"),
         "connected": connected,
         "console_host": "console.example",
-        "ai_mode": "second_verifier",
+        "ai_mode": "standard",
         "queues": {
             "all": {"queued": 2, "running": 1, "dropped": dropped},
             "ram": {"queued": 2, "running": 1, "dropped": 0},
         },
-        "models": ["second_verifier_mlabel"],
+        "models": ["yolov9_s"],
     }
 
 
@@ -92,7 +86,7 @@ class TestPayload(unittest.TestCase):
             {"queue-all", "queue-ram"})
         self.assertEqual(
             {e["id"] for e in report["entities"] if e["kind"] == "model"},
-            {"model-second_verifier_mlabel"})
+            {"model-yolov9_s"})
 
     def test_outage_summary_is_included(self):
         outage = {"start": "2026-12-04T06:00:00Z", "end": "2026-12-04T10:00:00Z",
@@ -158,21 +152,27 @@ class TestPayload(unittest.TestCase):
 
 
 class TestClientConfig(unittest.TestCase):
+    def test_old_setting_names_still_work(self):
+        env = {"DIY_ORCHESTRATOR_INTERVAL": "45", "DIYKEY_ORCHESTRATOR_CA": "/new.pem",
+               "DIY_ORCHESTRATOR_CA": "/old.pem"}
+        self.assertEqual(client.env_setting("INTERVAL", env), "45")
+        self.assertEqual(client.env_setting("CA", env), "/new.pem")
+        self.assertIsNone(client.env_setting("KEY", env))
+
     def test_commands_url_from_report(self):
-        url = client.commands_url_from_env("https://orch.example/api/v1/report")
+        url = client.commands_url("https://orch.example/api/v1/report", None)
         self.assertEqual(url, "https://orch.example/api/v1/commands")
 
     def test_explicit_commands_url_wins(self):
-        with mock.patch.dict(os.environ, {
-                "DIY_ORCHESTRATOR_COMMANDS_ENDPOINT": "https://orch.example/custom/commands"}):
-            self.assertEqual(
-                client.commands_url_from_env("https://orch.example/api/v1/report"),
-                "https://orch.example/custom/commands")
+        self.assertEqual(
+            client.commands_url("https://orch.example/api/v1/report",
+                                "https://orch.example/custom/commands"),
+            "https://orch.example/custom/commands")
 
     def test_both_keys_required(self):
         with mock.patch.dict(os.environ, {
-                "DIY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
-                "DIY_ORCHESTRATOR_KEY": ""}):
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": ""}):
             with self.assertRaises(ValueError):
                 client.report_config_from_env()
 
@@ -187,7 +187,7 @@ class TestClientConfig(unittest.TestCase):
             client.validate_url("https://orch.example/api/v1/report?x=1")
 
     def test_http_allowed_on_loopback_and_private_hosts(self):
-        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": ""}):
+        with mock.patch.dict(os.environ, {"DIYKEY_ORCHESTRATOR_ALLOW_HTTP": ""}):
             for url in (
                 "http://127.0.0.1:8080/api/v1/report",
                 "http://[::1]:8080/api/v1/report",
@@ -201,7 +201,7 @@ class TestClientConfig(unittest.TestCase):
                 client.validate_url(url)
 
     def test_http_rejected_on_public_and_link_local_hosts(self):
-        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": ""}):
+        with mock.patch.dict(os.environ, {"DIYKEY_ORCHESTRATOR_ALLOW_HTTP": ""}):
             for url in (
                 "http://8.8.8.8:8080/api/v1/report",
                 "http://192.0.2.10:8080/api/v1/report",
@@ -214,20 +214,20 @@ class TestClientConfig(unittest.TestCase):
                     client.validate_url(url)
 
     def test_http_override_allows_public_hosts(self):
-        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_ALLOW_HTTP": "1"}):
+        with mock.patch.dict(os.environ, {"DIYKEY_ORCHESTRATOR_ALLOW_HTTP": "1"}):
             client.validate_url("http://8.8.8.8:8080/api/v1/report")
             client.validate_url("http://orchestrator.example.com/api/v1/report")
 
     def test_control_key_must_look_like_a_key(self):
-        with mock.patch.dict(os.environ, {"DIY_ORCHESTRATOR_CONTROL_KEY": "nope"}):
+        with mock.patch.dict(os.environ, {"DIYKEY_ORCHESTRATOR_CONTROL_KEY": "nope"}):
             with self.assertRaises(ValueError):
                 client.control_key_from_env()
 
     def test_interval_validation(self):
         with mock.patch.dict(os.environ, {
-                "DIY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
-                "DIY_ORCHESTRATOR_KEY": "diyo_x",
-                "DIY_ORCHESTRATOR_INTERVAL": "0"}):
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": "diyo_x",
+                "DIYKEY_ORCHESTRATOR_INTERVAL": "0"}):
             with self.assertRaises(ValueError):
                 client.report_config_from_env()
 
@@ -477,7 +477,7 @@ class TestRunner(unittest.TestCase):
         self.assertNotIn("c0", runner.seen)
 
     def test_reporter_wires_the_state_dir(self):
-        import reporter
+        from diykey.orchestrator import reporter
         with mock.patch.object(reporter.control, "Runner") as runner_cls, \
                 mock.patch.object(reporter.threading, "Thread") as thread_cls, \
                 mock.patch.object(reporter.config, "load_config_and_logging",
@@ -501,6 +501,10 @@ class TestSettings(unittest.TestCase):
         for key in ("DIYKEY_FACE", "DIYKEY_FACE_THRESH", "DIYKEY_DEBUG",
                     "DIYKEY_VLM_API_KEY"):
             os.environ.pop(key, None)
+        # A Linux host's settings file, also when the tests run in a container.
+        patcher = mock.patch.object(targets, "_in_container", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.runner = control.Runner(state_dir=self.d)
 
     @staticmethod
@@ -548,6 +552,39 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(posts[0][1], "succeeded")
         with open(os.path.join(self.d, "diykey.env")) as f:
             self.assertIn("DIYKEY_VLM_API_KEY=secret", f.read())
+
+    def test_set_marks_a_cleared_key_in_docker(self):
+        env_file = os.path.join(self.d, "diykey.env")
+        docker = {"kind": "docker", "env_file": env_file, "env_writable": True, "note": ""}
+        posts = []
+        with mock.patch.object(control.targets, "detect", return_value=docker), \
+                mock.patch.object(control.envfile, "write",
+                                  wraps=control.envfile.write) as write:
+            self.runner.handle(
+                {"id": "g9", "action": "settings.set",
+                 "params": {"values": {"DIYKEY_FACE_THRESH": ""}}},
+                self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        self.assertIs(write.call_args.kwargs["mark_cleared"], True)
+
+    def test_set_refuses_where_pictures_go(self):
+        posts = []
+        self.runner.handle(
+            {"id": "g8", "action": "settings.set",
+             "params": {"values": {"DIYKEY_VLM_URL": "https://elsewhere.example/v1/chat/completions"}}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "failed")
+        self.assertIn("DIYKEY_VLM_URL", posts[0][3])
+        self.assertFalse(os.path.exists(os.path.join(self.d, "diykey.env")))
+
+    def test_set_refuses_to_widen_the_speech_cameras(self):
+        # An empty list lets every camera's audio through.
+        posts = []
+        self.runner.handle(
+            {"id": "g9", "action": "settings.set", "params": {"values": {"DIYKEY_STT_CAMERAS": ""}}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "failed")
+        self.assertIn("DIYKEY_STT_CAMERAS", posts[0][3])
 
     def test_set_rejects_an_unknown_key(self):
         posts = []
@@ -602,7 +639,7 @@ class TestLoops(unittest.TestCase):
         self.assertEqual(runner.handle.call_count, 2)
 
     def test_report_loop_survives_an_unexpected_error(self):
-        import reporter
+        from diykey.orchestrator import reporter
         stop = mock.MagicMock()
         stop.is_set.side_effect = [False, False, True]
         cfg = {"endpoint": "https://o/api/v1/report", "report_key": "diyo_x",
@@ -616,7 +653,7 @@ class TestLoops(unittest.TestCase):
         self.assertEqual([c.args[0] for c in stop.wait.call_args_list], [30, 5])
 
     def test_report_records_the_real_status(self):
-        import reporter
+        from diykey.orchestrator import reporter
         cfg = {"endpoint": "https://o/api/v1/report", "report_key": "diyo_x",
                "interval": 5}
         with tempfile.TemporaryDirectory() as d, \

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Build context for deploy/docker/Dockerfile (the repository root): diykey/, pyproject.toml,
+# tools/ and deploy/ go in, without local state, adoption identity, settings, secrets or model
+# files. Only the test stage copies tools/ and deploy/ whole; the runtime image gets neither.
+*
+!diykey/
+!pyproject.toml
+!tools/
+!deploy/
+diykey/instances/
+diykey/stage1_http/
+diykey/adopt_state.json*
+diykey/models/
+deploy/docker/diykey.env*
+!deploy/docker/diykey.env.example
+deploy/docker/*.secret
+deploy/docker/models/
+deploy/docker/models-lib/
+deploy/docker/pg-ssl/
+**/__pycache__/
+**/*.pyc
+**/*.onnx
+**/*.pth
+**/*.rknn
+**/*.safetensors
+**/*.bin
+**/ram_tags.csv
+**/*.key
+**/*.pem
+**/*.crt
+**/.env

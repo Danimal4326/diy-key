@@ -17,7 +17,7 @@ These are built and unit tested, but have not been seen working end to end.
 | License plates | No plate result has been uploaded yet |
 | AI enhanced alarms | Never seen firing from Alarm Manager |
 | Tap-to-find (`:7445/segment-video`) | Protect requested it before it existed; not called since |
-| `fastReverification`, `enhanceImageGroup` | Protect has never sent them |
+| `enhanceImageGroup` | Protect has never sent it |
 | Face reads and re-ID on the upgraded instance | Confirm after the host move |
 | Several AI Keys on one console | Search-host contention was seen with an unadopted key |
 
@@ -58,14 +58,14 @@ These are built and unit tested, but have not been seen working end to end.
 
 | Pri | Item | Approach |
 |---|---|---|
-| P2 | RAM++ export script in the repo | There is no ready-made download. Add a tested `scripts/` export from the published checkpoint, pinned to recognize-anything `7cb804a` |
+| P2 | RAM++ export script in the repo | There is no ready-made download. Add a tested `tools/model_export/` export from the published checkpoint, pinned to recognize-anything `7cb804a` |
 | P2 | One model setup step | A script that fetches OSNet, GFPGAN and the face models and writes the paths |
 | P2 | Update the feature table in `docs/macos.md` | It still lists face, LPR, enhancement and summaries as missing |
 | P3 | Weights licensing note | OSNet code is MIT, but its weights were trained on the MSMT17 research dataset; check terms before redistributing |
 
 ## Speech to text: build plan
 
-Built: `stage3_wss/speech_to_text.py` sends the event's audio to an OpenAI-compatible Whisper
+Built: `diykey/ai/speech_to_text.py` sends the event's audio to an OpenAI-compatible Whisper
 server (`DIYKEY_STT`; in Docker `compose.stt.yaml`, docs/docker.md). Steps 5 (the firmware's
 signal-to-noise and language-confidence gates; only digital silence and text-free lines are
 dropped today) and 6 (a live speech event) are still open. The plan as written:
@@ -87,7 +87,7 @@ language-confidence threshold of 0.75 apply. The result goes to `/aiprocessors/s
    and `speech_to_text`, for the exact request and result shape. Not yet read in detail.
 2. **Choose the engine:** whisper.cpp or MLX Whisper on Apple Silicon, with a voice-activity step.
    Compare accuracy and speed on real speech clips from a camera. English only, like the FAQ.
-3. **Module** `stage3_wss/stt.py`, enabled by `DIYKEY_STT_MODEL`: WAV extraction, voice activity,
+3. **Module** `diykey/ai/stt.py`, enabled by `DIYKEY_STT_MODEL`: WAV extraction, voice activity,
    transcription, and timestamps offset from the clip's true start (reuse `clip_fetch`).
 4. **Wire it in:** take `speechToText` out of `ACK_ONLY_ACTIONS`, run it on the task queue,
    count it in `UI_AUDIO_RAM`, and advertise the feature flag only when the model is configured.

@@ -10,9 +10,9 @@ import os
 import re
 import threading
 
-from core import config
+from diykey.core import config
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("diykey.fw_release")
 
 FIRMWARE_FEED = ("https://fw-update.ui.com/api/firmware"
                  "?filter=eq~~product~~AI-Key&filter=eq~~platform~~OrinNX256")

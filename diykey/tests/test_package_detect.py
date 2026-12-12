@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/package_detect.py and the package object in the RAM result: settings
+"""Tests for ai/package_detect.py and the package object in the RAM result: settings
 (off by default), box logic, the send-once memory, the result entries checked against Protect's
 snapshotSchema and ramInferenceSchema (Protect 7.3.74), nl_search's package words
 and the multipart part in ucp4_client. A scripted detector stands in for OWLv2; no model loads."""
 import json
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
@@ -15,17 +14,18 @@ from unittest import mock
 import cv2
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import clip_embed  # noqa: E402
-import nl_search  # noqa: E402
-import package_detect as pd  # noqa: E402
-import ram_tagger  # noqa: E402
-import ucp4_client  # noqa: E402
+from diykey.ai import clip_embed
+from diykey.ai import nl_search
+from diykey.ai import package_detect
+from diykey.ai import package_detect as pd
+from diykey.ai import ram_tagger
+from diykey.ai.handlers import warmup
+from diykey.protocol.ucp4 import state as ucp4_state
+from diykey.ai import clip_fetch
+from diykey.ai.handlers import recognize
+from diykey.ai.handlers import summary
+import requests
 
 T0 = 1_790_000_000_000
 CAM = "65a1b2c3d4e5f60718293a4b"
@@ -33,7 +33,6 @@ ON = {"DIYKEY_PACKAGE_MODEL": "/models/owlv2-package.onnx", "DIYKEY_PACKAGE_CAME
 SPOT = [450, 780, 40, 50]          # a small parcel on the doorstep, 0..1000
 OTHER_SPOT = [100, 780, 40, 50]    # a second parcel, clear of the first
 PERSON = [300, 200, 250, 700]
-
 
 
 SNAPSHOT_FIELDS = {"clockBestMonotonic": (int, float), "clockBestWall": (int, float),
@@ -72,7 +71,6 @@ def check_ram_schema(test, res):
         test.assertTrue(set(t) <= {"keyMomentMs", "tags", "trackerID", "imgEmbed", "reidEmbed"})
         if "imgEmbed" in t:
             test.assertEqual(len(t["imgEmbed"]), 768)
-
 
 
 class TestSettings(unittest.TestCase):
@@ -126,12 +124,11 @@ class TestSettings(unittest.TestCase):
         self.assertGreaterEqual(pd.confidence(0.0, 0.25), 1)  # the schema wants positive
 
     def test_tracker_ids_clear_of_face_and_plate(self):
-        import face_recog
-        import lpr
+        from diykey.ai import face_recog
+        from diykey.ai import lpr
         self.assertEqual(pd.tracker_id(0), 300000)
         self.assertGreater(pd.PACKAGE_TRACKER_OFFSET,
                            max(face_recog.FACE_TRACKER_OFFSET, lpr.PLATE_TRACKER_OFFSET))
-
 
 
 class TestBoxes(unittest.TestCase):
@@ -193,7 +190,6 @@ class TestBoxes(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertAlmostEqual(out[0]["score"], 0.40, places=5)
         np.testing.assert_allclose(out[0]["box"], [200, 400, 100, 200], atol=1e-3)
-
 
 
 class FakeDetector:
@@ -304,7 +300,6 @@ class TestFind(unittest.TestCase):
         self.assertEqual(pd.find(det, [(T0, frame())], [])[0], [])
 
 
-
 def unit(*v):
     a = np.asarray(v, np.float32)
     return a / np.linalg.norm(a)
@@ -378,7 +373,6 @@ class TestSendOnce(unittest.TestCase):
         new, mem = pd.match(mem, [pkg()], [], T0 + pd.KEEP_MS + 1, [])
         self.assertEqual(len(new), 1)
         self.assertEqual(len(mem), 1)
-
 
 
 class TestObserve(unittest.TestCase):
@@ -535,7 +529,6 @@ class TestObserve(unittest.TestCase):
             self.assertEqual(self._observe().packages, [])
 
 
-
 class FakeRamTagger:
     plus = None
 
@@ -609,7 +602,7 @@ class TestResult(unittest.TestCase):
         self.assertEqual(len(res["keyMomentsTags"][1]["searchSnapshots"]), 1)
 
     def test_scene_filter_keeps_the_package(self):
-        import scene_memory
+        from diykey.ai import scene_memory
         scene = scene_memory.EventScene()
         scene.hide = {"vehicle"}
         res = scene_memory.filter_result(self._result([a_package()]), scene)
@@ -633,7 +626,6 @@ class TestRamPlusScores(unittest.TestCase):
         self.assertAlmostEqual(got["package"][1], 0.65, places=5)
         self.assertEqual(list(rp.tags(img)), ["person"])  # tags() still keeps Protect's words
         self.assertEqual(pd.ram_check(rp, img)[0], True)
-
 
 
 def _rule_tags(reply):
@@ -684,7 +676,6 @@ class TestSearchWords(unittest.TestCase):
         self.assertEqual(nl_search.parse("person with a box")["objectTypes"], ["person"])
 
 
-
 class TestRecognizePost(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -705,15 +696,15 @@ class TestRecognizePost(unittest.TestCase):
         self.delivery.release = mock.Mock()
         self.observe = mock.Mock(return_value=self.delivery)
         for target, attr, value in (
-                (ucp4_client, "STATE_DIR", self.d),
-                (ucp4_client.clip_fetch, "fetch_clip", mock.Mock(return_value="/x.mp4")),
-                (ucp4_client.clip_fetch, "extract_frames", extract),
-                (ucp4_client.clip_fetch, "prune", mock.Mock()),
-                (ucp4_client, "_get_tagger", mock.Mock(return_value=FakeRamTagger())),
-                (ucp4_client.package_detect, "observe", self.observe),
+                (ucp4_state, "STATE_DIR", self.d),
+                (clip_fetch, "fetch_clip", mock.Mock(return_value="/x.mp4")),
+                (clip_fetch, "extract_frames", extract),
+                (clip_fetch, "prune", mock.Mock()),
+                (warmup, "_get_tagger", mock.Mock(return_value=FakeRamTagger())),
+                (package_detect, "observe", self.observe),
                 (clip_embed, "image_embed", mock.Mock(return_value=None)),
                 (clip_embed, "blend", mock.Mock(side_effect=lambda v, tags: v)),
-                (ucp4_client.requests, "post", self.post)):
+                (requests, "post", self.post)):
             p = mock.patch.object(target, attr, value)
             p.start()
             self.addCleanup(p.stop)
@@ -731,7 +722,7 @@ class TestRecognizePost(unittest.TestCase):
                                                             "trackerID": 7}}]}
 
     def _run(self):
-        ucp4_client._handle_recognize("192.0.2.1", "m", self._body())
+        recognize._handle_recognize("192.0.2.1", "m", self._body())
 
     def test_part_named_by_tracker_and_committed(self):
         self._run()
@@ -756,7 +747,7 @@ class TestRecognizePost(unittest.TestCase):
                     {"coord": [1, 2, 3, 4], "objectType": "car"},
                     {"coord": [5, 6, 7, 8], "objectType": "dog"}]}],
                 "personMeta": [{"ts": 500, "roi": {"coord": [9, 9, 9, 9]}}]}
-        self.assertEqual(ucp4_client._package_blockers(body),
+        self.assertEqual(summary._package_blockers(body),
                          [{"ts": T0, "coord": [1, 2, 3, 4]},
                           {"ts": T0 + 500, "coord": [9, 9, 9, 9]}])
 

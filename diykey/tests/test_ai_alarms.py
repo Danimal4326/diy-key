@@ -4,24 +4,18 @@ gives an object must be names Protect keeps and must overlap, and the stored emb
 scored with Protect's own formula (M/718745_aiprocessors.js)."""
 import datetime
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import clip_embed  # noqa: E402
-import nl_search  # noqa: E402
-import package_detect  # noqa: E402
-import ram_tagger  # noqa: E402
-import ucp4_client  # noqa: E402
+from diykey.ai import clip_embed
+from diykey.ai import nl_search
+from diykey.ai import package_detect
+from diykey.ai import ram_tagger
+from diykey.protocol.ucp4 import client as ucp4_client
 
 # Protect's fixture, when this checkout sits next to the extracted console (dev Macs).
 FIXTURE = os.path.expanduser("~/Code/up/app/fixtures/ram_tags.csv")
@@ -336,8 +330,6 @@ class TestTimePhrases(unittest.TestCase):
         reply = self._parse("police cars")
         tags = {tag for key in reply["keyTags"] for tag in key["tags"]}
         self.assertIn("police car", tags)
-
-
 
 
 class TestEmergencyVehicles(_VocabCase):

@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/vlm_describe.py with a fake backend (no model loads)."""
+"""Tests for ai/vlm_describe.py with a fake backend (no model loads)."""
 import base64
 import http.server
 import json
 import os
-import sys
 import threading
 import time
 import unittest
@@ -14,13 +13,8 @@ import cv2
 
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import vlm_describe as vd  # noqa: E402
+from diykey.ai import vlm_describe as vd
 
 
 def _frame(w, h):
@@ -142,12 +136,25 @@ class ContextTest(unittest.TestCase):
 class _FakeChat(http.server.BaseHTTPRequestHandler):
     requests = []
     auth = []
-    status, reply, delay = 200, b"", 0.0
+    status, reply, delay, location = 200, b"", 0.0, ""
+
+    def do_GET(self):
+        type(self).requests.append((self.path, None, None))
+        type(self).auth.append(self.headers.get("Authorization"))
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).requests.append((self.path, self.headers.get("Content-Type"), json.loads(body)))
         type(self).auth.append(self.headers.get("Authorization"))
+        if self.location:
+            self.send_response(302)
+            self.send_header("Location", self.location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         time.sleep(self.delay)
         try:
             self.send_response(self.status)
@@ -183,7 +190,7 @@ class OpenAIBackendTest(unittest.TestCase):
     def setUp(self):
         _FakeChat.requests = []
         _FakeChat.auth = []
-        _FakeChat.status, _FakeChat.delay = 200, 0.0
+        _FakeChat.status, _FakeChat.delay, _FakeChat.location = 200, 0.0, ""
         _FakeChat.reply = _chat_reply("a man at the door")
         vd._loaded.clear()
         vd._failed.clear()
@@ -200,6 +207,12 @@ class OpenAIBackendTest(unittest.TestCase):
             self.assertIsNone(vd.describe(_frame(640, 480)))
         self.assertEqual(len(logs.records), 1, logs.output)
         return logs.output[0]
+
+    def test_a_redirect_is_not_followed(self):
+        # urllib would follow it with the bearer token attached.
+        _FakeChat.location = "/elsewhere"
+        self.assertIn("302", self._describe_fails(DIYKEY_VLM_API_KEY="sk-test"))
+        self.assertEqual([path for path, _, _ in _FakeChat.requests], ["/v3/chat/completions"])
 
     def test_success_sends_prompt_and_bounded_jpeg(self):
         with self._env():
@@ -333,12 +346,12 @@ class OpenAIBackendTest(unittest.TestCase):
 
 
 class TestAttributes(unittest.TestCase):
-    """vd.attributes/parse_attribute_reply: Protect's describe-prompt JSON."""
+    """vd.attributes/_parse_attribute_reply: Protect's describe-prompt JSON."""
 
     def test_parse_fenced_json_and_drop_placeholders(self):
         text = ('Here you go:\n```json\n{"description": "a man", "labels": '
                 '["top:hoodie", "topColor:red", "species:species", "bare", "top:hoodie", 7]}\n```')
-        self.assertEqual(vd.parse_attribute_reply(text), ["top:hoodie", "topColor:red"])
+        self.assertEqual(vd._parse_attribute_reply(text)[0], ["top:hoodie", "topColor:red"])
 
     def test_placeholder_values_dropped_in_every_namespace(self):
         valid = ["hairColor:blonde", "facialHair:beard", "accessory:glasses", "top:t-shirt",
@@ -347,10 +360,10 @@ class TestAttributes(unittest.TestCase):
                 "bodyStyle:unspecified", "color:Unknown", "species:n.a.", "gender:?",
                 "ageRange:not visible", "breed:unclear", "hairLength: unknown "]
         reply = json.dumps({"description": "d", "labels": junk[:5] + valid + junk[5:]})
-        self.assertEqual(vd.parse_attribute_reply(reply), valid)
+        self.assertEqual(vd._parse_attribute_reply(reply)[0], valid)
 
     def _parse(self, *labels):
-        return vd.parse_attribute_reply(json.dumps({"description": "d", "labels": list(labels)}))
+        return vd._parse_attribute_reply(json.dumps({"description": "d", "labels": list(labels)}))[0]
 
     def test_closed_lists_keep_in_list_values(self):
         for key, values in vd.CLOSED_VOCAB.items():
@@ -379,7 +392,7 @@ class TestAttributes(unittest.TestCase):
 
     def test_parse_garbage(self):
         for text in (None, "", "no json", "{not json}", '{"labels": "x"}', "[1]"):
-            self.assertEqual(vd.parse_attribute_reply(text), [])
+            self.assertEqual(vd._parse_attribute_reply(text)[0], [])
 
     def test_attributes_passes_system_and_token_limit(self):
         import numpy as np
@@ -549,7 +562,7 @@ class TestAttributes(unittest.TestCase):
 
     def test_vehicle_detail_setting_keeps_them(self):
         self.assertEqual(self._vehicle_attributes(DIYKEY_VLM_VEHICLE_DETAIL="1"),
-                         vd.parse_attribute_reply(self._VEHICLE_REPLY))
+                         vd._parse_attribute_reply(self._VEHICLE_REPLY)[0])
 
     def test_person_attributes_not_filtered(self):
         labels = ["gender:male", "ageRange:adult", "upperClothingColor:red", "carry:box",

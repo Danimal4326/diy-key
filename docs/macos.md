@@ -1,8 +1,50 @@
-# DIY-Key on macOS (Protect 7.3)
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# DIY-Key on macOS
 
-How to build, configure and run DIY-Key as an AI Key on a Mac with UniFi Protect 7.3.70. One
+How to build, configure and run DIY-Key as an AI Key on a Mac with UniFi Protect 7.4.114. One
 Mac can run several instances; each is an AI Key with its own IP address, identity, state and
 PostgreSQL.
+
+## Quick start
+
+The key needs its own address on the console's LAN, added to the Mac's network interface as an
+alias. Pick a free address outside your router's DHCP pool first.
+
+> [!NOTE]
+> These steps haven't been run on 2.0 yet. If something differs, please open an issue.
+
+```bash
+brew install postgresql@17 pgvector ffmpeg python@3.14
+git clone https://github.com/hutchx86/diy-key && cd diy-key
+python3 -m venv venv && venv/bin/pip install -e ".[lpr]"
+mkdir -p ~/.diy-key/main && install -m 600 deploy/macos/diykey.env.example ~/.diy-key/main/diykey.env
+uuidgen | tr A-Z a-z                      # the key's device ID
+```
+
+Then set the network and identity in `~/.diy-key/main/diykey.env`:
+
+```bash
+DIYKEY_IFACE=en0                          # the Mac's network card on the console's LAN
+DIYKEY_BIND_IP=192.0.2.18                 # the key's address: free, outside the DHCP pool
+DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
+DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+```
+
+Add the address, create the key's database and start it, then click **Adopt** on the `AI Key`
+device in Protect:
+
+```bash
+sudo ifconfig en0 alias 192.0.2.18 255.255.255.255
+DIYKEY_INSTANCE=main deploy/macos/pg_init.sh
+DIYKEY_INSTANCE=main deploy/macos/service.sh   # logs: ~/.diy-key/main/logs/diykey.log, "WSS CONNECTED" once adopted
+```
+
+Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
+licence plates, AI Summary, speech to text. [features.md](features.md) says where for each one.
+
+Object tags need a detector model (`DIYKEY_RAM_MODEL`, see [Prerequisites](#prerequisites)). To
+keep the key running across reboots, see [Run](#run).
 
 ## What it does
 
@@ -11,10 +53,9 @@ PostgreSQL.
 | Adoption, settings sync, firmware state | ✅ | `getInfo` advertises the AI Key feature flags (person re-ID, face, LPR, RAM, …) |
 | Basic Understanding (`recognizeKeyFrames`) | ✅ | Clip fetched as MP4, frames tagged by a COCO ONNX detector, per-object CLIP embeddings |
 | Retroactive processing | ✅ | Image tasks (`multipleImages`); one-shot per adoption |
-| Second Stage Verification (`RequestAI`) | ✅ | Box (0–1000 `[x,y,w,h]`) matched against the detector. Protect sends it only for cameras on the AI Key's reverification list |
 | Find Anything (typed search) | ✅ | The AI Key's nl-search WebSocket; CLIP ViT-L/14 text/image embeddings |
 | Firmware update | Simulated | Real file stored, version pinned, nothing installed |
-| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See the settings table below; each needs its model, and the VLM its `DIYKEY_VLM` backend |
+| Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See [settings.md](settings.md); each needs its model, and the VLM its `DIYKEY_VLM` backend |
 | Speech-to-text | ✅ (server needed) | `DIYKEY_STT=openai` and a Whisper server with an OpenAI-compatible transcription endpoint; off by default |
 
 ## Prerequisites
@@ -24,7 +65,7 @@ brew install postgresql@17 pgvector ffmpeg python@3.14
 ```
 
 - A COCO object detector exported to ONNX in the Ultralytics anchor-free layout
-  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`; `scripts/model_export/` builds it
+  (`[1, 84, N]` output), e.g. Frigate's `yolov9-s-320.onnx`; `tools/model_export/` builds it
   (and the optional RAM++ model).
 - Optional, for Find Anything: ~2 GB of disk for torch and the CLIP ViT-L/14 weights (downloaded
   from Hugging Face on first use).
@@ -37,15 +78,19 @@ From the repository root:
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -r diykey/requirements.txt
-# Then only the optional stacks you use: requirements-clip.txt, requirements-lpr.txt,
-# requirements-vlm.txt.
-venv/bin/python -m unittest discover -s diykey/tests   # tests that need a model skip if it isn't installed
+venv/bin/pip install -e ".[lpr]"
+# Add the extras you use, e.g. ".[lpr,clip]": clip (Find Anything, torch), clip-openvino,
+# vlm (DIYKEY_VLM=transformers), openvino.
+venv/bin/python -m unittest discover -s diykey/tests -t .   # tests that need a model skip if it isn't installed
 ```
+
+The service scripts run `venv/bin/python` from the repository root, so keep the venv there. The
+install is editable: after a `git pull`, touching `restart` is enough unless `pyproject.toml`
+changed.
 
 ## Configure an instance
 
-Everything for instance `<name>` lives in `~/.diy-key/<name>/` (see `scripts/diykey_paths.sh`):
+Everything for instance `<name>` lives in `~/.diy-key/<name>/` (see `deploy/macos/paths.sh`):
 
 ```
 diykey.env        settings (DIYKEY_* only)
@@ -59,79 +104,38 @@ restart           touch to restart DIY-Key
    ```bash
    sudo ifconfig en0 alias 192.0.2.18 255.255.255.255
    ```
-2. **Write `~/.diy-key/<name>/diykey.env`** from `scripts/diykey.env.example`: a new MAC
+2. **Write `~/.diy-key/<name>/diykey.env`** from `deploy/macos/diykey.env.example`: a new MAC
    (`FCECDA` + 6 random hex digits), device ID (`uuidgen | tr A-Z a-z`), the bind IP and
    the console address. Keep the identity fixed once adopted.
 3. **Create the instance's PostgreSQL** (listens on the bind IP, admits only the console over SSL;
    each ucp4 connect moves that rule to the console being connected to, so a console that moves or
    re-adopts the key still gets in):
    ```bash
-   DIYKEY_INSTANCE=<name> scripts/diykey_pg_init.sh
+   DIYKEY_INSTANCE=<name> deploy/macos/pg_init.sh
    ```
 
 ### Settings (`diykey.env`)
 
-| Key | Purpose |
-|---|---|
-| `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID`, `DIYKEY_HOSTNAME` | Identity (required except hostname). A `DIYKEY_GUID` line is ignored: Protect looks up the AI Key's guid itself |
-| `DIYKEY_BIND_IP` | The instance's own address: listeners, outbound ucp4 and nl-search, PostgreSQL |
-| `DIYKEY_CONSOLE_HOST` | Console address for the tokenless reconnect. The PostgreSQL access rule follows the adopted console (`adopt_state.json` hosts), so it's only the starting rule |
-| `DIYKEY_RAM_MODEL` | COCO ONNX detector for tags, verification and crops; also advertises Recognize Anything and retroactive processing. Unset = no RAM result |
-| `DIYKEY_CLIP=1` | CLIP ViT-L/14 embeddings: per-object rows for search, query embeddings |
-| `DIYKEY_CLIP_MODEL` | Directory with the OpenVINO export of the same CLIP (`manifest.json`, `clip-vit-l-14-{image,text}.xml/.bin`, `bpe_simple_vocab_16e6.txt.gz`): runs CLIP without torch and turns it on unless `DIYKEY_CLIP` is off. Needs `requirements-clip-openvino.txt` |
-| `DIYKEY_CLIP_DEVICE` | OpenVINO device for `DIYKEY_CLIP_MODEL`: `CPU` (default) or `GPU` (Intel iGPU, low queue priority; falls back to CPU). `DIYKEY_CLIP_FP16=1` runs the GPU in f16: much faster, with search scores off by less than a point |
-| `DIYKEY_FACE`, `DIYKEY_LPR`, `DIYKEY_FACE_ENHANCE` | Advertise face recognition, licence plates, face enhancement (on by default; `0` hides the capability) |
-| `DIYKEY_VLM` | AI summary backend, `mlx`, `transformers` or `openai` (a VLM behind an OpenAI-compatible chat-completions endpoint); unset, `off` or `0` = not advertised |
-| `DIYKEY_VLM_MODEL` | AI summary model: an mlx-community repo (`mlx`), a local InternVL2-style checkpoint path (`transformers`), or the model name the server expects (`openai`) |
-| `DIYKEY_VLM_URL` | `openai` only: the full chat-completions URL, e.g. `http://127.0.0.1:8000/v3/chat/completions` (OpenVINO Model Server; most other servers use `/v1/chat/completions`). Each summary request may take `DIYKEY_VLM_TIMEOUT` seconds |
-| `DIYKEY_VLM_TIMEOUT` | `openai` only: seconds one summary request may take, for an AI Summary and a deep-mode description alike (default 14). Raise it when your VLM server is slower; a summary opened in the app still has to arrive within Protect's 15 s |
-| `DIYKEY_DESCRIBE_ATTRS` | `1` to answer Protect's own describe prompts (`changeDescribePrompts`) with the VLM in deep mode, on the crop of the session's main object (person, then vehicle, then animal, as Protect ranks them), adding attribute labels such as carry, mobility, ageRange, bodyStyle, vehicleUse. Placeholder answers (unknown, none) and values outside Protect's lists are dropped. Works with every `DIYKEY_VLM` backend (`mlx`, `transformers`, `openai`). Each description takes a few seconds longer; Protect still accepts it. Default off; a warning at start says when `DIYKEY_VLM` can't run it, and one per describe when the reply isn't usable JSON |
-| `DIYKEY_VLM_ATTR_TIMEOUT` | `openai` only: seconds a describe-prompt request may take (default 20). These replies are longer than a summary. The request gets at most the time left before `DIYKEY_DESCRIBE_DEADLINE_S`, and is skipped (no labels) when less than 3 s remain |
-| `DIYKEY_VLM_VEHICLE_DETAIL` | With `DIYKEY_DESCRIBE_ATTRS`: `1` to also keep the VLM's vehicle brand, model and year labels (`vehicleBrand`, `vehicleModel`, `vehicleYear`). Default off: a small VLM (around 2B) often gets them wrong, which puts wrong answers in search. Turn it on only with a model that reads them reliably. Vehicle type, colour, body style and use, and every person attribute, are always kept |
-| `DIYKEY_STT` | Speech to text: `openai` sends each speech event's audio (16 kHz mono WAV) to a transcription server and posts the lines to Protect; unset, `off` or `0` = refused and not advertised. It writes what people say near the cameras into the console's database |
-| `DIYKEY_STT_URL`, `DIYKEY_STT_MODEL` | The server's full transcription URL, e.g. `http://127.0.0.1:8001/v3/audio/transcriptions` (OpenVINO Model Server; most others `/v1/audio/transcriptions`), and the model name it expects. 300 s timeout. Without an `http(s)` URL, speech to text stays off and is not advertised |
-| `DIYKEY_STT_CAMERAS` | Comma-separated Protect camera ids that may be transcribed; any other camera's task is refused before its audio is fetched. Unset = every camera Protect sends |
-| `DIYKEY_STT_LANGUAGE` | ISO 639-1 code (`en`, `de`, ...) passed to the server; unset = the model detects the language |
-| `DIYKEY_DEEP_MODE` | `1` (with `DIYKEY_VLM`) offers Deep Understanding to Protect. When it is on for the NVR, Protect turns RAM off on this key and asks it for descriptions instead; the key replies with a VLM description of a representative frame, `key:value` labels from the RAM tagger if `DIYKEY_RAM_MODEL` is set (gender, clothing colour, vehicle type, species, ... for the session's main object), and, with `DIYKEY_E5_MODEL`, the description's vector for Deep Analysis search. A vehicle session also gets a `color:` label from the vehicle's own crop (none at night), so a colour search such as "a white car" keeps to white cars. Deep mode's person re-ID tasks need `DIYKEY_REID_MODEL` and fail without it |
-| `DIYKEY_DESCRIBE_DEADLINE_S` | Deep mode: seconds a description may take from when Protect asks for it, waiting behind other descriptions included, before the key reports it failed (default 170, 10 to 1800). Keep it under 180: Protect gives up on a description after 3 minutes |
-| `DIYKEY_E5_MODEL` | Folder with multilingual-e5-small (`.onnx` + `tokenizer.json`, from `docker/fetch-session-search.sh`): the 384-d vectors Deep Analysis search uses for searches and descriptions. Unset = off (`DIYKEY_E5=1` alone only logs a warning). `DIYKEY_DESC_EMBED=0` keeps them off descriptions; `DIYKEY_E5_DEVICE` as in [models.md](models.md#deep-analysis-search) |
-| `DIYKEY_RERANK_MODEL` | Folder with the reranker (ms-marco-MiniLM-L6-v2) that Protect's `rerank()` calls on `127.0.0.1:8123`; the first instance on the Mac to start serves all of them. Session search also needs PostgreSQL extensions that have no macOS packages (see Notes). `DIYKEY_RERANK_MIDPOINT`, `DIYKEY_RERANK_TEMPERATURE`, `DIYKEY_RERANK_DEVICE`: [models.md](models.md#deep-analysis-search) |
-| `DIYKEY_FACE_MODELS` | Folder holding the YuNet and SFace `.onnx` files (default `<diykey>/models`) |
-| `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.3 ONNX for face enhancement; unset = the original face is uploaded. It also needs the YuNet file from `DIYKEY_FACE_MODELS` to line the face up; a face it cannot find goes back unchanged |
-| `DIYKEY_FACE_ENHANCE_SCALE` | Size of the enhanced face as a multiple of Protect's crop, 1 to 4 (default 2, at most 1024 px a side). Night (black-and-white) faces stay black and white |
-| `DIYKEY_LPR_OCR_MODEL`, `DIYKEY_LPR_DETECTOR_MODEL` | Plate OCR model (a fast-plate-ocr name, default `cct-s-v2-global-model`, or a local model folder) and plate detector name; see [models.md](models.md#licence-plates) |
-| `DIYKEY_LPR_THRESH`, `DIYKEY_LPR_MIN_PX` | Plate-detector score floor (default 0.5) and minimum plate width in pixels (60) |
-| `DIYKEY_LPR_OCR_MIN` | Lowest per-character OCR confidence a plate may have before it is dropped (default 0.4); stops unreadable plates (IR flare, blur) being sent |
-| `DIYKEY_FACE_MIN_PX` | Narrowest face sent to Protect, in frame pixels (default 40; the camera-linked path keeps a 20 px floor) |
-| `DIYKEY_FACE_MAX_ALIGN_RMS`, `DIYKEY_FACE_MAX_LANDMARK_ERR`, `DIYKEY_FACE_MIN_SHARPNESS` | Face quality gates: a face whose landmarks sit further from a frontal face than this, in pixels, on average (default 12) or at any one point (default 20) is not sent, nor one less sharp than 20. `0` turns that gate off. The defaults drop profiles and keep three-quarter views; raise the first two to keep more side views |
-| `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17: person re-ID vectors and tap-to-find. The `.pth` checkpoint runs with torch (Apple GPU); an `.onnx` from `scripts/model_export/export_osnet.py` runs with onnxruntime on the CPU, no torch |
-| `DIYKEY_REID_DEVICE` | With an `.onnx` re-ID model: `GPU` (Intel GPU) or `CPU-OV` runs it with OpenVINO in f32 (needs the `openvino` package); unset = onnxruntime, also the fallback if OpenVINO or the device is missing |
-| `DIYKEY_PACKAGE_MODEL` | OWLv2 ONNX from `scripts/model_export/export_owlv2.py`: adds a package detection (tile, search row, AI Trigger "package") to events of the cameras in `DIYKEY_PACKAGE_CAMERAS`, once per delivery. Not Protect's own Package detection. Unset = off; see [docker.md](docker.md#package-detection) |
-| `DIYKEY_PACKAGE_CAMERAS` | Comma-separated Protect camera ids package detection runs on; unset = none |
-| `DIYKEY_PACKAGE_MIN`, `DIYKEY_PACKAGE_FRAMES` | Detector score a parcel needs (default 0.25; 0.1 more without RAM++) and how many of the event's last key frames are searched (default 2, a second or more each on the CPU) |
-| `DIYKEY_PACKAGE_DEVICE` | `CPU-OV` or `GPU` runs the package model with OpenVINO (needs the `openvino` package); unset = onnxruntime on the CPU |
-| `DIYKEY_TASK_WORKERS`, `DIYKEY_TASK_QUEUE_MAX`, `DIYKEY_TASK_DROP_AGE_S` | Task pool: workers (default 1), max queued (200; full = drop), max wait before discard (900 s) |
-| `DIYKEY_PREFETCH_WORKERS` | Threads that download each event's clip and grab its frames as soon as the task arrives (default 2, `0` = off, download on the task worker). The task worker then only runs the models, so a slow download doesn't hold up the next event. In the timing line, `clip=`/`frames=` are then the prefetch times and `fetchwait=` is what the worker still waited |
-| `DIYKEY_VLM_QUEUE` | `0` to write automatic summaries on the main task worker. Default on: they have their own queue and worker, so tags aren't held up |
-| `DIYKEY_TRUST_CLAIMED_TYPE` | `1` to tag every object crop with the type Protect claims (person/vehicle/animal). Default off: with RAM++ loaded, a crop where neither COCO nor RAM++ sees that kind of object (and, for a vehicle, the camera gave no vehicle type) doesn't get the type as a tag, so alarm rules and tag search don't match a crack called "animal". Protect's own label for the object is unchanged |
-| `DIYKEY_CLIP_VETO` | When Protect says "animal" but CLIP is at least this sure the crop is something else (a crack, stain, shadow, stump, bin, person, car...), the object loses its animal and species tags (default 0.9, `0` = off; needs `DIYKEY_CLIP=1`). Protect's own label is unchanged |
-| `DIYKEY_VERIFY_OVERRIDE` | Second Stage Verification: the detector score at which another type replaces the camera's (default 0.8). Below it, or with nothing found, the detection is kept, as the firmware's verifier does |
-| `DIYKEY_SPECIES_MIN_PX` | Animal crops keep RAM++'s species (cat, dog, deer...) so Find Anything can match them, but only when the event's whole frames name the same species. Without whole frames (retroactive image tasks), the crop's short side must reach this many pixels instead (default 160) |
-| `DIYKEY_WORD_LINKER` | Optional path to the firmware's `ui_slm_word_linker.json` (ui-slm-runtime-engine, outside the repo): maps query words to RAM tags (`pickup` → truck) at weight ≥ 0.8. Regular plurals (`boxes` → box) work without it |
-| `DIYKEY_RAM_TAGS` | Path to Protect's `ram_tags.csv` (query tags; otherwise a built-in list of names checked against it) |
-| `DIYKEY_NL_SEARCH` | `0` to not open the nl-search connection (default on) |
-| `DIYKEY_CLIP_TAG_BLEND` | Weight of the tag text blended into stored embeddings (default 0.1, 0 = off). The same vector feeds search and AI Key Advanced alarm scores: higher = more alarms fire on crops matching their tags, but wrong tags inflate scores too |
-| `DIYKEY_VLM_EVENT_CONTEXT` | `0` to summarise the whole frame as the firmware does. Either way the frame is the firmware's key frame: the thumbnail whose objects' confidences sum highest. Default on: automatic summaries describe a crop 3x the box of a person on that frame, else its largest box (1.5x for a vehicle at the frame edge) and say what triggered the event |
-| `DIYKEY_SCENE_MEMORY` | `1` to learn per camera what is always in the picture, so a parked car stops appearing in tags and summaries and changes get reported (default off; see below) |
-| `DIYKEY_SCENE_VEHICLE_*`, `DIYKEY_SCENE_ANIMAL_*`, `DIYKEY_SCENE_PERSON_*` | Scene-memory thresholds, starting guesses: `_EVENTS` (3), `_MINUTES` (vehicle 30, others 10), `_IOU` (0.6, 0.2), `_SIM` (0.85, animal 0.75, person 0.7); animal and person also `_SCORE` (0.7, 0.6) and `_EXPIRE_MINUTES` (60, 15) |
-| `DIYKEY_SCENE_FIXTURE_DAYS`, `_FIXTURE_EVENTS`, `_FIXTURE_IOU`, `_MISSING_EVENTS`, `_TRIGGER_OVERLAP`, `_APPEARANCE_WEIGHT`, `_KEEP_DAYS` | Same-look-and-spot age for a fixture (7 days, at least 7 events, IoU 0.6); events missing before a move is reported (2); overlap with the trigger box that isn't evidence (0.3); appearance weight for animals and people (0.75); how long unconfirmed objects are kept (3 days) |
-| `DIYKEY_FW_VERSION`, `DIYKEY_DISCOVERY_FW_VERSION` | Firmware version to report, and discovery's long firmware string. Unset, a new instance asks Ubiquiti's firmware server for the latest AI Key release at its first start and keeps it (2.2.8 if the server can't be reached; the next start tries again). The version is kept in `state/fw_version.json`, which Protect's firmware updates then move; once that file exists, these settings no longer change it |
-| `DIYKEY_FW_LOOKUP` | `0` to skip that lookup (offline installs) and start on the built-in version |
-| `DIYKEY_FW_DIR`, `DIYKEY_FW_DOWNLOAD`, `DIYKEY_FAKE_UPDATE_S` | Where offered firmware is kept (default `~/.diy-key/firmware`), whether, and how long the fake install takes |
-| `DIYKEY_PG`, `DIYKEY_PG_BIN` | `0` to run without the instance's PostgreSQL; Homebrew `postgresql@17` bin dir |
-| `DIYKEY_PG_HBA_SYNC` | `0` to leave `pg_hba.conf` alone. The connect-time checks still run: rule present, file parses, PostgreSQL listening, and Protect opened a session within 3 minutes (log `pg-access`) |
-| `DIYKEY_DEBUG`, `DIYKEY_DEBUG_LOGGERS`, `DIYKEY_LOG_MAX_MB`, `DIYKEY_LOG_KEEP` | Logging (`DIYKEY_DEBUG_LOGGERS`: comma list of loggers, e.g. `diykey.lpr`, at debug) |
-| `DIYKEY_IDLE_UNLOAD_MIN` | Unload the VLM and face enhance after this many minutes unused; they reload in seconds on the next request, and an incoming event starts the VLM reload early. Off when unset. RAM++ and CLIP stay loaded: they are much slower to reload |
+`deploy/macos/diykey.env.example` lists every setting the key reads, with a short note on each;
+[settings.md](settings.md) has the same list as a reference, with the notes that differ by
+runtime. What matters on a Mac:
+
+- **Identity and address.** `DIYKEY_IFACE`, `DIYKEY_MAC`, `DIYKEY_DEVICE_ID` and
+  `DIYKEY_BIND_IP` are required. The bind IP carries the listeners, outbound ucp4 and nl-search,
+  and PostgreSQL. `DIYKEY_CONSOLE_HOST` is only the starting PostgreSQL rule: the rule follows
+  the adopted console after that.
+- **PostgreSQL.** `DIYKEY_PG_BIN` is Homebrew's `postgresql@17` bin folder; `DIYKEY_PG=0` runs
+  without the instance's PostgreSQL (search results are lost).
+- **AI Summary.** `DIYKEY_VLM=mlx` runs the model on the Apple GPU with `DIYKEY_VLM_MODEL` set to
+  an mlx-community repo; it needs `venv/bin/pip install mlx-vlm` (tested with 0.7.12).
+  `transformers` (the `vlm` extra) and `openai` (a VLM server) work too.
+- **Person re-ID.** `DIYKEY_REID_MODEL` can be the `.pth` checkpoint, which runs with torch on
+  the Apple GPU (the `clip` extra brings torch), or the `.onnx` from
+  `tools/model_export/export_osnet.py`, which runs with onnxruntime on the CPU.
+- **Reranker.** With several instances on one Mac, the first to start serves
+  `DIYKEY_RERANK_MODEL` on `127.0.0.1:8123` for all of them.
+- **Firmware.** Offered firmware is kept in `~/.diy-key/firmware` unless `DIYKEY_FW_DIR` says
+  otherwise.
 
 AI Key Advanced alarms (Alarm Manager rules with a natural-language sentence and a threshold) need
 `DIYKEY_CLIP=1`, `DIYKEY_RAM_MODEL`, `DIYKEY_RAM_TAGS` and the nl-search connection; startup logs
@@ -149,7 +153,7 @@ no longer gets a "has moved" sentence. Delete a camera's file to start it over.
 ## Run
 
 ```bash
-DIYKEY_INSTANCE=<name> scripts/diykey_service.sh      # in a terminal; Ctrl-C stops it and its PostgreSQL
+DIYKEY_INSTANCE=<name> deploy/macos/service.sh       # in a terminal; Ctrl-C stops it and its PostgreSQL
 touch ~/.diy-key/<name>/restart                        # restart with new code/settings
 tail -f ~/.diy-key/<name>/logs/diykey.log
 ```
@@ -163,11 +167,20 @@ it as a root launchd daemon, which also adds the bind IP and starts PostgreSQL (
 `pg/`, since PostgreSQL refuses root). Stop any terminal run first:
 
 ```bash
-sudo DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh install
-DIYKEY_INSTANCE=<name> scripts/macos_launchd.sh status
+sudo DIYKEY_INSTANCE=<name> deploy/macos/launchd.sh install
+DIYKEY_INSTANCE=<name> deploy/macos/launchd.sh status
 ```
 
 `touch ~/.diy-key/<name>/restart` still works without sudo; the script's header lists the rest.
+
+The daemon runs as root, but its code, venv and `diykey.env` are in your own checkout and home
+folder, so anything that can write there as your user can run code as root at the next restart.
+This is a known trade-off of running from a checkout. Keep the checkout and `~/.diy-key/`
+writable only by you, or run the key from a separate macOS account.
+
+The scripts used to be in `scripts/`. `scripts/diykey_service.sh` and `scripts/macos_launchd.sh`
+stay as small wrappers that run the new ones, so a daemon installed before the move keeps
+starting. Running `install` again points it at `deploy/macos/service.sh`.
 
 ## Local web UI
 

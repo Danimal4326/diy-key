@@ -10,18 +10,18 @@ fw-download/
 *.crt
 .env
 
-# docker/: local settings, secret, mounted models and PostgreSQL certificate (the *.example
+# deploy/docker/: local settings, secret, mounted models and PostgreSQL certificate (the *.example
 # files are committed)
-docker/diykey.env
-docker/*.secret
-docker/models/
-docker/pg-ssl/
+deploy/docker/diykey.env
+deploy/docker/*.secret
+deploy/docker/models/
+deploy/docker/models-lib/
+deploy/docker/pg-ssl/
 
 # Runtime state: identity tokens/certs and instance leases
 diykey/adopt_state.json
 diykey/adopt_state.json.*.tmp
-diykey/stage1_http/adopt_state.json
-diykey/stage1_http/adopt_state.json.*.tmp
+diykey/stage1_http/
 diykey/instances/
 diykey.cfg.bak-*
 
@@ -33,7 +33,6 @@ diykey.cfg.bak-*
 *.rkimg
 *.engine
 ram_tags.csv
-rknn_convert/subset/
 *.log
 .DS_Store
 .pytest_cache/

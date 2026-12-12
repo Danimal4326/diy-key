@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Idle unload: the setting, the sweep, and the VLM / face-enhance unload hooks."""
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "stage3_wss"))
 
-import face_enhance  # noqa: E402
-import idle_unload  # noqa: E402
-import vlm_describe  # noqa: E402
+from diykey.ai import face_enhance
+from diykey.ai import idle_unload
+from diykey.ai import vlm_describe
 
 
 class TestSetting(unittest.TestCase):

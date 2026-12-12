@@ -1,26 +1,20 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # DIY-Key backlog
 
-Open items for the macOS / Protect 7.3.70 work. Newest first within each section. Longer-term work is in [docs/future-backlog.md](docs/future-backlog.md).
+Open work, for every runtime. Newest first within each section. Longer-term work is in [docs/future-backlog.md](docs/future-backlog.md).
 
 ## Next session
 
-- **`systemMetrics` still omits `PsqlUsage` and `curTops`**: aikey-fw 2.2.8
-  `aikey_monitor.py` sends both alongside CPU/GPU/Memory. Protect uses `PsqlUsage`
-  (`aiprocessors.db` `attemptReleaseSpace`) to trim `ramDetections` and session vectors when
-  it exceeds 0.8; without it the AI Key's database grows until the disk fills. `curTops` is
-  a derived GPU/CPU figure. Implement both once the AI Key's PostgreSQL and state sizing
-  are settled.
-- **Finish splitting `stage3_wss/ucp4_client.py`** (~2,300 lines). Done 2026-11-11: framing into
-  `ucp4_wire.py`, event-meta helpers into `task_meta.py` (re-exported, no behaviour change). Left:
-  task queue / prefetch / warm-up, the VLM summary helpers, enhance and describe handlers. Tests
-  patch these by name on `ucp4_client` (`_vlm_trigger`, `_submit_task`, `_task_stats`, ...), so
-  move the tests' patch targets with the code. Also drop module-level state and in-function `cv2`
-  imports where it falls out.
-- **Tests for the remaining pure logic**: `ram_tagger.tag_crop`, `clip_embed.blend`. (`nl_search.parse`, `thumbnail_tags`, `describe`
-  and `second_verifier` have tests now.)
+- **`systemMetrics` omits `curTops`**: aikey-fw 2.2.8 `aikey_monitor.py` sends it alongside
+  CPU/GPU/Memory/PsqlUsage (PsqlUsage is in, `host/pg_usage.py`). It is a derived GPU/CPU figure;
+  `protocol/ucp4/flags.py` already has each feature's TOPS (`AI_FEATURE_TOPS`).
 
 ## Investigate
 
+- **Person re-ID matches are poor**: search works (open a recording, overlay menu -> ReID, pause,
+  tap a person), but the key embeds the box crop with its background rather than the firmware's
+  silhouette, Protect's cutoff is loose (`minSimilarity = 100 - (20 + sensitivity/10)`), and IR
+  crops match badly. Measure OSNet same/different-person scores on stored rows.
 - **Deep mode sends no describe requests** (a test Mac, deep mode on in Protect from
   2026-11-16 21:40): in 36 h no `RequestAI` to `:7968/describe` or `:7445/generate-embeddings`, so
   `DIYKEY_DESCRIBE_ATTRS` never runs. Protect has never sent `changeDescribePrompts` either
@@ -32,14 +26,15 @@ Open items for the macOS / Protect 7.3.70 work. Newest first within each section
   `getInfo`. Both `changeDescribePrompts` and the describe dispatch (`isDeepMode`) check it.
   Protect sets it with `changeAiInferAgentSettings {modelMode: "deep"}` only if the NVR has
   `aiFeatureSettings.deepUnderstandingSettings.enabled` and the key advertises
-  `supportDeepMode`/`supportVlm` (Protect 7.3.70). DIY-Key advertises them only with
+  `supportDeepMode`/`supportVlm` (Protect 7.3.70; 7.4.114 keeps the same gate: the `aiMode`
+  device attribute, set by `changeAiInferAgentSettings {modelMode}`). DIY-Key advertises them only with
   `DIYKEY_DEEP_MODE=1` and a working `DIYKEY_VLM`. Check on the test Mac:
   `grep -o "'supportDeepMode': [A-Za-z]*\|'aiMode': '[a-z]*'" logs/diykey.log | sort | uniq -c`
   and for `modelMode` in `changeAiInferAgentSettings`. A second test instance logs only
   `aiMode: basic`.
 - **Session search needs e5** (2026-11-18, built, not live-checked): Protect's session search
   encodes the query with `NL_PARSE {model: multilingual-e5-small}` and drops any reply that isn't
-  that model at 384-d (`encodeSessionSearchQuery`, Protect 7.3.74). DIY-Key answered with CLIP, so `/detection-sessions/search`
+  that model at 384-d (`encodeSessionSearchQuery`, Protect 7.3.74 and 7.4.114). DIY-Key answered with CLIP, so `/detection-sessions/search`
   returned `{"sessions":[]}`. `DIYKEY_E5_MODEL` (an ONNX model folder) now answers e5 queries and
   adds e5 `descEmbedding` to describe replies. Sessions described before it have no vector. The
   session-search UI is also gated on an owner email ending `@ui.com`/`@ubnt.com` (`isInternalOwner`); the server isn't.
@@ -61,7 +56,7 @@ Open items for the macOS / Protect 7.3.70 work. Newest first within each section
   `DIYKEY_CLIP_FP16=1`, `DIYKEY_VLM_MODEL=mlx-community/InternVL3_5-1B-4bit`): warm-up 13.1 GB ->
   5.0 GB, swap stopped growing. With `DIYKEY_TASK_WORKERS=2` (2026-11-11): median 8.3 s/event,
   p90 queue wait 2 ms (was up to 899 s), no drops. Details:
-  [docs/memory-speed-2026-11.md](docs/memory-speed-2026-11.md). Open:
+  [docs/notes/memory-speed-2026-11.md](docs/notes/memory-speed-2026-11.md). Open:
   - Make MLProgram GFPGAN and FP16 CLIP the macOS defaults now they've run for days.
   - RAM++ is 1.2-3 s per call and 2-3 calls per event, the biggest stage: try one frame, or FP16
     (the AI Key's tagger runs FP16).
@@ -73,14 +68,6 @@ Open items for the macOS / Protect 7.3.70 work. Newest first within each section
 - **Slow clip downloads** come from the console (memory/CPU, Network app, tshark), not from mp4
   vs ubv or parallel fetches (measured on a test Mac and the console, 2026-11-10). Prefetch hides most of
   it; nothing to fix on our side unless it gets worse.
-- ~~**"Failed to get device details from Network application … 404"**~~ parked 2026-11-16
-  (harmless noise). Protect's `networkApp.deviceInfo` (Protect 7.3.70) GETs
-  `{networkAppApi}/devices/<mac>/details` from (a) the Wi-Fi state refresh every 60 s for
-  connected non-bridge devices (Network app >= 7.4.40) and (b) the camera uplink lookup 100 s
-  after each camera connects. A 404 is logged at error level and
-  returns null; the callers skip the update and keep the old `uplinkDevice` /
-  `wifiConnectionState`. Seen for this DIY-Key (`FCECDA000001`), emulated cameras, an
-  ONVIF camera and an AI Port, none of which Network knows by those MACs.
 - **`X-Token` re-sent after every restart**: `used_tokens` is per process, so a fresh start sends
   the old single-use token again. The console still accepts the connection; check whether it
   should only be sent before adoption completes.
@@ -89,33 +76,21 @@ Open items for the macOS / Protect 7.3.70 work. Newest first within each section
 
 ## Verify live
 
+- The `carrying:package` describe label (a person frame with a package tag) in Find Anything.
+- `speechToText` on a real speech event, and the firmware's signal-to-noise and
+  language-confidence (0.75) gates, which the key does not apply yet.
 - `NL_PARSE` plurals and the firmware word linker (`DIYKEY_WORD_LINKER`, on a test Mac
   since 2026-11-11): search "trees" / "pickup" and check the log line `nl-search word linker: ... words`.
-- ~~**Person re-ID search**~~ working 2026-11-16 (live on one test console). UI: open a
-  recording, overlay menu -> ReID, pause ("Pause to start Edge AI analysis"), tap a person ->
-  "Showing N ReID Results" (last 24 h). Gate (swai.js): camera `smartDetectTypes` non-empty plus
-  an available `isSearchHost` aiprocessor (a DIY-Key). Route `GET
-  /detection-reidentify/search/:tempId` searches with the tapped OSNet vector,
-  `minSimilarity = 100 - (20 + sensitivity/10)`. Matches are poor (box crop with background, not
-  the firmware's silhouette; loose cutoff; IR crops); measuring OSNet same/different-person
-  scores on stored rows is deferred.
 - `IMAGE_SEARCH`, and whether the 0.1 tag blend holds up with many rows and daytime crops.
-- ~~Second Stage Verification on a real `RequestAI`~~ verified 2026-11-16/17: 18 verdicts,
-  14 kept with the firmware confidence, 3 weak other types kept, 1 person -> vehicle at 0.92.
 - Description colour from the tracked vehicle's crop: a car passing a parked red car should no
   longer read "Red car, ...".
 - `thumbnailTags` rows for image (retroactive) tasks, not just video tasks.
-- ~~Find Anything returns results: exact (`car`), vector (`night`)~~ verified 2026-10-29.
-- ~~First search after a cold start hung in the UI~~ fixed 2026-10-29 (CLIP preloads at start).
 
 ## Build
 
 Gaps against a generic AI Key feature list (2026-11-12). That list is not from Protect or the
 firmware: confirm each field and action from Protect's code or a live capture before building.
 
-- ~~**Person attributes**~~ folded into describe labels 2026-11-16: the firmware's PAR engines
-  (`SmartPAR_*`, `SmartMM_*`) are TensorRT (NVIDIA only); Protect's person/face describe prompts
-  ask for the same attributes, answered by the VLM path above.
 - **Describe labels: built 2026-11-16, not live-checked.** Tags -> key:value labels
   (`ram_tagger.describe_labels`: gender, clothingType, upper/lowerClothingColor, accessory,
   vehicleType + color, species, carrying:package). `changeDescribePrompts` is stored
@@ -123,40 +98,22 @@ firmware: confirm each field and action from Protect's code or a live capture be
   factory reset); with `DIYKEY_DESCRIBE_ATTRS=1` deep describe runs Protect's prompt for the
   frame's main person/vehicle/animal on its crop (+15 % margin) and sends the reply's labels
   first. Protect does send changeDescribePrompts to a key in deep mode, and resends it until
-  `getInfo` reports its hash (reconcileAiKeyConfig, Protect 7.3.74; log "changeDescribePrompts:
+  `getInfo` reports its hash (reconcileAiKeyConfig, Protect 7.3.74 and 7.4.114; log "changeDescribePrompts:
   stored N bytes"). To verify live: how good InternVL3.5-1B's JSON is ("describe
   attributes (person): [...]" vs the "VLM attributes (person): ...; no labels" warning), and
   the extra seconds per describe.
   Still missing: footwear (Protect drops it); vehicleBrand/Model/Year (the VLM path drops
   them unless DIYKEY_VLM_VEHICLE_DETAIL=1: a 2B model guesses them).
-- ~~**Package attribute**~~ built 2026-11-16: `describe_labels` sends
-  `carrying:package` for a person frame with a package/parcel/box tag (Protect's `carry` map
-  has no package, but `carrying:` passes the sanitizer). Not live-checked in Find Anything.
 - **Support bundle**: `getSupportInfo` is ack-only. Return a bundle with our logs, queue stats and
   warm-up timings, in whatever shape Protect expects.
 - **`RequestTts`** is ack-only; the firmware ships `ui-tts-agent`. Find what Protect uses it for.
-- ~~**Greyed-out Alarm Manager triggers** (Package, PPE Violation, Line Crossing; seen
-  2026-11-13)~~ answered 2026-11-13: none of the three depends on the AI Key's flags. The
-  trigger list is Protect's `automationManager` (its `requires` and scope filters, Protect
-  7.3.70), and a trigger is enabled once one adopted camera matches its scope:
-  - Line Crossing: a smart camera with at least one line drawn (`smartDetectLines`). All our
-    cameras have `hasLineCrossing=true` and no lines, so draw one.
-  - Package: a camera whose own `featureFlags.smartDetectTypes` has `package` (not
-    `extendedAiFeatures`). No adopted camera here has it.
-  - PPE Violation: an adopted AI Key (as for AI Trigger) plus a camera with an industrial
-    `spatialIntelligenceZone` (`helmet`/`vest` enforcement). The zone editor needs
-    `featureFlags.hasSafetyZones` (two of our cameras have it) and, by the UI code, probably an
-    adopted AI Key. Not yet tried live.
 - **Throughput test**: target ~1,000 detections/hour; the most seen live is ~150/hour. Replay saved
   clips as a synthetic burst to find the ceiling with 2 workers.
 - **Callback reconciliation**: after a result POST, confirm Protect stored it (e.g. the
   `ramDetections` row for each `thumbnailTags` object), not just HTTP 200; log mismatches.
-- ~~`speechToText`~~ built: OpenAI-compatible Whisper server (`DIYKEY_STT`, `compose.stt.yaml`).
-  Still open: the firmware's signal-to-noise and language-confidence (0.75) gates, and a live
-  speech event.
-- **PPE (`ppe_mlabel`) is answered wrongly** (2026-11-16, Protect 7.3.70 DS + AI Key
-  2.2.8 firmware). `ucp4_client` treats `ppe_mlabel` like `second_verifier_mlabel`
-  (person/vehicle/animal verdicts); the real model is helmet/vest:
+- **PPE (`ppe_mlabel`) gets no answer** (2026-11-16, Protect 7.3.70 DS + AI Key 2.2.8
+  firmware; not rechecked on 7.4, whose DS is a separate binary). The key logs and
+  acknowledges a `RequestAI` for it without posting a result; the real model is helmet/vest:
   - Protect's Rust DS (`src/services/ppe/service.rs`, `ppe.log`) batches per camera, captures a
     snapshot it serves at `/internal/ppe/snapshot/:token`, and injects `RequestAI` with
     `targetUri :7788/v1/models/ppe_mlabel/inference` and `resUrl` `/internal/ppe/result/:token`
@@ -173,10 +130,6 @@ firmware: confirm each field and action from Protect's code or a live capture be
   - Not live: no `ppe.log` on the console (no industrial camera, so the DS never sends).
   - To build: answer `ppe_mlabel` with that shape (needs a helmet/vest classifier, or the
     ONNX behind `ppe_mlabel.engine` if one can be found); test with a recorded request.
-- ~~Face recognition, LPR, `enhanceImage`, VLM descriptions~~ built (face: YuNet + SFace; LPR;
-  GFPGAN enhance; VLM summary via mlx, InternVL3.5-1B on a test Mac; the firmware runs InternVL2.5-1B
-  BF16).
-- ~~`NL_PARSE` synonyms and plurals~~ done 2026-11-11 (aliases, plural fallback, word linker).
 
 ## Operations
 
@@ -196,5 +149,3 @@ firmware: confirm each field and action from Protect's code or a live capture be
   not yet run for real); launchd setup needs sudo.
 - PostgreSQL statement logging is off (`log_statement = none`, checked 2026-11-16);
   `logs/postgres.log` is not rotated.
-- ~~3 macOS-only errors in `tests/test_run_all.py`~~ the full suite passes on macOS (420 tests,
-  2026-11-11).

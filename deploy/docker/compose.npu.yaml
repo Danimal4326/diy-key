@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The host's Intel NPU for the key, next to the GPU. docs/docker.md, "Intel NPU":
+#
+#   docker compose -f compose.yaml -f compose.igpu.yaml -f compose.npu.yaml up -d --build
+services:
+  diykey:
+    devices:
+      - ${DIYKEY_NPU_DEVICE:-/dev/accel/accel0}

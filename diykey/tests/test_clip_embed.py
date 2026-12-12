@@ -3,19 +3,13 @@
 similarity by <= 0.28 points on 44 Camera A crops x 15 queries, +889 MB vs +2.5 GB FP32), and
 Protect's similarity mapping."""
 import os
-import sys
 import unittest
 from unittest import mock
 
 import numpy as np
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-from stage3_wss import clip_embed as ce  # noqa: E402
+from diykey.ai import clip_embed as ce
 
 
 class Fp16ToggleTest(unittest.TestCase):

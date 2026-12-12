@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/e5_embed.py and text_onnx.py with stub models (no weights needed)."""
+"""Tests for ai/e5_embed.py and text_onnx.py with stub models (no weights needed)."""
 import os
 import re
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -11,15 +10,12 @@ import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import e5_embed  # noqa: E402
-import nl_search  # noqa: E402
-import text_onnx  # noqa: E402
+from diykey.ai import e5_embed
+from diykey.ai import nl_search
+from diykey.ai import text_onnx
 
-_DOCKER = os.path.join(os.path.dirname(_ROOT), "docker")
+_DOCKER = os.path.join(os.path.dirname(_ROOT), "tools", "fetch")
 
 
 class _StubModel:
@@ -49,7 +45,7 @@ class TestSettings(unittest.TestCase):
                 problem = e5_embed.warn_legacy_switch(env)
             self.assertEqual(cm.output, ["WARNING:diykey.e5:" + problem])
             self.assertIn("DIYKEY_E5_MODEL", problem)
-            self.assertIn("docker/fetch-session-search.sh multilingual-e5-small", problem)
+            self.assertIn("tools/fetch/fetch-session-search.sh multilingual-e5-small", problem)
 
     def test_legacy_switch_quiet_when_off_or_usable(self):
         folder = tempfile.mkdtemp()
@@ -227,14 +223,16 @@ class TestPins(unittest.TestCase):
 
     def setUp(self):
         if not os.path.isdir(_DOCKER):
-            self.skipTest("no docker/ beside diykey/")
+            self.skipTest("no tools/fetch/ beside diykey/")
 
     def _read(self, *parts):
         with open(os.path.join(_DOCKER, *parts), encoding="utf-8") as f:
             return f.read()
 
     def test_postgres_tokenizer_matches_the_fetched_model(self):
-        dockerfile = self._read("postgres-hybrid", "Dockerfile")
+        with open(os.path.join(os.path.dirname(_ROOT), "deploy", "postgres", "postgres-hybrid",
+                               "Dockerfile"), encoding="utf-8") as f:
+            dockerfile = f.read()
         sums = dict(reversed(line.split()) for line in
                     self._read("session-search", "multilingual-e5-small.sha256").splitlines())
         rev = re.search(r"multilingual-e5-small\) repo=\S+ rev=(\w+)",

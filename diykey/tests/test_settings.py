@@ -4,20 +4,14 @@
 import json
 import os
 import stat
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for _path in (_ROOT, os.path.join(_ROOT, "stage6_orchestrator")):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
 
-import settings  # noqa: E402
+from diykey.orchestrator import settings
 
-for _key in [k for k in os.environ if k.startswith("DIY_ORCHESTRATOR_")]:
+for _key in [k for k in os.environ if k.startswith(("DIYKEY_ORCHESTRATOR_", "DIYKEY_ORCHESTRATOR_"))]:
     os.environ.pop(_key, None)
 
 
@@ -71,8 +65,8 @@ class TestSettings(unittest.TestCase):
         self.save()
         settings.clear(self.d)
         with mock.patch.dict(os.environ, {
-                "DIY_ORCHESTRATOR_ENDPOINT": "https://env.example/api/v1/report",
-                "DIY_ORCHESTRATOR_KEY": "diyo_env"}):
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://env.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": "diyo_env"}):
             cfg, err = settings.load(self.d)
         self.assertEqual(err, "")
         self.assertEqual(cfg["source"], "environment")
@@ -81,8 +75,8 @@ class TestSettings(unittest.TestCase):
     def test_file_wins_over_environment(self):
         self.save()
         with mock.patch.dict(os.environ, {
-                "DIY_ORCHESTRATOR_ENDPOINT": "https://env.example/api/v1/report",
-                "DIY_ORCHESTRATOR_KEY": "diyo_env"}):
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://env.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": "diyo_env"}):
             cfg, _ = settings.load(self.d)
         self.assertEqual(cfg["source"], "file")
         self.assertEqual(cfg["endpoint"], "https://orch.example/api/v1/report")
@@ -100,6 +94,23 @@ class TestSettings(unittest.TestCase):
                    {"report_key": "not-a-key"}):
             _, err = self.save(**kw)
             self.assertNotEqual(err, "", kw)
+
+    def test_interval_fits_a_wait(self):
+        # stop.wait(interval) raises OverflowError past threading.TIMEOUT_MAX.
+        _, err = self.save(interval=10 ** 12)
+        self.assertIn("at most", err)
+        cfg, err = self.save(interval=86400)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["interval"], 86400)
+
+    def test_env_interval_fits_a_wait(self):
+        with mock.patch.dict(os.environ, {
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": "diyo_env",
+                "DIYKEY_ORCHESTRATOR_INTERVAL": str(10 ** 12)}):
+            cfg, err = settings.load(self.d)
+        self.assertIsNone(cfg)
+        self.assertIn("at most", err)
 
     def test_missing_ca_is_rejected(self):
         _, err = self.save(ca="/does/not/exist/ca.pem")
@@ -129,23 +140,23 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(cfg["control_key"], "")
 
     def test_bad_environment_is_an_error_not_an_exception(self):
-        env = {"DIY_ORCHESTRATOR_ENDPOINT": "https://o.example/report",
-               "DIY_ORCHESTRATOR_KEY": "diyo_x"}
+        env = {"DIYKEY_ORCHESTRATOR_ENDPOINT": "https://o.example/report",
+               "DIYKEY_ORCHESTRATOR_KEY": "diyo_x"}
         with mock.patch.dict(os.environ, env):
             cfg, err = settings.load(self.d)
         self.assertIsNone(cfg)
         self.assertIn("/api/v1/report", err)
-        with mock.patch.dict(os.environ, {**env, "DIY_ORCHESTRATOR_KEY": "nope",
-                                          "DIY_ORCHESTRATOR_ENDPOINT":
+        with mock.patch.dict(os.environ, {**env, "DIYKEY_ORCHESTRATOR_KEY": "nope",
+                                          "DIYKEY_ORCHESTRATOR_ENDPOINT":
                                           "https://o.example/api/v1/report"}):
             cfg, err = settings.load(self.d)
         self.assertIsNone(cfg)
         self.assertIn("diyo_", err)
 
     def test_environment_commands_endpoint_is_used(self):
-        env = {"DIY_ORCHESTRATOR_ENDPOINT": "https://o.example/api/v1/report",
-               "DIY_ORCHESTRATOR_KEY": "diyo_x",
-               "DIY_ORCHESTRATOR_COMMANDS_ENDPOINT": "https://c.example/cmds"}
+        env = {"DIYKEY_ORCHESTRATOR_ENDPOINT": "https://o.example/api/v1/report",
+               "DIYKEY_ORCHESTRATOR_KEY": "diyo_x",
+               "DIYKEY_ORCHESTRATOR_COMMANDS_ENDPOINT": "https://c.example/cmds"}
         with mock.patch.dict(os.environ, env):
             cfg, err = settings.load(self.d)
         self.assertEqual(err, "")

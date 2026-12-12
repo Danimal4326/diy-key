@@ -1,0 +1,183 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="csrf" content="{{CSRF}}">
+<script src="webui-mode.js"></script>
+<title>diy-key · {{HOSTNAME}}</title>
+<link rel="stylesheet" href="webui.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="top-row">
+      <div class="brand">
+        <div class="chip-key" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="var(--on-accent)" stroke-width="1.6"/><rect x="5.5" y="5.5" width="5" height="5" rx="1" fill="var(--on-accent)"/></svg>
+        </div>
+        <div class="ident">diy-key <small id="ident-sub">{{HOSTNAME}}</small></div>
+      </div>
+      <div class="status" id="status" aria-label="Key status"><span class="pill p-idle">loading</span></div>
+      <button type="button" class="modebtn" id="modebtn" aria-label="Colour mode: follows the system">Auto</button>
+      <button type="button" class="lockbtn" id="lockbtn" hidden title="Unlocked for this tab. Click to lock it again.">
+        <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Unlocked</button>
+    </div>
+    <nav class="tabs" aria-label="Screens">
+      <a href="#overview" id="tab-overview">Overview</a>
+      <a href="#activity" id="tab-activity">Activity</a>
+      <a href="#features" id="tab-features">Features<span class="badge-n" id="tab-badge" hidden></span></a>
+      <a href="#system" id="tab-system">System</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="view-overview" aria-labelledby="h-overview">
+    <div class="page-head"><h1 id="h-overview">Overview</h1></div>
+    <div id="health"><div class="panel"><span class="muted">Loading the key's status…</span></div></div>
+    <div class="grid res" id="res"></div>
+    <div class="grid ov2">
+      <div class="side">
+        <div class="panel">
+          <div class="panel-head"><h2 id="stages-title">Last tagging task, by stage</h2><span class="src" id="stages-src"></span></div>
+          <p class="note" id="stages-note" style="margin:0 0 8px" hidden></p>
+          <div class="kv3" id="stages" role="table" aria-label="Stage times: last task and the average of recent tasks"></div>
+        </div>
+      </div>
+      <div class="side">
+        <div class="panel">
+          <div class="panel-head"><h2>Queue and workers</h2><span class="src" id="q-src"></span></div>
+          <dl class="kv">
+            <dt>Waiting</dt><dd id="q-wait">—</dd>
+            <dt>Workers busy</dt><dd id="q-busy">—</dd>
+            <dt>On-demand summaries</dt><dd id="q-fast">—</dd>
+          </dl>
+          <div class="bar" id="q-bar-wrap" aria-hidden="true"><span id="q-bar" style="width:0"></span></div>
+          <p class="note" id="q-note" hidden></p>
+          <div class="tbl" style="margin-top:10px"><table class="qt">
+            <thead><tr><th>Queue</th><th class="num">Queued</th><th class="num">Running</th><th class="num">Done</th><th class="num">Failed</th><th class="num">Dropped</th></tr></thead>
+            <tbody id="queues"></tbody>
+          </table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Last 24 hours</h2><a href="#activity" class="src" style="color:var(--fg)">See all activity →</a></div>
+          <ul class="counters" id="counters"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-activity" aria-labelledby="h-activity" hidden>
+    <div class="page-head"><h1 id="h-activity">Activity</h1></div>
+    <div>
+      <div class="panel">
+        <div class="panel-head"><h2>Tasks</h2><span class="src" id="feed-src"></span></div>
+        <div class="filters" role="group" aria-label="Filter tasks" id="feed-filter" style="margin-bottom:8px">
+          <button type="button" data-f="all" aria-pressed="true">All</button>
+          <button type="button" data-f="tag" aria-pressed="false">Object tags</button>
+          <button type="button" data-f="describe" aria-pressed="false">AI Summary</button>
+          <button type="button" data-f="face" aria-pressed="false">Faces</button>
+          <button type="button" data-f="search" aria-pressed="false">Find Anything</button>
+          <button type="button" data-f="speech" aria-pressed="false">Speech to text</button>
+          <button type="button" data-f="model" aria-pressed="false">Models</button>
+          <button type="button" data-f="failed" aria-pressed="false">Failed</button>
+        </div>
+        <ul class="feed" id="feed"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-features" aria-labelledby="h-features" hidden>
+    <div class="fhd"><h1 id="h-features">Features</h1><p id="sum" aria-live="polite"></p></div>
+    <div class="board">
+      <div class="bh">
+        <span>On</span><span>Feature</span><span class="mh">Model<em>Move everything to</em></span><span class="all">Move everything to</span>
+        <div class="devhead" role="group" aria-label="Move every feature to">
+          <button type="button" data-all="cpu" title="Move every feature to the CPU">CPU</button>
+          <button type="button" data-all="gpu" title="Move every feature that can to the GPU">GPU</button>
+          <button type="button" data-all="npu" title="Move every feature that can to the NPU">NPU</button>
+        </div><span></span>
+      </div>
+      <div id="rows"><p class="grp">Loading the key's features…</p></div>
+    </div>
+    <div class="disk" id="disk"></div>
+  </section>
+
+  <section id="view-system" aria-labelledby="h-system" hidden>
+    <div class="page-head"><h1 id="h-system">System</h1></div>
+    <nav class="jump" aria-label="Sections">
+      <a href="#services">Services</a><a href="#protect">Protect link</a><a href="#env-file">Settings file</a>
+    </nav>
+    <div class="sys">
+      <section class="panel" id="sys-services" aria-labelledby="h-svc">
+        <div class="panel-head"><h2 id="h-svc">Services</h2><span class="src" id="svc-src"></span></div>
+        <div class="tbl"><table class="svc">
+          <thead><tr><th>Service</th><th>State</th><th>Detail</th><th class="num">Memory</th><th class="num">Uptime</th><th><span class="vh">Actions</span></th></tr></thead>
+          <tbody id="svc-body"></tbody>
+        </table></div>
+        <!-- Each service's settings; renderServices moves the open one under its row. -->
+        <div id="svc-forms" hidden>
+          <div id="svcset-core" class="set"></div>
+          <div id="svcset-database" class="set"></div>
+          <div id="svcset-orchestrator">
+            <div class="statusline" id="orch-status"></div>
+        <form class="form2" id="orch-form" novalidate>
+          <label class="full">Endpoint<input class="inp mono" id="o-endpoint" data-o="endpoint" type="url" spellcheck="false" placeholder="https://orchestrator.example/api/v1/report"></label>
+          <label>Report key<input class="inp mono" id="o-report" data-o="report_key" type="password" autocomplete="off" placeholder="unchanged"><span class="help" id="o-report-help">Type to replace it.</span></label>
+          <label>Control key<input class="inp mono" id="o-control" data-o="control_key" type="password" autocomplete="off" placeholder="optional"><span class="help">Lets the orchestrator send commands.</span></label>
+          <label>Report interval (seconds)<input class="inp mono" id="o-interval" data-o="interval" type="number" min="1" max="86400"><span class="help">1 to 86400</span></label>
+          <label>CA bundle<input class="inp mono" id="o-ca" data-o="ca" type="text" spellcheck="false" placeholder="/path/to/orchestrator-ca.pem"><span class="help">For an orchestrator with its own certificate authority.</span></label>
+          <label class="check full"><input type="checkbox" id="o-clearctl" data-o="clear_control_key"> Remove the control key</label>
+          <div class="full row-acts"><button type="submit" class="btn btn-primary" id="o-save" disabled>Save</button><button type="button" class="btn" id="o-undo" hidden>Undo</button><button type="button" class="btn" id="o-clear">Stop reporting</button><span class="probe" id="o-msg" role="status"></span></div>
+        </form>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="sys-protect" aria-labelledby="h-protect">
+        <div class="panel-head"><h2 id="h-protect">Protect link</h2></div>
+        <div class="grid two">
+          <div>
+            <dl class="kv" id="adoption"></dl>
+            <h2 style="margin-top:18px">Protect's AI settings for this key</h2>
+            <p class="note" id="psettings-note" style="margin:0 0 8px" hidden></p>
+            <dl class="flags" id="psettings"></dl>
+          </div>
+          <div>
+            <div class="panel-head" style="margin-bottom:6px"><h2>Feature flags Protect has</h2><span class="src" id="flags-at"></span></div>
+            <p class="note" id="flags-note" style="margin:0 0 8px">From this key's last getInfo reply. Protect asks again each time the key connects.</p>
+            <dl class="flags" id="flags"></dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="sys-env" aria-labelledby="h-env">
+        <div class="panel-head"><h2 id="h-env">Settings file</h2><span class="src" id="env-src"></span></div>
+        <dl class="kv envkv" id="envinfo" style="max-width:680px"></dl>
+      </section>
+    </div>
+  </section>
+</main>
+
+<div id="bar" role="region" aria-label="Changes"></div>
+<div class="vh" id="say" role="status"></div>
+<div id="toast" role="status"></div>
+<input type="file" id="file" hidden>
+
+<dialog id="unlock" aria-labelledby="unlock-h">
+  <form id="unlock-form" novalidate>
+    <h2 id="unlock-h">Enter the access token</h2>
+    <p>Changing anything, restarting and reading logs need the key's access token. You'll find it in the file <b>webui-token</b> in the key's state folder. This tab remembers it until you close it.</p>
+    <label for="token" style="font-size:12px;color:var(--muted);font-weight:600">Access token</label>
+    <input class="inp mono" id="token" type="password" autocomplete="off" spellcheck="false">
+    <div class="dlg-err" id="token-err" role="alert" hidden></div>
+    <div class="dlg-act"><button class="btn" type="button" id="unlock-no">Cancel</button><button class="btn btn-primary" type="submit" id="unlock-yes">Unlock</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

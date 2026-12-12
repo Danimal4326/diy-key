@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for stage3_wss/rerank_server.py: Protect's rerank() contract against a stub model."""
+"""Tests for ai/rerank_server.py: Protect's rerank() contract against a stub model."""
 import json
 import math
 import os
 import re
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
@@ -17,13 +16,10 @@ import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import rerank_server  # noqa: E402
+from diykey.ai import rerank_server
 
-_DOCKER = os.path.join(os.path.dirname(_ROOT), "docker")
+_DOCKER = os.path.join(os.path.dirname(_ROOT), "tools", "fetch")
 
 
 class _Server:
@@ -160,7 +156,7 @@ class TestCalibration(unittest.TestCase):
     def test_every_calibrated_model_can_be_fetched(self):
         path = os.path.join(_DOCKER, "fetch-session-search.sh")
         if not os.path.isfile(path):
-            self.skipTest("no docker/ beside diykey/")
+            self.skipTest("no tools/fetch/ beside diykey/")
         with open(path, encoding="utf-8") as f:
             offered = set(re.findall(r"^    ([\w.-]+)\) repo=", f.read(), re.M))
         self.assertTrue(set(rerank_server.CALIBRATION) <= offered, offered)

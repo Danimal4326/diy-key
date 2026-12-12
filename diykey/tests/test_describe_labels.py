@@ -2,16 +2,13 @@
 """ram_tagger.describe_labels: deep-mode describe labels must be key:value, or Protect's
 sanitizeSessionLabels drops them."""
 import os
-import sys
 import unittest
 import unittest.mock
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "stage3_wss"))
-sys.path.insert(0, os.path.dirname(__file__))
-import ram_tagger  # noqa: E402
-from protect_labels import convert_ram_tags_to_labels  # noqa: E402
+from diykey.ai import ram_tagger
+from diykey.tests.protect_labels import convert_ram_tags_to_labels
 
 
 class DescribeLabelsTest(unittest.TestCase):

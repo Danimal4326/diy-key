@@ -6,19 +6,13 @@ import os
 import shutil
 import ssl
 import stat
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage1_http")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import adopt_http  # noqa: E402
-from core import config  # noqa: E402
+from diykey.protocol import adopt_http
+from diykey.core import config
 
 
 class TestPersistAdopt(unittest.TestCase):

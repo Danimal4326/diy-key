@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Unit tests for stage3_wss/lpr.py with a mocked plate reader (no fast-alpr needed)."""
+"""Unit tests for ai/lpr.py with a mocked plate reader (no fast-alpr needed)."""
 import importlib.util
 import os
 import shutil
@@ -12,11 +12,9 @@ import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
-for p in (_ROOT, os.path.join(_ROOT, "stage3_wss")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import lpr  # noqa: E402
+import diykey.ai
+from diykey.ai import lpr
 
 HAS_CV2 = importlib.util.find_spec("cv2") is not None
 
@@ -198,9 +196,9 @@ class OcrModelTest(unittest.TestCase):
             lpr.ocr_model_kwargs(self._local_model(["m.onnx"]))
 
     def test_docker_build_defaults_match(self):
-        dockerfile = os.path.join(os.path.dirname(_ROOT), "docker", "Dockerfile")
+        dockerfile = os.path.join(os.path.dirname(_ROOT), "deploy", "docker", "Dockerfile")
         if not os.path.exists(dockerfile):
-            self.skipTest("no docker/Dockerfile beside diykey/")
+            self.skipTest("no deploy/docker/Dockerfile beside diykey/")
         with open(dockerfile) as f:
             text = f.read()
         self.assertIn(f"ARG LPR_OCR_MODEL={lpr.OCR_MODEL_DEFAULT}\n", text)
@@ -209,12 +207,13 @@ class OcrModelTest(unittest.TestCase):
 
 class PlateModelPinsTest(unittest.TestCase):
     """The model libraries are pinned, and lpr-models.sha256 covers every plate model file their
-    tables name, so docker/Dockerfile can check whichever names its build args choose."""
+    tables name, so deploy/docker/Dockerfile can check whichever names its build args choose."""
 
     def _pins(self):
-        with open(os.path.join(_ROOT, "requirements-lpr.txt")) as f:
-            lines = [line.strip() for line in f]
-        return dict(line.split("==") for line in lines if line and not line.startswith("#"))
+        import tomllib
+        with open(os.path.join(os.path.dirname(_ROOT), "pyproject.toml"), "rb") as f:
+            lpr_extra = tomllib.load(f)["project"]["optional-dependencies"]["lpr"]
+        return dict(line.split("==") for line in lpr_extra)
 
     def test_packages_pinned(self):
         self.assertEqual(set(self._pins()),
@@ -260,8 +259,6 @@ class OcrConfidenceTest(unittest.TestCase):
         self.assertIsNone(lpr.ocr_confidence("ABC", [], 0.4))
 
 
-
-
 class _FakeClip:
     def __init__(self, probs, enabled=True, types=None):
         self.probs, self._enabled, self.embedded = probs, enabled, 0
@@ -285,7 +282,8 @@ class ClipColourTest(unittest.TestCase):
     COORD = [250, 250, 500, 500]
 
     def _colour(self, fake, bgr=(200, 120, 60)):
-        with mock.patch.dict(sys.modules, {"clip_embed": fake}):
+        with mock.patch.dict(sys.modules, {"diykey.ai.clip_embed": fake}), \
+                mock.patch.object(diykey.ai, "clip_embed", fake, create=True):
             return lpr.vehicle_attributes(None, _frame(bgr)[..., ::-1], self.COORD)
 
     def test_sky_blue_pixels_lose_to_clip_neutral_and_silver_folds_into_gray(self):
@@ -315,7 +313,8 @@ class ClipColourTest(unittest.TestCase):
 
     def test_roi_colour_still_wins(self):
         fake = _FakeClip({"red": 1.0})
-        with mock.patch.dict(sys.modules, {"clip_embed": fake}):
+        with mock.patch.dict(sys.modules, {"diykey.ai.clip_embed": fake}), \
+                mock.patch.object(diykey.ai, "clip_embed", fake, create=True):
             a = lpr.vehicle_attributes(None, _frame()[..., ::-1], self.COORD,
                                        {"color": {"val": "white", "confidence": 80}})
         self.assertEqual(a["color"], {"val": "white", "confidence": 80})
@@ -325,7 +324,8 @@ class ClipVehicleTypeTest(unittest.TestCase):
     COORD = [250, 250, 500, 500]
 
     def _attrs(self, fake, label=None, roi_attrs=None, bgr=(200, 120, 60)):
-        with mock.patch.dict(sys.modules, {"clip_embed": fake}):
+        with mock.patch.dict(sys.modules, {"diykey.ai.clip_embed": fake}), \
+                mock.patch.object(diykey.ai, "clip_embed", fake, create=True):
             return lpr.vehicle_attributes(label, _frame(bgr)[..., ::-1], self.COORD, roi_attrs)
 
     def test_clip_type_when_the_roi_has_no_class(self):

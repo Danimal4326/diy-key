@@ -2,18 +2,13 @@
 """Tests for core/fw_release.py."""
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
 
-from core import config, fw_release  # noqa: E402
+from diykey.core import config, fw_release
 
 
 def _feed(*entries):
