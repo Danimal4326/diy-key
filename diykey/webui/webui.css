@@ -173,7 +173,10 @@ th.num{text-align:right}
 .board{border-top:1px solid var(--line)}
 .bh,.fmain{display:grid;grid-template-columns:46px minmax(0,1.35fr) minmax(0,1fr) 180px 104px;gap:0 16px;align-items:center}
 .bh{padding-block:8px;color:var(--muted);font-size:.8rem;font-weight:500;border-bottom:1px solid var(--line)}
-.mh{display:flex;justify-content:space-between} .mh em{font-style:normal}
+.mh{display:block}
+.dhead{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dlabel{font-size:.8rem;color:var(--muted);font-weight:500;white-space:nowrap}
+.dev-gap{visibility:hidden}
 .devhead,.dev{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--surface-2);border-radius:calc(var(--r) + 1px);padding:3px}
 .devhead button{border:0;background:none;border-radius:calc(var(--r) - 1px);padding:4px 0;font-size:.8rem;font-weight:500;color:var(--fg);cursor:pointer}
 .devhead button:hover{background:var(--surface)}
@@ -282,10 +285,9 @@ th.num{text-align:right}
 .disk li span{color:var(--muted);font:.84rem var(--font-data);white-space:nowrap;margin-left:auto}
 .disk button{border:0;border-radius:var(--r);background:none;color:var(--muted);font-size:.84rem;padding:5px 9px;cursor:pointer}
 .disk button:hover{color:var(--bad);background:var(--bad-soft)}
-@media (min-width:821px){.bh .all{display:none}}
 @media (max-width:820px){
-  .bh{display:flex;justify-content:space-between;gap:12px}
-  .bh > span:not(.all){display:none} .devhead{width:174px}
+  .bh{display:flex;justify-content:flex-end;gap:12px}
+  .bh > span{display:none} .bh .dhead{width:174px}
   .fmain{grid-template-columns:46px minmax(0,1fr) auto;gap:9px 10px;padding-block:12px}
   .nm{grid-column:2} .scell{grid-column:3;grid-row:1}
   .mcell,.dcell{grid-column:1/-1}

@@ -35,6 +35,11 @@ export function rowDevIds(r) {
   if (!ids.includes("cpu")) ids.unshift("cpu");
   return ids;
 }
+export function devSlots() {
+  const apple = rows().some((r) => rowMods(r).some((m) =>
+    arr(m.device && m.device.choices).some((c) => c.id === "coreml" && c.available !== false)));
+  return apple ? ["cpu", "coreml", "mlprogram"] : ["cpu", "gpu", "npu"];
+}
 export function setDev(r, id) {
   for (const m of rowMods(r)) {
     const c = m.device && arr(m.device.choices).find((x) => x.id === id && x.available !== false);

@@ -5,7 +5,7 @@ import {BACKENDS, BLANK_OK, LANGS, helpOf, isServer, labelOf, langName, lowerFir
 import {camIds, cameras, camsHTML} from "./cameras.js";
 import {cloud, cloudHTML, cloudLine, cloudMenu, cloudModelName, cloudProblem, svcHTML, svcNow} from "./cloud.js";
 import {EP, EP_PH} from "./data.js";
-import {DEVS, rowDev, rowDevIds} from "./devices.js";
+import {DEVS, devSlots, rowDev, rowDevIds} from "./devices.js";
 import {matches, refOf} from "./lookup.js";
 import {render} from "./main.js";
 import {STEPS, expOf, jobName, jobState} from "./model-files.js";
@@ -132,7 +132,9 @@ export function devHTML(r) {
   if (serverRow(r)) { const h = hostOf(curVal(EP[rowMods(r)[0].id].url)); return '<div class="srv">' + (h ? "Runs on its server<br>" + esc(h) : "No server set") + '</div>'; }
   if (rowMods(r).some((m) => EP[m.id])) return '<div class="srv">Runs in the key</div>';
   const fell = (problemsOf(r).find((p) => p.runs_on) || {}).runs_on;
-  return '<div class="dev" role="group" aria-label="' + esc(r.n) + ' runs on">' + rowDevIds(r).map((id) => {
+  const ids = rowDevIds(r);
+  return '<div class="dev" role="group" aria-label="' + esc(r.n) + ' runs on">' + devSlots().map((id) => {
+    if (!ids.includes(id)) return '<span class="dev-gap" aria-hidden="true"></span>';
     const d = rowDev(r, id), fk = ' data-fk="d-' + r.id + id + '"';
     return d.why ? '<button type="button" class="no"' + fk + ' data-why="' + esc(sentence(d.why)) + '" title="' + esc(sentence(d.why)) + '" aria-label="Why not ' + DEVS[id] + '?">–</button>' :
       '<button type="button"' + fk + ' data-dev="' + r.id + "|" + id + '" aria-pressed="' + !!d.on + '"' + (d.on && fell && fell !== id ? ' class="fell" title="Chosen, but it runs on the ' + DEVS[fell] + '"' : "") + '>' + DEVS[id] + '</button>';
@@ -151,6 +153,7 @@ export function rowHTML(r) {
     (r.id === "vlm" ? cloudLine() : "") + notesHTML(r) + (isOpen && set.length ? '<div class="set">' + (r.id === "vlm" ? cloudHTML() : "") + set.map(fieldHTML).join("") + '</div>' : "") + '</article>';
 }
 export function renderFeatures() {
+  renderDevHead();
   let g = "";
   const html = rows().map((r) => (r.g !== g ? '<h2 class="grp">' + esc(g = r.g) + '</h2>' : "") + rowHTML(r)).join("") || '<p class="grp">This key sent no feature list.</p>';
   if (html !== S.boardHTML) {
@@ -166,6 +169,13 @@ export function renderFeatures() {
   const disk = un.length ? '<h2>Models nothing uses</h2><ul>' + un.map((it) => '<li>' + esc(niceName(it, un)) + ' <span>' + fmtB(it.size_bytes) + '</span><button type="button" data-fk="dx-' + esc(it.id) + '" data-del="' + esc(it.id) + '" aria-label="Delete ' + esc(niceName(it, un)) + '">Delete</button></li>').join("") + '</ul>' : "";
   if (S.diskHTML !== disk) { S.diskHTML = disk; keepFocus(() => { $("#disk").innerHTML = disk; }); }
   marks();
+}
+function renderDevHead() {
+  const head = $("#dev-head");
+  if (!head) return;
+  const html = devSlots().map((id) =>
+    '<button type="button" data-all="' + id + '" title="Move every feature to the ' + DEVS[id] + '">' + DEVS[id] + '</button>').join("");
+  if (head.innerHTML !== html) head.innerHTML = html;
 }
 export const fixes = (r) => problemsOf(r).filter((p) => p.level !== "warn");
 // Rows that need the owner: a real problem or a failed model download. Notes (it still works) don't count.
