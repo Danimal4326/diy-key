@@ -182,8 +182,15 @@ def _values(**extra):
 
 
 class TestFaceDevice(unittest.TestCase):
+    def _with_model(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        open(os.path.join(tmp.name, env_schema.FACE_RKNN_FILE), "wb").close()
+        return tmp.name
+
     def test_face_npu_choice_is_available_on_a_rockchip_npu(self):
-        device = features.describe_device("face", _values(), hw=_hw(rockchip_npu=True))
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=self._with_model()), hw=_hw(rockchip_npu=True))
         self.assertEqual(device["current"], "cpu")
         npu = next(c for c in device["choices"] if c["id"] == "npu")
         self.assertTrue(npu["available"])
@@ -196,11 +203,21 @@ class TestFaceDevice(unittest.TestCase):
         self.assertIn("no Rockchip NPU", npu["why"])
 
     def test_face_npu_choice_is_disabled_without_rknnlite(self):
-        device = features.describe_device("face", _values(),
-                                          hw=_hw(rockchip_npu=True, rknn=False))
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=self._with_model()),
+            hw=_hw(rockchip_npu=True, rknn=False))
         npu = next(c for c in device["choices"] if c["id"] == "npu")
         self.assertFalse(npu["available"])
         self.assertIn("rknnlite", npu["why"])
+
+    def test_face_npu_choice_requires_the_rknn_model(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=tmp.name), hw=_hw(rockchip_npu=True))
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertFalse(npu["available"])
+        self.assertIn(env_schema.FACE_RKNN_FILE, npu["why"])
 
     def test_saved_face_npu_displays_as_cpu_when_unavailable(self):
         values = _values(DIYKEY_FACE_DEVICE="npu")

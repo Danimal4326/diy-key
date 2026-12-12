@@ -302,9 +302,21 @@ def describe_device(module_id, values, hw=None):
                         "detail": choice["detail"],
                         "env": _choice_env(device, choice, hw["openvino"]),
                         "available": ok, "why": why})
+    if module_id == "face":
+        folder = str(values.get("DIYKEY_FACE_MODELS") or env_schema.FACE_DIR_DEFAULT)
+        if not os.path.exists(os.path.join(folder, env_schema.FACE_RKNN_FILE)):
+            for choice in choices:
+                if choice["id"] == "npu" and choice["available"]:
+                    choice["available"] = False
+                    choice["why"] = (f"{env_schema.FACE_RKNN_FILE} isn't in "
+                                     "DIYKEY_FACE_MODELS")
+    current = _effective_choice(device, values, hw)
+    if current != "cpu" and not any(c["id"] == current and c["available"] for c in choices):
+        if any(c["id"] == "cpu" and c["available"] for c in choices):
+            current = "cpu"
     return {
         "keys": list(device["keys"]),
-        "current": _effective_choice(device, values, hw),
+        "current": current,
         "values": {k: str(values.get(k) or "") for k in device["keys"]},
         "choices": choices,
         "note": device.get("note", ""),

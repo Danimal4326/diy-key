@@ -456,6 +456,7 @@ FACE_DIR_DEFAULT = os.path.join(_ROOT, "models")
 
 
 FACE_FILES = ("face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx")
+FACE_RKNN_FILE = "RetinaFace_mobile320.rknn"
 
 
 # The Protect feature behind each getInfo flag, for the preview's sentences.
