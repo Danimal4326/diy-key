@@ -100,7 +100,7 @@ services:
     init: true
     env_file: diykey.env
     environment:
-      DIYKEY_MODELD_MODEL: ${DIYKEY_MODELD_MODEL:-/models/yolov8n-640.onnx}
+      DIYKEY_MODELD_MODEL: ${DIYKEY_MODELD_MODEL:-}
       DIY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
       DIY_MODELD_BIND: 0.0.0.0
       DIY_MODELD_PORT: "8090"

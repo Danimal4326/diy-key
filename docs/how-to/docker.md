@@ -120,14 +120,15 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 second detector. The container shares the key's `models/` and `models-lib/` volumes and is
 published on host port `8090` for a host-network diy-port.
 
-Set `DIYKEY_MODELD_MODEL` in `.env` to the mounted detector path, default
-`/models/yolov8n-640.onnx`. Set `DIYKEY_MODELD_TOKEN` to require a bearer token. To use another
-inference container or a remote daemon, set `DIYKEY_MODELD_URL` in `.env`; the key uses that URL
-instead. The daemon can run without the key, for example:
+Set `DIYKEY_MODELD_MODEL` in `.env` only when the detector is somewhere else; by default the
+inference service uses `DIYKEY_RAM_MODEL` from `diykey.env` (the built-in YOLOv9-s 320). Set
+`DIYKEY_MODELD_TOKEN` to require a bearer token. To use another inference container or a remote
+daemon, set `DIYKEY_MODELD_URL` in `.env`; the key uses that URL instead. The daemon can run
+without the key, for example:
 
 ```bash
 docker run -d --name diy-modeld --network host \
-  -v "$PWD/models:/models:ro" -e DIYKEY_MODELD_MODEL=/models/yolov8n-640.onnx \
+  -v "$PWD/models:/models:ro" -e DIYKEY_RAM_MODEL=/opt/diy-key/diykey/models/yolov9-s-320.onnx \
   diy-key:local python -m diykey.ai.modeld_http
 ```
 
