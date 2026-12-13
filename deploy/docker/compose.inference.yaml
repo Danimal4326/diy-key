@@ -6,7 +6,7 @@
 #
 # The key and any diy-port container on the `diy-inference` network find this service at
 # http://inference:8090, so a second instance reuses it. The inference container also runs the
-# model converter child, sharing `diy-convert-jobs` and `models-lib` with the key. To start it
+# model converter child, sharing `diy-key_convert-jobs` and `models-lib` with the key. To start it
 # together with the key, use compose.all.yaml instead.
 name: diy-inference
 
@@ -51,6 +51,7 @@ services:
     # The converter child runs third-party exporter code and shares the detector's cgroup.
     # Keep the container behind the key and an NVR for CPU time; the detector inherits this share.
     cpu_shares: 256
+    cpus: ${DIYKEY_CONVERT_CPUS:-0}
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
@@ -65,4 +66,4 @@ networks:
 
 volumes:
   convert-jobs:
-    name: diy-convert-jobs
+    name: diy-key_convert-jobs

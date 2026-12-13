@@ -94,13 +94,27 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def _protect_parent_env():
+    """Do not let the same-uid converter child read our initial environment via /proc."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    except Exception:  # noqa: BLE001 - non-Linux or a restricted seccomp policy
+        pass
+
+
 def _start_converter(stop, *, exit_on_fail=True):
     """Start the model converter in this container, when the image provides its venv."""
     python = (os.environ.get("DIYKEY_CONVERT_PYTHON") or "").strip()
     run_job = (os.environ.get("DIYKEY_RUN_JOB") or
                "/opt/diy-key/tools/model_export/run_job.py")
-    if not python or not os.path.exists(python) or not os.path.exists(run_job):
+    if not python:
         return None
+    if not os.path.exists(python) or not os.path.exists(run_job):
+        log.error("converter disabled: %s or %s is missing", python, run_job)
+        return None
+    _protect_parent_env()
     env = os.environ.copy()
     # The converter runs third-party exporter code; it has no reason to see the service token.
     env.pop("DIY_MODELD_TOKEN", None)

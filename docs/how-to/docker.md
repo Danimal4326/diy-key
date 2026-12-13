@@ -120,14 +120,14 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 
 One detector service can serve every key and diy-port container on the host, so the detector is
 loaded once. The same container runs the model converter child; the key writes conversion jobs
-to the shared `diy-convert-jobs` volume and the inference container installs the result into
+to the shared `diy-key_convert-jobs` volume and the inference container installs the result into
 `models-lib`. Pick how it starts:
 
 | You want | Run in `deploy/docker/` |
 |---|---|
 | Key and detector together | set `COMPOSE_FILE=compose.all.yaml` in `.env`, then `docker compose up -d --build` |
 | Detector and key as two projects | `docker compose -f compose.inference.yaml up -d --build`, then `docker compose up -d --build` |
-| Key only | leave `COMPOSE_FILE` unset, `docker compose up -d --build` |
+| Key only | leave `COMPOSE_FILE` unset, `docker compose up -d --build`; there is no converter and queued conversions wait |
 
 The key and the service meet on the `diy-inference` network, in either start order; Compose warns
 that the second project did not create it, which is expected. With `DIYKEY_MODELD_MODE=auto` (the

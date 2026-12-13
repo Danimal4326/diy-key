@@ -192,6 +192,9 @@ COPY diykey/ diykey/
 RUN PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .
 
 FROM deps AS inference
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=src /src/diykey/ ./
 COPY --from=models /out/ models/
 COPY --from=export-venv /export-venv /export-venv

@@ -69,7 +69,7 @@ services:
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
       # The web console writes this file; the key reads it each time it starts.
       DIYKEY_ENV_FILE: /config/diykey.env
-      # Shared with the converter: the web UI queues jobs here.
+      # Shared with the inference container's converter: the web UI queues jobs here.
       DIYKEY_CONVERT_JOBS: /convert-jobs
       # Inference sharing: auto discovers the separate inference Compose project; remote
       # uses the URL; local starts one inside this key; off disables sharing.
@@ -129,4 +129,4 @@ volumes:
   pgdata:
   pgsock:
   convert-jobs:
-    name: diy-convert-jobs
+    name: diy-key_convert-jobs

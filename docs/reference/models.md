@@ -97,7 +97,7 @@ each checked against its sha256. It needs internet access while it downloads.
 
 **Docker.** The inference container runs the converter as a child. It has no LAN address,
 none of the key's state and no Docker socket, and shares the jobs volume (`/convert-jobs`,
-host volume `diy-convert-jobs`) and the model library (`DIYKEY_MODEL_LIBRARY_DIR`, default
+host volume `diy-key_convert-jobs`) and the model library (`DIYKEY_MODEL_LIBRARY_DIR`, default
 `deploy/docker/models-lib`, mounted at `/models-lib`). From `deploy/docker/`:
 
 ```bash
@@ -106,6 +106,8 @@ docker compose logs -f inference
 ```
 
 Stopping the inference container during a job marks the job failed; Retry runs it again.
+Conversion needs the inference container on the same host: a remote daemon does not share the
+key's jobs volume, and the key-only stack has no converter.
 
 For RKNN conversion, keep `DIYKEY_WITH_RKNN=1` (the default) and set
 `DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter
