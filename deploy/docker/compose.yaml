@@ -8,9 +8,6 @@
 #             namespace; it never restarts, so they survive each other's restarts.
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
 #             nl-search :7443, callbacks :7444.
-#   converter runs the model conversions the web console queues (tools/model_export/run_job.py).
-#             It starts with the stack, so choosing a model needs no shell command, and has no
-#             LAN address and none of the key's state.
 #   inference is the optional shared detector (compose.inference.yaml). This file only joins
 #             its diy-inference network, so it starts with or without it, and finds it there
 #             at any time. compose.all.yaml starts both.
@@ -88,30 +85,6 @@ services:
       - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
       - convert-jobs:/convert-jobs
 
-  converter:
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
-      target: converter
-      args:
-        # As for the key, so the torch layers come from the same build cache.
-        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
-        WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
-    image: diy-key-converter:local
-    restart: unless-stopped
-    init: true
-    environment:
-      # Set rk3588 on a Rockchip host; the converter then writes int8 RKNN models.
-      DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
-    # Behind the key and the NVR for CPU time. DIYKEY_CONVERT_CPUS also caps it (0: no cap).
-    cpu_shares: 256
-    cpus: ${DIYKEY_CONVERT_CPUS:-0}
-    networks: [convert]
-    volumes:
-      - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
-      - convert-jobs:/convert-jobs
-    security_opt: [no-new-privileges:true]
-
   postgres:
     image: pgvector/pgvector:0.8.0-pg17
     restart: unless-stopped
@@ -138,7 +111,6 @@ secrets:
 # macvlan on the host NIC. To reuse a macvlan network you already have, replace this with
 #   lan: {external: true, name: <your network>}
 networks:
-  convert: {}
   lan:
     driver: macvlan
     driver_opts:
@@ -157,3 +129,4 @@ volumes:
   pgdata:
   pgsock:
   convert-jobs:
+    name: diy-convert-jobs

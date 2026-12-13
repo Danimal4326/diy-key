@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import signal
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -93,6 +94,34 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def _start_converter(stop, *, exit_on_fail=True):
+    """Start the model converter in this container, when the image provides its venv."""
+    python = (os.environ.get("DIYKEY_CONVERT_PYTHON") or "").strip()
+    run_job = (os.environ.get("DIYKEY_RUN_JOB") or
+               "/opt/diy-key/tools/model_export/run_job.py")
+    if not python or not os.path.exists(python) or not os.path.exists(run_job):
+        return None
+    env = os.environ.copy()
+    # The converter runs third-party exporter code; it has no reason to see the service token.
+    env.pop("DIY_MODELD_TOKEN", None)
+    env.pop("DIYKEY_MODELD_TOKEN", None)
+    env.setdefault("DIYKEY_CONVERT_JOBS", "/convert-jobs")
+    env.setdefault("DIYKEY_MODEL_LIBRARY", "/models-lib")
+    proc = subprocess.Popen([python, "-u", run_job], env=env)
+    log.info("converter started with %s", python)
+
+    def watch():
+        rc = proc.wait()
+        if stop.is_set():
+            return
+        log.error("converter exited rc=%s; restarting the inference container", rc)
+        if exit_on_fail:
+            os._exit(1)
+
+    threading.Thread(target=watch, daemon=True, name="diykey-converter").start()
+    return proc
+
+
 def main():
     parser = argparse.ArgumentParser(prog="diy-modeld")
     parser.add_argument("--model", default=os.environ.get("DIY_MODELD_MODEL")
@@ -112,8 +141,11 @@ def main():
     server.model = args.model
     server.device = tagger.session.get_providers()[0]  # what really loaded
     server.token = args.token
+    stop = threading.Event()
+    converter = _start_converter(stop)
 
     def _stop(*_):
+        stop.set()
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, _stop)
@@ -124,7 +156,14 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
+        if converter is not None and converter.poll() is None:
+            converter.terminate()
+            try:
+                converter.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                converter.kill()
 
 
 if __name__ == "__main__":

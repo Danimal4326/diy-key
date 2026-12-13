@@ -12,7 +12,7 @@ steps on stdout, then runs the script unchanged.
 
   python run_job.py [--jobs DIR] [--library DIR] [--work DIR]
 
-In Docker this is the `converter` service (docker compose --profile convert up -d converter).
+In Docker this is a child of the inference container.
 On macOS and Linux run it from a checkout in the export venv (README.md); export_clip.py needs
 its own venv, given with --clip-python.
 """

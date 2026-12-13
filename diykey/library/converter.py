@@ -2,9 +2,9 @@
 """Model conversion jobs: the folder protocol between the web console and the converter.
 
 The exporters in tools/model_export/ need torch, which the key's runtime image does not have,
-so they run in a separate converter (the Dockerfile's `converter` target, or the export venv on
-macOS and Linux). The key never starts it: the console only writes a job folder, and the
-converter (tools/model_export/run_job.py) picks it up. One folder per job under
+so they run in a separate converter process (a child of the Docker inference container, or the
+export venv on macOS and Linux). The key never starts it: the console only writes a job folder,
+and the converter (tools/model_export/run_job.py) picks it up. One folder per job under
 DIYKEY_CONVERT_JOBS (default <state>/convert-jobs):
 
   job.json     written here: {"id", "exporter", "kind", "created", "ack"}
@@ -38,7 +38,7 @@ LOG_TAIL_LINES = 20
 _ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]+-[0-9a-f]{6}$")
 MB = 1 << 20
 
-DOCKER_START = "docker compose up -d converter"
+DOCKER_START = "docker compose restart inference"
 
 # The six exporters, from tools/model_export/README.md and each script's docstring and
 # constants. `pins` are the scripts' own constants (test_library_converter checks them against the

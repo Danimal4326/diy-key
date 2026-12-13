@@ -191,7 +191,7 @@ def main():
         print("Web UI disabled (DIYKEY_WEBUI=0)")
 
     # A checkout can run the converter itself, in its own venv with torch and
-    # RKNN Toolkit2. Docker uses the separate converter service and leaves this unset.
+    # RKNN Toolkit2. Docker runs it in the inference container and leaves this unset.
     converter_python = (os.environ.get("DIYKEY_CONVERT_PYTHON") or "").strip()
     run_job = os.path.join(REPO, "tools", "model_export", "run_job.py")
     if converter_python and os.path.exists(converter_python) and os.path.exists(run_job):

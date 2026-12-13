@@ -54,8 +54,14 @@ RUN if [ "$WITH_PACKAGE" = 1 ]; then \
         python export_owlv2.py /work /out/package; \
     fi
 
+# A self-contained export environment for the inference image's converter child.
+FROM export-tools AS export-venv
+RUN python -m venv --without-pip /export-venv \
+    && cp -a /usr/local/lib/python3.11/site-packages/. \
+       /export-venv/lib/python3.11/site-packages/
+
 # The converter: runs the conversions the web console queues (tools/model_export/run_job.py).
-# compose.yaml's `converter` service. Not part of the key's image.
+# The inference image copies its RKNN venv; the target remains usable on its own.
 #   docker build -f deploy/docker/Dockerfile --target converter -t diy-key-converter .
 FROM export-tools AS converter
 ARG WITH_RKNN=0
@@ -184,6 +190,23 @@ COPY tools/ tools/
 COPY deploy/ deploy/
 COPY diykey/ diykey/
 RUN PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .
+
+FROM deps AS inference
+COPY --from=src /src/diykey/ ./
+COPY --from=models /out/ models/
+COPY --from=export-venv /export-venv /export-venv
+COPY --from=export-venv /clip-venv /clip-venv
+COPY --from=export-venv /src/tools/model_export /opt/diy-key/tools/model_export
+COPY --from=converter /rknn-venv /rknn-venv
+WORKDIR /opt/diy-key
+ENV DIYKEY_CONVERT_PYTHON=/export-venv/bin/python \
+    DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python \
+    DIYKEY_CLIP_EXPORT_PYTHON=/clip-venv/bin/python \
+    DIYKEY_CONVERT_JOBS=/convert-jobs \
+    DIYKEY_MODEL_LIBRARY=/models-lib \
+    PYTHONUNBUFFERED=1 \
+    OPENVINO_TELEMETRY_OPTOUT=1
+CMD ["python", "-m", "diykey.ai.modeld_http"]
 
 FROM deps
 COPY --from=src /src/diykey/ ./

@@ -124,6 +124,26 @@ class ModelDTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "auto", "DIYKEY_MODELD": "0"}):
             self.assertEqual(modeld.mode(), "off")
 
+    def test_converter_child_does_not_inherit_the_service_token(self):
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        with mock.patch.object(modeld_http.os.path, "exists", return_value=True), \
+                mock.patch.object(modeld_http.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.dict(os.environ, {
+                    "DIYKEY_CONVERT_PYTHON": "/tmp/python",
+                    "DIYKEY_RUN_JOB": "/tmp/run_job.py",
+                    "DIY_MODELD_TOKEN": "secret",
+                    "DIYKEY_MODELD_TOKEN": "secret2"}):
+            child = modeld_http._start_converter(threading.Event(), exit_on_fail=False)
+        self.assertIs(child, proc)
+        env = popen.call_args.kwargs["env"]
+        self.assertNotIn("DIY_MODELD_TOKEN", env)
+        self.assertNotIn("DIYKEY_MODELD_TOKEN", env)
+
+    def test_converter_is_optional(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_CONVERT_PYTHON": ""}):
+            self.assertIsNone(modeld_http._start_converter(threading.Event()))
+
     def test_discovery_finds_http_before_socket(self):
         with mock.patch.object(modeld, "http_healthy",
                                side_effect=lambda url, **kw: url == "http://inference:8090"):

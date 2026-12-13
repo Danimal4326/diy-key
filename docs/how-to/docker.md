@@ -119,7 +119,9 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 ## Inference service
 
 One detector service can serve every key and diy-port container on the host, so the detector is
-loaded once. Pick how it starts:
+loaded once. The same container runs the model converter child; the key writes conversion jobs
+to the shared `diy-convert-jobs` volume and the inference container installs the result into
+`models-lib`. Pick how it starts:
 
 | You want | Run in `deploy/docker/` |
 |---|---|
@@ -162,7 +164,8 @@ docker run -d --name diy-modeld --network host --workdir /opt/diy-key \
 ```
 
 The inference container is detector-only. RAM++, CLIP, faces, LPR, Face Enhance and the
-text/speech models still run inside the key or their existing containers.
+text/speech models still run inside the key or their existing containers. The converter runs at
+`nice -n 15` and the container has a low CPU share, so an export yields to the key and an NVR.
 
 ## Setup
 

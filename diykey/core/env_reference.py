@@ -24,6 +24,7 @@ INTERNAL = {
     "DIYKEY_CONVERT_PYTHON": "the local converter venv's Python, used by the opt-in auto-start",
     "DIYKEY_MODELD": "set to 0 to stop the local detector socket",
     "DIYKEY_MODELD_SOCKET": "the local detector socket shared with diy-port, set by run_all",
+    "DIYKEY_RUN_JOB": "the converter entry point inside the inference image",
     "DIYKEY_RKNN_TARGET": "the Rockchip target for automatic ONNX to RKNN conversion",
     "DIYKEY_RKNN_PYTHON": "the RKNN Toolkit2 venv's Python, kept separate from torch 2.15",
     "DIYKEY_CLIP_EXPORT_PYTHON": "the CLIP exporter's own venv, set in the converter image",
@@ -40,7 +41,7 @@ INTERNAL = {
 # Variables of the Docker compose files (deploy/docker/.env), not of diykey.env.
 COMPOSE = ("DIYKEY_PARENT_IFACE DIYKEY_SUBNET DIYKEY_GATEWAY DIYKEY_IP DIYKEY_MODELS_DIR "
            "DIYKEY_MODEL_LIBRARY_DIR DIYKEY_VLM_DIR DIYKEY_STT_DIR DIYKEY_STT_GRAPH DIYKEY_RENDER_DEVICE "
-           "DIYKEY_RENDER_GID DIYKEY_NPU_DEVICE DIYKEY_CONVERT_CPUS DIYKEY_PG_SSL_DIR DIYKEY_WITH_CLIP "
+           "DIYKEY_RENDER_GID DIYKEY_NPU_DEVICE DIYKEY_PG_SSL_DIR DIYKEY_WITH_CLIP "
            "DIYKEY_WITH_RAM_PLUS DIYKEY_WITH_FACE_ENHANCE DIYKEY_WITH_PACKAGE").split()
 
 # Names that were renamed: the key still reads the old one, and says so in its log.
