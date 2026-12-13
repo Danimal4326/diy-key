@@ -66,8 +66,28 @@ class ModelDTest(unittest.TestCase):
             modeld.http_request(url, np.zeros((2, 2, 3), np.uint8), token="wrong")
 
         tagger = ram_tagger.RamTagger("/unused.onnx", plus_path="", remote_url=url)
-        with mock.patch.dict(os.environ, {"DIY_MODELD_TOKEN": "secret"}):
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_TOKEN": "secret"}):
             self.assertEqual(tagger.detect(np.zeros((4, 4, 3), np.uint8))[0][0], "person")
+
+    def test_modes(self):
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "remote"}):
+            self.assertEqual(modeld.mode(), "remote")
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "local"}):
+            self.assertEqual(modeld.mode(), "local")
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "off"}):
+            self.assertEqual(modeld.mode(), "off")
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "auto", "DIYKEY_MODELD": "0"}):
+            self.assertEqual(modeld.mode(), "off")
+
+    def test_discovery_finds_http_before_socket(self):
+        with mock.patch.object(modeld, "http_healthy",
+                               side_effect=lambda url: url == "http://inference:8090"):
+            self.assertEqual(modeld.discover(), ("url", "http://inference:8090"))
+
+    def test_discovery_falls_back_to_socket(self):
+        with mock.patch.object(modeld, "http_healthy", return_value=False), \
+                mock.patch.object(modeld, "_socket_healthy", return_value=True):
+            self.assertEqual(modeld.discover(), ("socket", modeld.DEFAULT_SOCKET))
 
 
 if __name__ == "__main__":
