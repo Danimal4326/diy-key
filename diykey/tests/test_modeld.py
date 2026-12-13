@@ -81,13 +81,13 @@ class ModelDTest(unittest.TestCase):
 
     def test_discovery_finds_http_before_socket(self):
         with mock.patch.object(modeld, "http_healthy",
-                               side_effect=lambda url: url == "http://inference:8090"):
-            self.assertEqual(modeld.discover(), ("url", "http://inference:8090"))
+                               side_effect=lambda url, **kw: url == "http://inference:8090"):
+            self.assertEqual(modeld.discover(wait=0), ("url", "http://inference:8090"))
 
     def test_discovery_falls_back_to_socket(self):
         with mock.patch.object(modeld, "http_healthy", return_value=False), \
                 mock.patch.object(modeld, "_socket_healthy", return_value=True):
-            self.assertEqual(modeld.discover(), ("socket", modeld.DEFAULT_SOCKET))
+            self.assertEqual(modeld.discover(wait=0), ("socket", modeld.DEFAULT_SOCKET))
 
 
 if __name__ == "__main__":

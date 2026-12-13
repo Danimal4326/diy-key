@@ -9,8 +9,8 @@
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
 #             nl-search :7443, callbacks :7444. It also runs the model converter child, so
 #             selecting a model needs no separate container or shell command.
-#   inference the same image running diykey.ai.modeld_http: one detector on :8090, shared by
-#             the key and local diy-port containers. The key never loads a second copy.
+#   inference is a separate Compose project (compose.inference.yaml) on the diy-inference
+#             network. The key discovers it; it does not start it.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
 #             "unifi-protect" and migrates its AI-result schema there. Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
@@ -36,7 +36,7 @@ services:
     networks:
       lan:
         ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
-      inference: {}
+      diy-inference: {}
 
   diykey:
     build:
@@ -55,8 +55,6 @@ services:
     depends_on:
       net:
         condition: service_started
-      inference:
-        condition: service_healthy
     restart: unless-stopped
     init: true
     env_file: diykey.env
@@ -71,8 +69,8 @@ services:
       DIYKEY_CONVERT_JOBS: /convert-jobs
       # Set rk3588 on a Rockchip host; the converter then writes int8 RKNN models.
       DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
-      # Inference sharing: auto discovers an existing daemon, local starts one here,
-      # remote uses the URL, off disables sharing.
+      # Inference sharing: auto discovers the separate inference Compose project; remote
+      # uses the URL; local starts one inside this key; off disables sharing.
       DIYKEY_MODELD_MODE: ${DIYKEY_MODELD_MODE:-auto}
       DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-}
       DIYKEY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
@@ -84,44 +82,6 @@ services:
       # Imported and converted models (DIYKEY_MODEL_LIBRARY defaults to /models-lib).
       - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
       - convert-jobs:/convert-jobs
-
-  inference:
-    # Same image as the key: one detector, served over HTTP to the key and local diy-port.
-    image: diy-key:local
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
-      args:
-        WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
-        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
-        WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
-        WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
-        WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
-    command: ["python", "-m", "diykey.ai.modeld_http"]
-    working_dir: /opt/diy-key
-    restart: unless-stopped
-    init: true
-    env_file: diykey.env
-    environment:
-      DIYKEY_MODELD_MODEL: ${DIYKEY_MODELD_MODEL:-}
-      DIY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
-      DIY_MODELD_BIND: 0.0.0.0
-      DIY_MODELD_PORT: "8090"
-    volumes:
-      - ${DIYKEY_MODELS_DIR:-./models}:/models:ro
-      - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib:ro
-    ports:
-      # Host-network diy-port containers use http://127.0.0.1:8090. Remote clients use
-      # the host's address and the same port, or their own inference container. Set
-      # DIYKEY_MODELD_TOKEN when the port is reachable off the host.
-      - "8090:8090"
-    networks: [inference]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
-      interval: 10s
-      timeout: 4s
-      retries: 12
-      start_period: 20s
 
   postgres:
     image: pgvector/pgvector:0.8.0-pg17
@@ -157,7 +117,8 @@ networks:
       config:
         - subnet: ${DIYKEY_SUBNET:?set DIYKEY_SUBNET in .env}
           gateway: ${DIYKEY_GATEWAY:?set DIYKEY_GATEWAY in .env}
-  inference: {}
+  diy-inference:
+    external: true
 
 volumes:
   state:

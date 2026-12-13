@@ -60,9 +60,10 @@ DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adop
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
 ```
 
-Start it, then click **Adopt** on the `AI Key` device in Protect:
+Start the inference daemon once, then the key, then click **Adopt** on the `AI Key` device in Protect:
 
 ```bash
+docker compose -f compose.inference.yaml up -d --build
 docker compose up -d --build
 docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
 ```

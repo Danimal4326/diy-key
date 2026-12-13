@@ -70,7 +70,8 @@ Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 deploy/docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models; --target test runs the tests
 ├── Dockerfile.dockerignore  # only diykey/, pyproject.toml and tools/ (model export, requirements) go into the build
-├── compose.yaml             # diykey + inference + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
+├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
+├── compose.inference.yaml   # separate inference daemon and the diy-inference network
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
@@ -114,17 +115,23 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 
 ## Inference service
 
-`compose.yaml` starts an **inference** container from the same image. It runs
-`python -m diykey.ai.modeld_http`, loads one detector on `:8090`, and serves `/health` and
-`/infer`. The key runs with `DIYKEY_MODELD_MODE=auto`, discovers the inference service, and does
-not load a second detector. The container shares the key's `models/` and `models-lib/` volumes
-and is published on host port `8090` for a host-network diy-port.
+The inference daemon is a separate Compose project. Start it once per host:
+
+```bash
+docker compose -f compose.inference.yaml up -d --build
+```
+
+It runs `python -m diykey.ai.modeld_http`, creates the `diy-inference` network, loads one
+detector on `:8090`, and serves `/health` and `/infer`. The key and any diy-port container join
+that network. The key runs with `DIYKEY_MODELD_MODE=auto`, discovers `http://inference:8090`, and
+does not load a second detector. The daemon is published on host port `8090` for a host-network
+diy-port.
 
 Set `DIYKEY_MODELD_MODEL` in `.env` only when the detector is somewhere else; by default the
-inference service uses `DIYKEY_RAM_MODEL` from `diykey.env` (the built-in YOLOv9-s 320). Set
-`DIYKEY_MODELD_TOKEN` to require a bearer token. To use another inference container or a remote
-daemon, set `DIYKEY_MODELD_MODE=remote` and `DIYKEY_MODELD_URL` in `.env`; the key then skips its
-own inference service. The daemon can run without the key, for example:
+inference service uses the image's built-in YOLOv9-s 320. Set `DIYKEY_MODELD_TOKEN` to require a
+bearer token. To use another inference container or a remote daemon, set
+`DIYKEY_MODELD_MODE=remote` and `DIYKEY_MODELD_URL` in `.env`. The daemon can run without the key,
+for example:
 
 ```bash
 docker run -d --name diy-modeld --network host --workdir /opt/diy-key \

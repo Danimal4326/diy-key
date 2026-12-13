@@ -91,16 +91,27 @@ def _socket_healthy(path, timeout=0.3):
         return False
 
 
-def discover():
-    """Find an existing daemon for auto mode. Returns (kind, value) or None."""
-    for candidate in ("http://inference:8090", "http://host.docker.internal:8090",
-                      "http://127.0.0.1:8090"):
-        if http_healthy(candidate):
-            return "url", candidate
-    path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()
-    if _socket_healthy(path):
-        return "socket", path
-    return None
+def discover(wait=None):
+    """Find an existing daemon for auto mode. Returns (kind, value) or None.
+
+    In Docker, retry briefly so a separate inference stack can finish starting. On bare
+    metal, check once; the local daemon starts immediately when none is found.
+    """
+    if wait is None:
+        wait = 10.0 if os.path.exists("/.dockerenv") else 0.0
+    deadline = time.monotonic() + wait
+    while True:
+        for candidate in ("http://inference:8090", "http://host.docker.internal:8090",
+                          "http://127.0.0.1:8090"):
+            if http_healthy(candidate, timeout=0.5):
+                return "url", candidate
+        path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()
+        if _socket_healthy(path):
+            return "socket", path
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(0.5, remaining))
 
 
 def http_request(url, image_rgb, *, token=None, timeout=30.0):
