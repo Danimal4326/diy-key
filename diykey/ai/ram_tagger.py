@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 from diykey.ai import clip_embed
+from diykey.ai import modeld
 from diykey.ai import ov_session
 from diykey.ai import reid_model
 from diykey.ai import rknn_model
@@ -518,11 +519,20 @@ def _iou(a, b):
 
 
 class RamTagger:
-    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None):
+    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote_url=None):
+        self.conf, self.iou = conf, iou
+        self.remote_url = (remote_url or "").strip()
         if plus_path is None:
             from diykey.core import config
             plus_path = config.model_path("DIYKEY_RAM_PLUS_MODEL", what="RAM++")
         self.plus = RamPlus(plus_path) if plus_path else None
+        if self.remote_url:
+            self.session = None
+            self.input_name = None
+            self.size = 0
+            self.labels = {}
+            log.info("RAM tagger: remote detector at %s", self.remote_url)
+            return
         device = os.environ.get("DIYKEY_RAM_DEVICE", "").strip().lower()
         rknn_path = (rknn_model.model_for(model_path)
                      if device in ("npu", "rknn", "rockchip") or
@@ -573,6 +583,18 @@ class RamTagger:
     def detect(self, img_bgr):
         """[(label, score, (x, y, w, h) in image pixels)], after NMS."""
         t0 = time.monotonic()
+        if self.remote_url:
+            found = modeld.http_request(
+                self.remote_url, cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB))
+            _prof_add("yolo", t0)
+            out = []
+            for item in found:
+                score = float(item.get("score") or 0.0)
+                if score < self.conf:
+                    continue
+                x1, y1, x2, y2 = (float(v) for v in (item.get("box") or [0, 0, 0, 0]))
+                out.append((str(item.get("label") or ""), score, (x1, y1, x2 - x1, y2 - y1)))
+            return out
         canvas, scale, left, top = self._letterbox(img_bgr)
         x = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None].astype(np.float32) / 255
         out = self.session.run(None, {self.input_name: x})[0][0].T  # [N, 4 + classes]

@@ -21,6 +21,7 @@ import socketserver
 import struct
 import threading
 import time
+from urllib import error, request as urlrequest
 
 import cv2
 import numpy as np
@@ -34,6 +35,49 @@ _server = None
 _thread = None
 _path = None
 _lock = threading.Lock()
+
+
+def http_url():
+    return (os.environ.get("DIY_MODELD_URL") or "").strip()
+
+
+def _http_headers(image_rgb):
+    return {
+        "Content-Type": "application/octet-stream",
+        "X-Frame-Width": str(image_rgb.shape[1]),
+        "X-Frame-Height": str(image_rgb.shape[0]),
+        "X-Frame-Format": "rgb24",
+    }
+
+
+def http_healthy(url, timeout=1.5):
+    """True when /health answers; cheap enough for startup and auto-detection."""
+    if not url:
+        return False
+    try:
+        with urlrequest.urlopen(url.rstrip("/") + "/health", timeout=timeout) as resp:
+            return 200 <= resp.status < 300
+    except (OSError, error.HTTPError, ValueError):
+        return False
+
+
+def http_request(url, image_rgb, *, token=None, timeout=30.0):
+    """POST RGB bytes to /infer and return the detections list."""
+    image_rgb = np.ascontiguousarray(image_rgb, dtype=np.uint8)
+    headers = _http_headers(image_rgb)
+    token = token if token is not None else os.environ.get("DIY_MODELD_TOKEN", "")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urlrequest.Request(url.rstrip("/") + "/infer", data=image_rgb.tobytes(),
+                             headers=headers, method="POST")
+    try:
+        with urlrequest.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read())
+    except error.HTTPError as e:
+        raise OSError(e.read().decode("utf-8", "replace") or str(e)) from e
+    if "error" in body:
+        raise OSError(body["error"])
+    return body.get("detections") or []
 
 
 def _recv_exact(conn, size):

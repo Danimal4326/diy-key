@@ -70,7 +70,7 @@ Everything runs on the CPU, or the detector, RAM++ and CLIP on an Intel GPU: see
 deploy/docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models; --target test runs the tests
 ├── Dockerfile.dockerignore  # only diykey/, pyproject.toml and tools/ (model export, requirements) go into the build
-├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
+├── compose.yaml             # diykey + inference + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
@@ -111,6 +111,28 @@ The key's address and MAC belong to a small `net` container that only holds the 
 namespace. `diykey` and PostgreSQL both join it (`network_mode: service:net`), so `:5432` is on the
 key's address like on the real device. `diykey` restarts itself on a reboot or firmware update
 from Protect; with the namespace held elsewhere, PostgreSQL stays reachable through that.
+
+## Inference service
+
+`compose.yaml` starts an **inference** container from the same image. It runs
+`python -m diykey.ai.modeld_http`, loads one detector on `:8090`, and serves `/health` and
+`/infer`. The key uses it through `DIYKEY_MODELD_URL=http://inference:8090` and does not load a
+second detector. The container shares the key's `models/` and `models-lib/` volumes and is
+published on host port `8090` for a host-network diy-port.
+
+Set `DIYKEY_MODELD_MODEL` in `.env` to the mounted detector path, default
+`/models/yolov8n-640.onnx`. Set `DIYKEY_MODELD_TOKEN` to require a bearer token. To use another
+inference container or a remote daemon, set `DIYKEY_MODELD_URL` in `.env`; the key uses that URL
+instead. The daemon can run without the key, for example:
+
+```bash
+docker run -d --name diy-modeld --network host \
+  -v "$PWD/models:/models:ro" -e DIYKEY_MODELD_MODEL=/models/yolov8n-640.onnx \
+  diy-key:local python -m diykey.ai.modeld_http
+```
+
+The inference container is detector-only. RAM++, CLIP, faces, LPR, Face Enhance and the
+text/speech models still run inside the key or their existing containers.
 
 ## Setup
 
