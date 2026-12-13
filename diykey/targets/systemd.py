@@ -25,7 +25,9 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 import uuid
+from http.client import HTTPException
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_DIR = os.path.dirname(_THIS_DIR)
@@ -207,6 +209,7 @@ def _build_unit(entry):
         "Type=simple",
         f"WorkingDirectory={PROJECT_DIR}",
         # Optional per-instance AI settings (DIYKEY_RAM_MODEL, DIYKEY_CLIP, ...); missing is fine.
+        f"EnvironmentFile=-{os.path.join(entry['state_dir'], 'inference.env')}",
         f"EnvironmentFile=-{os.path.join(entry['state_dir'], 'diykey.env')}",
         *pre_lines,
         f"ExecStart={exec_start}",
@@ -280,8 +283,131 @@ def refresh_instance(name, python=None):
     return {**entry, "name": name, "running": True}
 
 
+def _inference_health(url):
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=1.0) as resp:
+            body = json.loads(resp.read(1 << 20))
+    except (OSError, ValueError, HTTPException):
+        return False
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return False
+    service = body.get("service")
+    api = body.get("api")
+    if service is None and api is None:
+        return True
+    return service == "diy-inference" and type(api) is int and api == 1
+
+
+def _inference_installer():
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(_PROJECT_DIR)))
+    candidates = [os.environ.get("DIY_INFERENCE_INSTALLER", ""),
+                  "/opt/diy-inference/deploy/linux/install.sh",
+                  os.path.join(project_root, "diy-inference",
+                               "diy-inference-git", "deploy", "linux", "install.sh"),
+                  os.path.join(project_root, "diy-inference",
+                               "deploy", "linux", "install.sh")]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return ""
+
+
+def _write_inference_env(state_dir, values):
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(state_dir, "inference.env")
+    keep = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            keep = [line for line in f if not line.startswith(
+                ("DIYKEY_MODELD_MODE=", "DIYKEY_MODELD_URL=", "DIYKEY_MODELD_TOKEN="))]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.writelines(keep)
+        for key, value in values.items():
+            f.write(f"{key}={value}\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _inference_token():
+    for path in ("/etc/diy-inference/token",
+                 "/var/lib/diy-inference/token",
+                 os.path.join(os.environ.get("XDG_STATE_HOME",
+                                             os.path.expanduser("~/.local/state")),
+                              "diy-inference", "token")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                value = f.read().strip()
+                if value:
+                    return value
+        except OSError:
+            continue
+    return ""
+
+
+def _env_has(path, key):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return any(line.startswith(key + "=") for line in f)
+    except OSError:
+        return False
+
+
+def _configure_inference(state_dir, mode, model):
+    """Write the per-instance modeld settings before the unit starts."""
+    mode = (mode or "local").strip()
+    values = {"DIYKEY_MODELD_MODE": "local"}
+    if mode.startswith("remote="):
+        url = mode[len("remote="):].strip()
+        if not url or not url.startswith(("http://", "https://")) or any(c.isspace() for c in url):
+            raise InstanceError("--inference remote= needs an http(s) URL")
+        if not _inference_health(url):
+            raise InstanceError(f"remote inference is not healthy: {url}")
+        values = {"DIYKEY_MODELD_MODE": "remote", "DIYKEY_MODELD_URL": url}
+        token = _inference_token()
+        if token:
+            values["DIYKEY_MODELD_TOKEN"] = token
+    elif mode == "auto":
+        token = _inference_token()
+        found = ""
+        for url in ("http://127.0.0.1:8090", "http://127.0.0.1:8091",
+                    "http://inference:8090", "http://inference:8091",
+                    "http://diy-inference:8090", "http://diy-inference:8091"):
+            if _inference_health(url):
+                found = url
+                break
+        if not found and model:
+            installer = _inference_installer()
+            if installer:
+                print(f"installing diy-inference from {installer}", file=sys.stderr)
+                result = subprocess.run(["sh", installer, "--model", model, "--port", "8092"], check=False)
+                if result.returncode == 0:
+                    token = _inference_token()
+                    for url in ("http://127.0.0.1:8090", "http://127.0.0.1:8091",
+                                "http://inference:8090"):
+                        if _inference_health(url):
+                            found = url
+                            break
+        if not found:
+            print("inference: no daemon available; using the local detector", file=sys.stderr)
+            if model and not _env_has(os.path.join(state_dir, "diykey.env"), "DIYKEY_RAM_MODEL"):
+                values["DIYKEY_RAM_MODEL"] = model
+            _write_inference_env(state_dir, values)
+            return
+        values = {"DIYKEY_MODELD_MODE": "auto", "DIYKEY_MODELD_URL": found}
+        if token:
+            values["DIYKEY_MODELD_TOKEN"] = token
+    elif mode != "local":
+        raise InstanceError("--inference must be local, auto or remote=URL")
+    if model and not _env_has(os.path.join(state_dir, "diykey.env"), "DIYKEY_RAM_MODEL") \
+            and not _env_has(os.path.join(state_dir, "inference.env"), "DIYKEY_RAM_MODEL"):
+        values["DIYKEY_RAM_MODEL"] = model
+    _write_inference_env(state_dir, values)
+
+
 def create_instance(name, parent_iface=None, ip=None, netmask=None, gateway=None,
-                    mac=None, device_id=None, state_dir=None):
+                    mac=None, device_id=None, state_dir=None,
+                    inference="local", inference_model=None):
     if not NAME_RE.match(name):
         raise InstanceError(
             "name must be 1-12 characters, letters/digits/-/_ only (kept short: "
@@ -313,6 +439,7 @@ def create_instance(name, parent_iface=None, ip=None, netmask=None, gateway=None
     # It holds the adopt token, the device key and API keys in diykey.env.
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     os.chmod(state_dir, 0o700)
+    _configure_inference(state_dir, inference, inference_model)
 
     netmode = "dhcp"
     if ip or (str(cfg["mode"]).lower() == "static" and cfg.get("ip")):
@@ -425,6 +552,10 @@ def main():
     p_create.add_argument("--state-dir", default=None,
                           help="existing adopt_state.json/server.crt/server.key directory to "
                                "keep (default: /var/lib/diy-key/<name>/)")
+    p_create.add_argument("--inference", default="local",
+                          help="local (default), auto, or remote=http://host:8090")
+    p_create.add_argument("--inference-model", default=None,
+                          help="detector model passed to a new diy-inference install")
 
     p_destroy = sub.add_parser("destroy")
     p_destroy.add_argument("name")
@@ -451,7 +582,9 @@ def main():
             entry = create_instance(args.name, args.parent_iface,
                                     ip=args.ip, netmask=args.netmask, gateway=args.gateway,
                                     mac=args.mac, device_id=args.device_id,
-                                    state_dir=args.state_dir)
+                                    state_dir=args.state_dir,
+                                    inference=args.inference,
+                                    inference_model=args.inference_model)
             print(json.dumps(entry, indent=2))
         elif args.cmd == "destroy":
             destroy_instance(args.name, keep_state=args.keep_state)

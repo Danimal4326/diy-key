@@ -114,8 +114,10 @@ def discover(wait=None):
         configured = http_url()
         if configured and http_healthy(configured, timeout=0.5):
             return "url", configured
-        for candidate in ("http://inference:8090", "http://host.docker.internal:8090",
-                          "http://127.0.0.1:8090", "http://diy-inference:8090"):
+        for candidate in ("http://inference:8090", "http://inference:8091", "http://inference:8092",
+                          "http://host.docker.internal:8090",
+                          "http://127.0.0.1:8090", "http://127.0.0.1:8091", "http://127.0.0.1:8092",
+                          "http://diy-inference:8090", "http://diy-inference:8091", "http://diy-inference:8092"):
             if http_healthy(candidate, timeout=0.5):
                 return "url", candidate
         path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()

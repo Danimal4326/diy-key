@@ -34,12 +34,20 @@ then click **Adopt** on the `AI Key` device in Protect:
 
 ```bash
 sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py create main \
-  --parent-iface eth0 --ip 192.0.2.18 --gateway 192.0.2.1
+  --parent-iface eth0 --ip 192.0.2.18 --gateway 192.0.2.1 \
+  --inference auto --inference-model /path/to/detector.onnx
 sudo install -m 600 deploy/linux/diykey.env.example /var/lib/diy-key/main/diykey.env
 sudoedit /var/lib/diy-key/main/diykey.env      # set DIYKEY_CONSOLE_HOST; delete the Identity lines
 sudo systemctl restart diy-key-instance-main
 journalctl -u diy-key-instance-main -f         # "WSS CONNECTED" once adopted
 ```
+
+`--inference local` keeps the detector in the key. `auto` reuses a healthy
+diy-inference daemon or installs one from `DIY_INFERENCE_INSTALLER` (or the
+sibling checkout) using `--inference-model`. `remote=http://host:8090` uses an
+existing daemon and `DIYKEY_MODELD_TOKEN` when set. The settings live in the
+instance's separate `inference.env`, so copying `diykey.env.example` does not
+overwrite them; `diykey.env` and the local console still override them.
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
 licence plates, AI Summary, speech to text. [features.md](../reference/features.md) says where for each one.

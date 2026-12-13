@@ -187,7 +187,21 @@ def _get_tagger():
     if not path:
         if (os.environ.get("DIYKEY_RAM_MODEL") or "").strip():
             return None  # set to 0/off on purpose; model_path logged it
-        # Say it once: without a model recognizeKeyFrames has no RAM result to send,
+        # A remote-only deployment has no local model. Use the daemon if it is
+        # configured and healthy, rather than disabling tagging.
+        try:
+            from diykey.ai import modeld
+            mode = modeld.mode()
+            find = modeld.finder(mode)
+            remote = find() if find else (modeld.discover(wait=0) if mode == "auto" else None)
+            if remote:
+                with _tagger_lock:
+                    if _tagger is None:
+                        _tagger = ram_tagger.RamTagger("", remote=remote, find=find)
+                return _tagger or None
+        except Exception as e:  # noqa: BLE001
+            log.warning("remote RAM tagger failed to load: %r", e)
+        # Say it once: without a model recognizeFrame has no RAM result to send,
         # which otherwise looks like successful processing in the log.
         with _tagger_lock:
             if not _tagger_warned:
