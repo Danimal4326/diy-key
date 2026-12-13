@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-# CLAUDE.md — DIY-Key
+# CLAUDE.md: DIY-Key
 
 Context for new Claude Code sessions and for collaborators (hutchx86, NorthernMan54). Read this,
 then `docs/reference/spec.md` (the whole project: layout, runtimes, settings, protocol), `BACKLOG.md` (open
@@ -10,13 +10,13 @@ work) and the guide for your runtime (`docs/how-to/docker.md`, `docs/how-to/linu
 DIY-Key makes a Linux or macOS host present itself to UniFi Protect as an **AI Key**
 (`UP-AI-KEY`, sysid `0xa5f0`) and do the AI Key's work. It runs in Docker, under systemd on
 Linux (the Orange Pi 5 Plus / RK3588 is the original target) and under launchd on macOS. Works
-with Protect 7.4.114; 7.3 support was dropped in 2.0 (`v1` keeps it).
+with Protect 7.4.114; 7.3 support was dropped in 2.0 (`v1-pre-refactor` keeps it).
 Interoperability only: no vendor code or binaries in the repo, no console modification.
 
 ## Working rules
 
 - **`main` is the integration branch** and must keep Docker, Linux and macOS working. It holds
-  v2 (this layout, Protect 7.4); `v1` is the archive of the pre-v2 code for Protect 7.3. The
+  v2 (this layout, Protect 7.4); `v1-pre-refactor` is the archive of the pre-v2 code for Protect 7.3. The
   `MacOS` branch is retired; its work is in `main`. Ask before pushing or opening a PR. Pull
   requests follow [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Never commit vendor material**: firmware, extracted packages, Protect's `service.js`/UI
@@ -69,14 +69,14 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
 - **`NL_PARSE` reply**: `keyTags[{matchedWord, tags}]`, `objectTypes`, `startTime`/`endTime`/
   `timeTag`, `txtEmbed` (768-d CLIP; `model` `clip-ViT-L-14`), `exact_match`. Protect's **exact
   mode** searches by object label and returns 0 without one, so set `exact_match` only for a bare
-  object word. Protect **caches replies 5 min per (model, text) and every hit resets the timer** —
-  test changes with new wording.
+  object word. Protect **caches replies 5 min per (model, text) and every hit resets the timer**,
+  so test changes with new wording.
 - **Search runs on the AI Key's own PostgreSQL** (`ramDetections`, pgvector). Protect only writes
   a row for an object result that has `thumbnailTags` with `trackerID`, `keyMomentMs` (=
   `smartDetectObjects.detectedAt`) and a 768-d `imgEmbed`; it adds labels itself. Event-level tags
   and the description go to the **console's** DB instead. Similarity shown =
   `(cos − 0.08) / 0.32`; the UI slider filters after the SQL (default 50 %).
-- **Tasks**: `recognizeKeyFrames` (video: `reqUrl` export — ask `format=mp4` instead of `ubv`;
+- **Tasks**: `recognizeKeyFrames` (video: `reqUrl` export; ask `format=mp4` instead of `ubv`;
   image/multipleImages for retroactive processing), `RequestAI` (`:7445/generate-embeddings`,
   `:7445/segment-video` and `:7968/describe` in deep mode, `:7968/on_demand_inference`),
   `enhanceImage`, `speechToText`. A `RequestAI` for any other model is logged and acked.
@@ -94,7 +94,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
   `/usr/local/lib/e5-small/tokenizer.json`, and `POST 127.0.0.1:8123/rerank {query, documents}`
   answers `{scores}` (logits, −1.05 = 50 %). Source: `ensureHybridSearchObjects@200725`,
   `readRankedSessionIds@596039`, `encodeSessionSearchQuery@409403`.
-- **Boxes** in `thumbnailMeta`/`roiMeta`: `coord = [x, y, w, h]`, top-left, 0–1000 of the frame.
+- **Boxes** in `thumbnailMeta`/`roiMeta`: `coord = [x, y, w, h]`, top-left, 0 to 1000 of the frame.
 - **Feature gating**: `getInfo.featureFlags` (`supportPersonReId`, …) feed the console's
   in-memory `nvr.featureFlags.aiFeatureFlag`; the UI reads them at load, so a change needs a
   browser reload.
@@ -119,7 +119,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
   `aiFeatureSettings`. User-facing note: `docs/reference/features.md`.
 - **Second Stage Verification is gone in 7.4.114**: no `second_verifier_mlabel` call or
   reverification route in its service.js, and its getInfo handler deletes
-  `featureFlags.supportSecondVerify`. The key no longer implements it (`v1` does).
+  `featureFlags.supportSecondVerify`. The key no longer implements it (`v1-pre-refactor` does).
 - **No device gRPC**: 7.4.114 serves ProtectAPI itself (`bindAsync` on its own host:port) and
   has no ProtectAPI client, so nothing calls an AI Key's gRPC service; the key runs none.
 
@@ -134,7 +134,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
 - Camera attributes (e.g. `color: white`) can be wrong; CLIP/detector results disagreeing with
   them is not necessarily a bug.
 
-## Lab (example setup — adjust for yours)
+## Lab (example setup, adjust for yours)
 
 - Console "Console A" (UCG-Max, `192.0.2.1`, Protect 7.4.114); each Mac runs one instance on an
   interface alias (`192.0.2.18`) with its own MAC, device ID and PostgreSQL.

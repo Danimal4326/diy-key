@@ -9,7 +9,7 @@ full: [CHANGELOG.md](../../CHANGELOG.md).
 
 **Update the console to Protect 7.4 first.** Version 2.0 no longer answers Protect 7.3's Second
 Stage Verification and no longer sends the flags 7.3 reads, so on 7.3 those features stop. For a
-7.3 console, stay on the `v1` branch.
+7.3 console, stay on the `v1-pre-refactor` branch.
 
 `DIYKEY_VERIFY_OVERRIDE` is no longer read; remove it from `diykey.env` when convenient.
 
@@ -50,6 +50,22 @@ The database and the key's state are Docker volumes, which compose finds by the 
 `diy-key` whatever folder it runs from, so adoption and search results carry over. A missing
 `.env` stops compose with an error; a missing `models/` doesn't, so check the models folder moved
 before you start. Model downloads moved to `tools/fetch/` and still fill `deploy/docker/models/`.
+
+## Already on an earlier 2.0 build
+
+The repository layout is unchanged, so an existing 2.0 install keeps its state and adoption.
+
+- **Linux and macOS:** update the checkout, run `venv/bin/pip install -c deploy/constraints.txt -e .`,
+  then `instance_manager refresh <name>` for each instance. The unit keeps its interpreter and
+  identity; the new `inference.env` is optional.
+- **Docker:** the model converter moved into the inference container. A key-only
+  `compose.yaml` still runs the key, but queued conversions wait. Set
+  `COMPOSE_FILE=compose.all.yaml` in `.env` and run `docker compose up -d --build`, or start
+  `compose.inference.yaml` as a separate project. The existing `diy-key_convert-jobs` volume and
+  `models-lib` folder are reused. Do not remove the key's state or database volumes.
+- **Protect 7.3:** stay on the `v1-pre-refactor` branch. The 7.4 line is not compatible with 7.3.
+
+No re-adoption is needed when updating within 2.0.
 
 ## Linux with systemd
 

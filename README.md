@@ -90,7 +90,7 @@ Not using Docker? Quick starts for [Linux with systemd](docs/how-to/linux.md#qui
 | --- | --- |
 | **What** | A self-hosted AI Key that UniFi Protect adopts like the real device |
 | **Runs on** | Docker on Linux x86-64, Linux with systemd, macOS with launchd |
-| **Protect** | 7.4.114; 7.3 uses the `v1` branch |
+| **Protect** | 7.4.114; 7.3 uses the `v1-pre-refactor` branch |
 | **AI work** | Object tags, Find Anything, faces, person re-ID, licence plates, package detection, AI Summary, Deep Understanding and speech to text |
 | **Data** | Models run on your hardware; PostgreSQL stores Protect's search rows |
 | **License** | AGPL-3.0-or-later |
@@ -174,7 +174,7 @@ With every model loaded the key itself uses about 6.4 GB of RAM, 3.7 GB of it fo
 server runs separately and needs its own; summaries from a cloud service need none.
 
 Works with UniFi Protect 7.4.114. Protect 7.3 is no longer supported: it needs Second Stage
-Verification and feature flags that 7.4 removed, so run the `v1` branch for a 7.3 console.
+Verification and feature flags that 7.4 removed, so run the `v1-pre-refactor` branch for a 7.3 console.
 
 Models, and how to get or export them: [docs/reference/models.md](docs/reference/models.md).
 
@@ -247,7 +247,7 @@ pull request.
 
 ## Roadmap / known limitations
 
-- Protect 7.3 is not supported; use the `v1` branch for that console version.
+- Protect 7.3 is not supported; use the `v1-pre-refactor` branch for that console version.
 - AI Summary, Deep Understanding, speech to text, Face Enhance, package detection, Deep Analysis
   search and RAM++ tags need their model or server configured first.
 - No Ubiquiti firmware or binaries are included; the key implements the public protocol only.

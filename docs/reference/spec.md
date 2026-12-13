@@ -25,7 +25,7 @@ What it is not:
 
 Works with UniFi Protect **7.4.114**. Protect 7.3 is not supported: 7.4 removed Second Stage
 Verification and reads the speech-to-text flag as `supportStt` instead of `supportTts`, and the
-key implements only what 7.4 asks for. The last code for 7.3 is on the `v1` branch.
+key implements only what 7.4 asks for. The last code for 7.3 is on the `v1-pre-refactor` branch.
 
 ## 2. Layout
 
