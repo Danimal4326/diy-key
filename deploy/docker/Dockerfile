@@ -54,13 +54,17 @@ RUN if [ "$WITH_PACKAGE" = 1 ]; then \
         python export_owlv2.py /work /out/package; \
     fi
 
-# The converter: runs the conversions the web console queues (tools/model_export/run_job.py,
-# compose profile "convert"). Not part of the key's image.
+# The converter: runs the conversions the web console queues (tools/model_export/run_job.py).
+# Starts with the compose stack. Not part of the key's image.
 #   docker build -f deploy/docker/Dockerfile --target converter -t diy-key-converter .
 FROM export-tools AS converter
 ARG WITH_RKNN=0
 RUN if [ "$WITH_RKNN" = 1 ]; then \
-        python -m venv /rknn-venv \
+        apt-get update \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+           cmake build-essential libgl1 libglib2.0-0 \
+        && rm -rf /var/lib/apt/lists/* \
+        && python -m venv /rknn-venv \
         && /rknn-venv/bin/pip install --no-cache-dir \
            --index-url https://download.pytorch.org/whl/cpu torch==2.2.0 \
         && /rknn-venv/bin/pip install --no-cache-dir -r requirements-rknn.txt; \

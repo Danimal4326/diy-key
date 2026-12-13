@@ -593,8 +593,22 @@ class Converter:
         manifest = build_manifest(staging, exporter, self.cj, checked)
         dest = os.path.join(self.library, manifest["id"])
         if os.path.exists(os.path.join(dest, "model.json")):
-            # Same name and content hash: the exports are reproducible, so it is the same model.
-            self.log(folder, f"install: {manifest['id']} is already in the library")
+            # The ONNX entry is reproducible, so the id stays. A later job can add the RKNN
+            # files or a corrected check file; merge those into the existing folder.
+            old = self.cj.read_json(os.path.join(dest, "model.json")) or {}
+            old_files = set(old.get("files") or [])
+            changed = [name for name in manifest["files"]
+                       if name not in old_files
+                       or not os.path.isfile(os.path.join(dest, name))]
+            if changed:
+                for name in changed:
+                    shutil.copy2(os.path.join(staging, name),
+                                 os.path.join(dest, name))
+                manifest["added"] = old.get("added") or manifest["added"]
+                self.cj.write_json(os.path.join(dest, "model.json"), manifest)
+                self.log(folder, f"install: updated {dest} with {', '.join(changed)}")
+            else:
+                self.log(folder, f"install: {manifest['id']} is already in the library")
             return manifest["id"]
         shutil.rmtree(dest, ignore_errors=True)
         self.cj.write_json(os.path.join(staging, "model.json"), manifest)

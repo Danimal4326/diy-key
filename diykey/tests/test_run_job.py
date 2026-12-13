@@ -206,6 +206,28 @@ class TestRunJob(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 conv._rknn(self.lib, self.lib, "coco-detector")
 
+    def test_existing_model_gets_the_new_rknn_files(self):
+        os.makedirs(self.lib, exist_ok=True)
+        conv = self.converter()
+        exporter = self.exporters["ok"]
+        first = os.path.join(self.tmp.name, "staging1")
+        os.makedirs(first)
+        with open(os.path.join(first, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        model_id = conv._install(self.jobs, first, exporter, {"inputs": [], "outputs": []})
+        dest = os.path.join(self.lib, model_id)
+        second = os.path.join(self.tmp.name, "staging2")
+        os.makedirs(second)
+        with open(os.path.join(second, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(second, "fake.onnx.rknn"), "wb") as f:
+            f.write(b"rknn")
+        second_id = conv._install(self.jobs, second, exporter, {"inputs": [], "outputs": []})
+        self.assertEqual(second_id, model_id)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "fake.onnx.rknn")))
+        with open(os.path.join(dest, "model.json")) as f:
+            self.assertIn("fake.onnx.rknn", json.load(f)["files"])
+
     @unittest.skipUnless(HAS_ORT, "onnxruntime not installed")
     def test_success_installs_model_and_manifest(self):
         job_id = self.queue("ok")
