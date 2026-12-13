@@ -96,6 +96,7 @@ services:
         WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
         WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
     command: ["python", "-m", "diykey.ai.modeld_http"]
+    working_dir: /opt/diy-key
     restart: unless-stopped
     init: true
     env_file: diykey.env

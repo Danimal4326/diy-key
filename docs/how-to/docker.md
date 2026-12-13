@@ -127,7 +127,7 @@ daemon, set `DIYKEY_MODELD_URL` in `.env`; the key uses that URL instead. The da
 without the key, for example:
 
 ```bash
-docker run -d --name diy-modeld --network host \
+docker run -d --name diy-modeld --network host --workdir /opt/diy-key \
   -v "$PWD/models:/models:ro" -e DIYKEY_RAM_MODEL=/opt/diy-key/diykey/models/yolov9-s-320.onnx \
   diy-key:local python -m diykey.ai.modeld_http
 ```
