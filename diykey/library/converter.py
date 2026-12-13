@@ -38,7 +38,7 @@ LOG_TAIL_LINES = 20
 _ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9_]+-[0-9a-f]{6}$")
 MB = 1 << 20
 
-DOCKER_START = "docker compose restart diykey"
+DOCKER_START = "docker compose up -d converter"
 
 # The six exporters, from tools/model_export/README.md and each script's docstring and
 # constants. `pins` are the scripts' own constants (test_library_converter checks them against the

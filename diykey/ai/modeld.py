@@ -21,10 +21,13 @@ import socketserver
 import struct
 import threading
 import time
+from http.client import HTTPException
 from urllib import error, request as urlrequest
 
 import cv2
 import numpy as np
+
+from diykey.core import urls
 
 log = logging.getLogger("diykey.modeld")
 
@@ -71,12 +74,11 @@ def http_healthy(url, timeout=1.5):
     if not url:
         return False
     try:
-        with urlrequest.urlopen(url.rstrip("/") + "/health", timeout=timeout) as resp:
-            if not 200 <= resp.status < 300:
-                return False
-            return bool(json.loads(resp.read()).get("ok"))
-    except (OSError, ValueError, error.HTTPError):
-        return False
+        with urls.urlopen_no_redirect(url.rstrip("/") + "/health", timeout) as resp:
+            body = json.loads(resp.read())
+    except (OSError, ValueError, HTTPException):
+        return False  # nothing there, or something that isn't this service
+    return isinstance(body, dict) and bool(body.get("ok"))
 
 
 def _socket_healthy(path, timeout=0.3):
@@ -136,10 +138,12 @@ def http_request(url, image_rgb, *, token=None, timeout=30.0):
     req = urlrequest.Request(url.rstrip("/") + "/infer", data=image_rgb.tobytes(),
                              headers=headers, method="POST")
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as resp:
+        with urls.urlopen_no_redirect(req, timeout) as resp:
             body = json.loads(resp.read())
     except error.HTTPError as e:
         raise OSError(e.read().decode("utf-8", "replace") or str(e)) from e
+    if not isinstance(body, dict):
+        raise OSError("modeld: unexpected answer")
     if "error" in body:
         raise OSError(body["error"])
     return body.get("detections") or []
@@ -182,7 +186,10 @@ class _Handler(socketserver.StreamRequestHandler):
 
     def handle(self):
         try:
-            header_len = struct.unpack(">I", self.rfile.read(4))[0]
+            prefix = self.rfile.read(4)
+            if not prefix:
+                return  # a discovery probe: connected and left
+            header_len = struct.unpack(">I", prefix)[0]
             if not 0 < header_len <= MAX_HEADER:
                 raise ValueError("invalid header length")
             header = json.loads(self.rfile.read(header_len))

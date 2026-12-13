@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The shared detector on an Intel GPU (OpenVINO); compose.igpu.yaml does the same for the key.
+# Add it after compose.inference.yaml or compose.all.yaml:
+#
+#   docker compose -f compose.inference.yaml -f compose.inference.igpu.yaml up -d --build
+services:
+  inference:
+    build:
+      args:
+        ACCEL: openvino
+    environment:
+      DIYKEY_ACCEL: openvino
+    devices:
+      - ${DIYKEY_RENDER_DEVICE:-/dev/dri/renderD128}
+    group_add:
+      - "${DIYKEY_RENDER_GID:?set DIYKEY_RENDER_GID in .env (stat -c %g on the render device)}"

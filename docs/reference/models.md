@@ -81,7 +81,7 @@ sha256, source `convert:<exporter>`, licence, pinned source), and the feature's 
 lists it.
 
 The exporters need torch, which the key's runtime does not need for inference, so the key runs
-them in a separate converter process (the converter child in Docker, or a checkout venv). It
+them in a separate converter process (the `converter` service in Docker, or a checkout venv). It
 takes one job at a time, runs the exporter under `nice -n 15` with at most 8 threads, and
 downloads only the pinned sources, each checked against its sha256. It needs internet access
 while it downloads.
@@ -95,23 +95,22 @@ while it downloads.
 | `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
 | `export_ram_plus.py` | 1.85 GB | about 3 GB | several GB |
 
-**Docker.** The converter runs as a child of the `diykey` container, using the export and
-RKNN venvs copied into the key image. It shares the jobs volume (`/convert-jobs`) and the model
-library (`DIYKEY_MODEL_LIBRARY_DIR`, default `deploy/docker/models-lib`, mounted at
-`/models-lib`). There is no separate converter service and no Docker socket. From
-`deploy/docker/`:
+**Docker.** The converter is `compose.yaml`'s `converter` service. It starts with the stack, has
+no LAN address, none of the key's state and no Docker socket, and shares only the jobs volume
+(`/convert-jobs`) and the model library (`DIYKEY_MODEL_LIBRARY_DIR`, default
+`deploy/docker/models-lib`, mounted at `/models-lib`). From `deploy/docker/`:
 
 ```bash
 docker compose up -d
-docker compose logs -f diykey
+docker compose logs -f converter
 ```
 
-The child starts with the key and is restarted with it. It uses at most 8 CPUs; stopping the
-key during a job marks the job failed; Retry runs it again.
+The converter runs at a low CPU share (`DIYKEY_CONVERT_CPUS` also caps it); stopping it during a
+job marks the job failed; Retry runs it again.
 
-For RKNN conversion, build the key image with `DIYKEY_WITH_RKNN=1` and set
+For RKNN conversion, keep `DIYKEY_WITH_RKNN=1` (the default) and set
 `DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter
-child can run on the board. After exporting a COCO detector the job also builds an int8
+can run on the board. After exporting a COCO detector the job also builds an int8
 `.rknn`, calibrated on 20 COCO images it downloads from Rockchip's model zoo. If that step
 fails, the job says so in its log and installs the ONNX model alone.
 

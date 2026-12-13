@@ -58,13 +58,14 @@ DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the
 DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
 DIYKEY_MAC=FC:EC:DA:00:00:01              # unique on the LAN, with colons; keep it once adopted
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+COMPOSE_FILE=compose.all.yaml             # the key and its detector service
 ```
 
 Start it (the key and its detector service; Docker Engine 28.1 or later), then click **Adopt** on the
 `AI Key` device in Protect:
 
 ```bash
-docker compose -f compose.all.yaml up -d --build
+docker compose up -d --build
 docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
 ```
 

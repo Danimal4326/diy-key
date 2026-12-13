@@ -28,12 +28,13 @@ DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the
 DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
 DIYKEY_MAC=FC:EC:DA:00:00:01              # unique on the LAN, with colons; keep it once adopted
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+COMPOSE_FILE=compose.all.yaml             # the key and the detector service
 ```
 
 Start it, then click **Adopt** on the `AI Key` device in Protect:
 
 ```bash
-docker compose -f compose.all.yaml up -d --build   # the key and the detector service
+docker compose up -d --build
 docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
 ```
 
@@ -73,6 +74,7 @@ deploy/docker/
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
 ├── compose.inference.yaml   # the shared detector service on its own
 ├── compose.all.yaml         # compose.yaml and compose.inference.yaml as one project
+├── compose.inference.igpu.yaml  # optional: the detector service on the Intel GPU
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
@@ -121,9 +123,9 @@ loaded once. Pick how it starts:
 
 | You want | Run in `deploy/docker/` |
 |---|---|
-| Key and detector together | `docker compose -f compose.all.yaml up -d --build` |
+| Key and detector together | set `COMPOSE_FILE=compose.all.yaml` in `.env`, then `docker compose up -d --build` |
 | Detector and key as two projects | `docker compose -f compose.inference.yaml up -d --build`, then `docker compose up -d --build` |
-| Key only | `docker compose up -d --build` |
+| Key only | leave `COMPOSE_FILE` unset, `docker compose up -d --build` |
 
 The key and the service meet on the `diy-inference` network, in either start order; Compose warns
 that the second project did not create it, which is expected. With `DIYKEY_MODELD_MODE=auto` (the
@@ -131,6 +133,18 @@ default) the key uses a service it finds at `http://inference:8090` and loads no
 own. Without one, or while it is away, the key runs the detector itself and looks again every 30
 seconds. The service is also published on host port `8090` for a host-network diy-port. Run it
 from `compose.all.yaml` or from `compose.inference.yaml`, not both: they publish the same port.
+
+With `compose.all.yaml`, the `COMPOSE_FILE` line matters: without it a later
+`docker compose up -d --build` updates the key and leaves the detector service on its old
+image. Where this guide adds overlays to `COMPOSE_FILE`, start the list with
+`compose.all.yaml` in place of `compose.yaml`.
+
+For the detector service on an Intel GPU (see [Intel GPU](#intel-gpu-openvino) for the host),
+also add `compose.inference.igpu.yaml`:
+
+```bash
+COMPOSE_FILE=compose.all.yaml:compose.igpu.yaml:compose.inference.igpu.yaml
+```
 
 `compose.yaml` needs Docker Engine 28.1 or later: the key sits on two networks, and the LAN one
 has to be `eth0` and carry its MAC.
@@ -313,7 +327,9 @@ changing a `DIYKEY_WITH_*` setting, rebuild: `docker compose up -d --build`.
 ## Intel GPU (OpenVINO)
 
 On a host with an Intel GPU, the detector, RAM++ and CLIP can run on it through OpenVINO, which
-takes their load off the CPU and is faster: use it when the host has one. diy-key asks for
+takes their load off the CPU and is faster: use it when the host has one. A key that uses the
+[detector service](#inference-service) also needs `compose.inference.igpu.yaml` for the
+detector. diy-key asks for
 low GPU priority, so an NVR detector on the same iGPU (Frigate, for example) is scheduled first.
 Face recognition, licence plates and face enhancement stay on the CPU. Re-ID stays on the CPU
 too, but on OpenVINO's CPU plugin: several times faster than onnxruntime, with the same

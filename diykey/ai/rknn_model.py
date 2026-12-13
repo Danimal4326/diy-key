@@ -57,4 +57,13 @@ class RknnModel:
         return [np.asarray(out) for out in outputs]
 
     def close(self):
-        self._rknn.release()
+        rknn, self._rknn = getattr(self, "_rknn", None), None
+        if rknn is not None:
+            rknn.release()
+
+    def __del__(self):
+        # A dropped session (the detector moved to a daemon) frees its NPU context.
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 -- nothing to do about it here
+            pass

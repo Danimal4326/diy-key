@@ -110,7 +110,7 @@ def main():
     server.tagger = tagger
     server.model_lock = threading.Lock()
     server.model = args.model
-    server.device = os.environ.get("DIYKEY_RAM_DEVICE", "cpu")
+    server.device = tagger.session.get_providers()[0]  # what really loaded
     server.token = args.token
 
     def _stop(*_):

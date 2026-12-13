@@ -312,9 +312,11 @@ SECTIONS = [
     section("Inference", [
         key("DIYKEY_MODELD_MODE", "auto", "auto discovers an existing inference daemon and uses it; "
             "local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. "
-            "DIYKEY_MODELD=0 is the old off switch."),
-        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote."),
-        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon."),
+            "DIYKEY_MODELD=0 is the old off switch.", local_only=True),
+        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote.",
+            local_only=True),
+        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon.",
+            local_only=True),
     ], note="The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other "
             "models stay in the key."),
     section("Task queue", [

@@ -31,13 +31,6 @@ RUN if [ "$WITH_CLIP" = 1 ]; then \
     else mkdir -p /clip-venv; fi
 COPY tools/model_export/ ./
 
-# A self-contained copy of the export environment for the key image. The key starts the
-# converter itself when it runs in a container, so both venvs travel with it.
-FROM export-tools AS export-venv
-RUN python -m venv --without-pip /export-venv \
-    && cp -a /usr/local/lib/python3.11/site-packages/. \
-       /export-venv/lib/python3.11/site-packages/
-
 FROM export-tools AS models
 ARG WITH_CLIP
 RUN python export_yolov9.py /work /out
@@ -62,7 +55,7 @@ RUN if [ "$WITH_PACKAGE" = 1 ]; then \
     fi
 
 # The converter: runs the conversions the web console queues (tools/model_export/run_job.py).
-# Starts with the compose stack. Not part of the key's image.
+# compose.yaml's `converter` service. Not part of the key's image.
 #   docker build -f deploy/docker/Dockerfile --target converter -t diy-key-converter .
 FROM export-tools AS converter
 ARG WITH_RKNN=0
@@ -195,13 +188,6 @@ RUN PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .
 FROM deps
 COPY --from=src /src/diykey/ ./
 COPY --from=models /out/ models/
-COPY --from=export-venv /export-venv /export-venv
-COPY --from=export-venv /clip-venv /clip-venv
-COPY --from=export-venv /src/tools/model_export /opt/diy-key/tools/model_export
-COPY --from=converter /rknn-venv /rknn-venv
-ENV DIYKEY_CONVERT_PYTHON=/export-venv/bin/python \
-    DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python
-
 # Adoption state (token, TLS keypair the console pins): keep this volume across upgrades.
 VOLUME ["/state"]
 

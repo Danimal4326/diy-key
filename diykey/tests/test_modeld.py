@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The local detector socket: wire format and one loaded tagger."""
 import os
+import socket
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ import numpy as np
 from diykey.ai import modeld
 from diykey.ai import modeld_http
 from diykey.ai import ram_tagger
+from diykey.core import env_reference
 
 
 class FakeTagger:
@@ -21,6 +23,23 @@ class FakeTagger:
     def detect(self, image):
         self.calls += 1
         return [("person", 0.9, (1.0, 2.0, 3.0, 4.0))]
+
+
+def _answer_once(case, reply):
+    """A URL on which one request is answered with `reply`."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    case.addCleanup(server.close)
+
+    def run():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(reply)
+
+    threading.Thread(target=run, daemon=True).start()
+    return "http://127.0.0.1:%d" % server.getsockname()[1]
 
 
 class ModelDTest(unittest.TestCase):
@@ -79,6 +98,21 @@ class ModelDTest(unittest.TestCase):
         with mock.patch.object(modeld, "http_healthy", return_value=False), \
                 mock.patch.dict(os.environ, {"DIYKEY_MODELD_SOCKET": self.path}):
             self.assertIsNone(modeld.discover(wait=0))
+
+    def test_a_probe_is_not_logged_as_a_failed_request(self):
+        with self.assertNoLogs("diykey.modeld", level="WARNING"):
+            self.assertTrue(modeld._socket_healthy(self.path))
+            modeld.request(self.path, np.zeros((2, 2, 3), np.uint8))
+
+    def test_health_of_something_else_is_just_false(self):
+        for reply in (b"SSH-2.0-x\r\n", b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n[]",
+                      b"HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:1/\r\n\r\n"):
+            with self.subTest(reply=reply):
+                self.assertFalse(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_the_orchestrator_cannot_redirect_frames(self):
+        for name in ("MODE", "URL", "TOKEN"):
+            self.assertIn("DIYKEY_MODELD_" + name, env_reference.LOCAL_ONLY)
 
     def test_modes(self):
         with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "remote"}):
@@ -154,6 +188,15 @@ class DaemonFailoverTest(unittest.TestCase):
         tagger._next_look = 0
         self.assertEqual(self.labels(tagger), ["daemon"])
         self.assertIsNone(tagger.session)
+
+    def test_a_daemon_that_refuses_frames_does_not_cause_reloads(self):
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
+                                      find=self.find)
+        modeld.http_request.side_effect = OSError("unauthorized")
+        for _ in range(3):
+            tagger._next_look = 0
+            self.assertEqual(self.labels(tagger), ["local"])
+        self.assertEqual(self.load.call_count, 1)
 
     def test_a_daemon_that_starts_later_is_picked_up(self):
         self.up = False

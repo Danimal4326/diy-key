@@ -22,7 +22,6 @@ services:
         WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
         WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
         WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
-        WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
     command: ["python", "-m", "diykey.ai.modeld_http"]
     working_dir: /opt/diy-key
     restart: unless-stopped

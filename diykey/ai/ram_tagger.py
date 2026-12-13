@@ -552,6 +552,7 @@ class RamTagger:
         with self._load_lock:
             if self.session is None:
                 self._load(self.model_path)
+            # Read under the lock: another thread may drop it once the daemon answers.
             return self.session
 
     def _load(self, model_path):
@@ -602,7 +603,6 @@ class RamTagger:
         if found:
             log.info("RAM tagger: detector now at %s", found[1])
             self.remote = found
-            self.session = None  # the daemon holds the model; drop ours
         return found
 
     def _detect_remote(self, remote, img_bgr):
@@ -634,6 +634,11 @@ class RamTagger:
         if remote:
             try:
                 out = self._detect_remote(remote, img_bgr)
+                if self.session is not None:
+                    # Only now that it has answered a frame: a healthy daemon can still refuse
+                    # them (wrong token), and reloading ours every retry would cost seconds.
+                    with self._load_lock:
+                        self.session = None
                 _prof_add("yolo", t0)
                 return out
             except (OSError, ValueError, HTTPException) as e:
