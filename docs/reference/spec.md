@@ -122,7 +122,7 @@ At start it:
 |---|---|---|---|
 | Discovery | `diykey.protocol.discovery` | yes | UBNT discovery responder, UDP/10001 |
 | Adoption API | `diykey.protocol.adopt_http` | yes | HTTPS :8080 |
-| Key core | `diykey.protocol.ucp4.client` | yes | ucp4 to the console, the nl-search socket, the task queue, the models; also runs the rerank server on `127.0.0.1:8123` in a thread |
+| Key core | `diykey.protocol.ucp4.client` | yes | ucp4 to the console, the nl-search socket, the task queue, the models; also runs the rerank server on `127.0.0.1:8123` in a thread, and serves the loaded detector on the local modeld socket when `DIYKEY_MODELD_SOCKET` is set |
 | Orchestrator reporter | `diykey.orchestrator.reporter` | no | Off with `DIYKEY_ORCHESTRATOR=0`; idles until configured |
 | Web console | `diykey.webui.server` | no | `127.0.0.1:8091` by default (`DIYKEY_WEBUI_BIND`, `DIYKEY_WEBUI_PORT`); off with `DIYKEY_WEBUI=0` |
 
