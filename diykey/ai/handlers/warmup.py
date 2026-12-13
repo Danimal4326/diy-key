@@ -199,6 +199,8 @@ def _get_tagger():
         if _tagger is None:
             try:
                 _tagger = ram_tagger.RamTagger(path)
+                from diykey.ai import modeld
+                modeld.start(_tagger)
             except Exception as e:  # noqa: BLE001 -- a bad model must not stop results
                 log.warning("RAM tagger for %s failed to load: %r", path, e)
                 _tagger = False

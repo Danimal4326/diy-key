@@ -22,6 +22,8 @@ INTERNAL = {
     "DIYKEY_CONVERT_JOBS": "the converter's job folder, set by compose",
     "DIYKEY_MODEL_LIBRARY": "the model library folder inside the container, set by compose",
     "DIYKEY_CONVERT_PYTHON": "the local converter venv's Python, used by the opt-in auto-start",
+    "DIYKEY_MODELD": "set to 0 to stop the local detector socket",
+    "DIYKEY_MODELD_SOCKET": "the local detector socket shared with diy-port, set by run_all",
     "DIYKEY_RKNN_TARGET": "the Rockchip target for automatic ONNX to RKNN conversion",
     "DIYKEY_RKNN_PYTHON": "the RKNN Toolkit2 venv's Python, kept separate from torch 2.15",
     "DIYKEY_CLIP_EXPORT_PYTHON": "the CLIP exporter's own venv, set in the converter image",

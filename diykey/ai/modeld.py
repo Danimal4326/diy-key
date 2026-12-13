@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A local detector service for the key and diy-port.
+
+The key owns the loaded detector. It serves RGB frames over a Unix socket so diy-port can
+share the same model and NPU context instead of loading its own copy. The key still calls its
+own RamTagger directly; the socket is for other local daemons.
+
+Wire format:
+  request:  u32 header length | JSON header | width * height * 3 RGB bytes
+  response: u32 body length | JSON {"detections": [{"label", "score", "box": [x1,y1,x2,y2]}]}
+
+The service is deliberately small. It does not load RAM++, run face or LPR models, or expose
+model management; it shares the object detector only.
+"""
+import atexit
+import json
+import logging
+import os
+import socket
+import socketserver
+import struct
+import threading
+import time
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("diykey.modeld")
+
+MAX_HEADER = 4096
+MAX_FRAME = 64 << 20
+DEFAULT_SOCKET = "/run/diy-modeld.sock"
+_server = None
+_thread = None
+_path = None
+_lock = threading.Lock()
+
+
+def _recv_exact(conn, size):
+    chunks = []
+    while size:
+        block = conn.recv(min(size, 1 << 20))
+        if not block:
+            raise ConnectionError("modeld: connection closed")
+        chunks.append(block)
+        size -= len(block)
+    return b"".join(chunks)
+
+
+def _send_all(conn, data):
+    conn.sendall(struct.pack(">I", len(data)) + data)
+
+
+def request(socket_path, image_rgb, *, timeout=10.0):
+    """Ask the running service for detections. Raises OSError on failure."""
+    image_rgb = np.ascontiguousarray(image_rgb, dtype=np.uint8)
+    h, w = image_rgb.shape[:2]
+    header = json.dumps({"width": w, "height": h, "format": "rgb24"}).encode()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout)
+        conn.connect(socket_path)
+        conn.sendall(struct.pack(">I", len(header)) + header + image_rgb.tobytes())
+        size = struct.unpack(">I", _recv_exact(conn, 4))[0]
+        body = _recv_exact(conn, size)
+    data = json.loads(body)
+    if "error" in data:
+        raise OSError(data["error"])
+    return data.get("detections") or []
+
+
+class _Handler(socketserver.StreamRequestHandler):
+    timeout = 15
+
+    def handle(self):
+        try:
+            header_len = struct.unpack(">I", self.rfile.read(4))[0]
+            if not 0 < header_len <= MAX_HEADER:
+                raise ValueError("invalid header length")
+            header = json.loads(self.rfile.read(header_len))
+            width = int(header["width"])
+            height = int(header["height"])
+            if header.get("format") != "rgb24":
+                raise ValueError("only rgb24 frames are supported")
+            size = width * height * 3
+            if not 0 < size <= MAX_FRAME:
+                raise ValueError("invalid frame size")
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError("short frame")
+            image = np.frombuffer(raw, np.uint8).reshape(height, width, 3)
+            bgr = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+            with self.server.model_lock:
+                found = self.server.tagger.detect(bgr)
+            detections = [{"label": label, "score": float(score),
+                           "box": [float(x), float(y), float(x + w), float(y + h)]}
+                          for label, score, (x, y, w, h) in found]
+            _send_all(self.connection, json.dumps({"detections": detections}).encode())
+        except Exception as e:  # noqa: BLE001 - one bad request must not stop the service
+            try:
+                _send_all(self.connection, json.dumps({"error": str(e)}).encode())
+            except OSError:
+                pass
+            log.warning("modeld request failed: %s", e)
+
+
+class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def start(tagger, socket_path=None):
+    """Start serving `tagger`; return the socket path, or None when disabled."""
+    global _server, _thread, _path
+    path = (socket_path or os.environ.get("DIYKEY_MODELD_SOCKET") or "").strip()
+    if not path:
+        return None
+    with _lock:
+        if _server is not None:
+            return _path
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        try:
+            if os.path.exists(path):
+                os.unlink(path)
+            server = _Server(path, _Handler)
+            os.chmod(path, 0o660)
+        except OSError as e:
+            log.warning("modeld: cannot serve %s (%s); diy-port will use its local detector",
+                        path, e)
+            return None
+        server.tagger = tagger
+        server.model_lock = threading.Lock()
+        thread = threading.Thread(target=server.serve_forever, daemon=True,
+                                  name="diykey-modeld")
+        thread.start()
+        _server, _thread, _path = server, thread, path
+        log.info("modeld: serving the detector on %s", path)
+        return path
+
+
+def stop():
+    global _server, _thread, _path
+    with _lock:
+        server, thread, path = _server, _thread, _path
+        _server = _thread = _path = None
+    if server is not None:
+        server.shutdown()
+        server.server_close()
+    if thread is not None:
+        thread.join(2)
+    if path and os.path.exists(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+atexit.register(stop)

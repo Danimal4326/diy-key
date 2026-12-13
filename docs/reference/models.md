@@ -38,6 +38,20 @@ The object-tag detector can also run on an RK3588: set `DIYKEY_RAM_DEVICE=rknn`,
 loads the `.rknn` file beside `DIYKEY_RAM_MODEL`, with its `.rknn.json` and `.rknn.check.npz`.
 At load it runs the reference image in the `.npz`; a model that misses what the ONNX model
 found there is refused, and the detector stays on the CPU. Person re-ID has no Rockchip path:
+
+### Shared detector for diy-port
+
+The key can serve its loaded detector to a local diy-port daemon over a Unix socket, so both
+processes use one model and one NPU context. `run_all.py` sets
+`DIYKEY_MODELD_SOCKET=/run/diy-modeld.sock` by default; set `DIYKEY_MODELD=0` to disable it.
+The socket is mode 0660 and is local only. In diy-port, set `AIPORT_DETECTOR=shared` (or leave
+`auto`), with `AIPORT_MODELD_SOCKET` pointing at the same path and
+`AIPORT_MODELD_INPUT_SIZE` matching the frame size ffmpeg should decode. The key returns
+normalised boxes and COCO labels; diy-port maps them to its person/vehicle/animal types. If the
+socket is absent, diy-port falls back to its local detector.
+
+For separate containers, mount the same directory that holds the socket; the default `/run` is
+per container.
 OSNet did not convert to a usable model with Toolkit2 2.3.2.
 
 The GPU choice is Intel-only; a Mali or other non-Intel render node is reported as a
