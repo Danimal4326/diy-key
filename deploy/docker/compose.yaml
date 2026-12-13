@@ -74,7 +74,7 @@ services:
       # Inference sharing: auto discovers the separate inference Compose project; remote
       # uses the URL; local starts one inside this key; off disables sharing.
       DIYKEY_MODELD_MODE: ${DIYKEY_MODELD_MODE:-auto}
-      DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-}
+      DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-http://inference:8090}
       DIYKEY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
     volumes:
       - state:/state

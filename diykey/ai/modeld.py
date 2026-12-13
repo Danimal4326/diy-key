@@ -78,7 +78,15 @@ def http_healthy(url, timeout=1.5):
             body = json.loads(resp.read())
     except (OSError, ValueError, HTTPException):
         return False  # nothing there, or something that isn't this service
-    return isinstance(body, dict) and bool(body.get("ok"))
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return False
+    service = body.get("service")
+    api = body.get("api")
+    if service is None and api is None:
+        return True  # legacy key-bundled modeld
+    if service != "diy-inference" or type(api) is not int or api != 1:
+        return False
+    return True
 
 
 def _socket_healthy(path, timeout=0.3):
@@ -103,8 +111,11 @@ def discover(wait=None):
         wait = 10.0 if os.path.exists("/.dockerenv") else 0.0
     deadline = time.monotonic() + wait
     while True:
+        configured = http_url()
+        if configured and http_healthy(configured, timeout=0.5):
+            return "url", configured
         for candidate in ("http://inference:8090", "http://host.docker.internal:8090",
-                          "http://127.0.0.1:8090"):
+                          "http://127.0.0.1:8090", "http://diy-inference:8090"):
             if http_healthy(candidate, timeout=0.5):
                 return "url", candidate
         path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()
@@ -132,7 +143,9 @@ def http_request(url, image_rgb, *, token=None, timeout=30.0):
     """POST RGB bytes to /infer and return the detections list."""
     image_rgb = np.ascontiguousarray(image_rgb, dtype=np.uint8)
     headers = _http_headers(image_rgb)
-    token = token if token is not None else remote_token()
+    if token is None:
+        configured = http_url().rstrip("/")
+        token = remote_token() if configured and url.rstrip("/") == configured else ""
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urlrequest.Request(url.rstrip("/") + "/infer", data=image_rgb.tobytes(),

@@ -52,11 +52,13 @@ For separate containers, mount the same directory that holds the socket; the def
 per container.
 
 In Docker, the same image runs `python -m diykey.ai.modeld_http` as the `inference` service.
-Clients use `DIY_MODELD_URL` (key) or `AIPORT_MODELD_URL` (port) instead of a socket. The key
+Clients use `DIYKEY_MODELD_URL` (key) or `AIPORT_MODELD_URL` (port) instead of a socket. The key
 compose sets `http://inference:8090` by default; the port host stack uses
 `http://127.0.0.1:8090`, and the bridge/macOS stacks use `host.docker.internal:8090`. Set
-`DIY_MODELD_TOKEN`/`AIPORT_MODELD_TOKEN` when the endpoint is reachable off the host. A remote
-client can point at any instance of the inference container.
+`DIYKEY_MODELD_TOKEN`/`AIPORT_MODELD_TOKEN` when the endpoint requires a token (the standalone
+service also accepts `DIY_INFERENCE_TOKEN_FILE`). A standalone `diy-inference` service on the
+same host adds `diy-inference:8090`; its `docs/reference/install-contract.md` covers the shared
+deployment when that repository is published.
 OSNet did not convert to a usable model with Toolkit2 2.3.2.
 
 The GPU choice is Intel-only; a Mali or other non-Intel render node is reported as a

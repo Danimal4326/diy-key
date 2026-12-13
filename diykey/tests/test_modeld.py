@@ -86,7 +86,8 @@ class ModelDTest(unittest.TestCase):
             modeld.http_request(url, np.zeros((2, 2, 3), np.uint8), token="wrong")
 
         tagger = ram_tagger.RamTagger("/unused.onnx", plus_path="", remote=("url", url))
-        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_TOKEN": "secret"}):
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_TOKEN": "secret",
+                                          "DIYKEY_MODELD_URL": url}):
             self.assertEqual(tagger.detect(np.zeros((4, 4, 3), np.uint8))[0][0], "person")
 
     def test_an_uncreatable_socket_folder_is_not_an_error(self):
@@ -109,6 +110,54 @@ class ModelDTest(unittest.TestCase):
                       b"HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:1/\r\n\r\n"):
             with self.subTest(reply=reply):
                 self.assertFalse(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_health_rejects_a_different_service(self):
+        reply = (b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                 b"Content-Length: 37\r\n\r\n"
+                 b'{"ok":true,"service":"other","api":1}')
+        self.assertFalse(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_health_accepts_the_versioned_service(self):
+        body = b'{"ok":true,"service":"diy-inference","api":1}'
+        reply = (b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                 b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        self.assertTrue(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_health_rejects_an_unknown_api(self):
+        for api in (0, 2, True):
+            body = ('{"ok":true,"service":"diy-inference","api":%s}' % api).encode()
+            reply = (b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                     b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with self.subTest(api=api):
+                self.assertFalse(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_health_rejects_a_partial_version_record(self):
+        for body in (b'{"ok":true,"service":"diy-inference"}', b'{"ok":true,"api":1}'):
+            reply = (b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                     b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with self.subTest(body=body):
+                self.assertFalse(modeld.http_healthy(_answer_once(self, reply)))
+
+    def test_token_is_sent_only_to_the_configured_url(self):
+        seen = {}
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return b'{"detections":[]}'
+        def fake(req, timeout):
+            seen[req.full_url] = req.get_header("Authorization")
+            return Response()
+        img = np.zeros((2, 2, 3), np.uint8)
+        with mock.patch.dict(os.environ, {"DIYKEY_MODELD_TOKEN": "secret",
+                                          "DIYKEY_MODELD_URL": "http://configured"}), \
+                mock.patch.object(modeld.urls, "urlopen_no_redirect", side_effect=fake):
+            modeld.http_request("http://discovered", img)
+            modeld.http_request("http://configured", img)
+        self.assertIsNone(seen["http://discovered/infer"])
+        self.assertEqual(seen["http://configured/infer"], "Bearer secret")
 
     def test_the_orchestrator_cannot_redirect_frames(self):
         for name in ("MODE", "URL", "TOKEN"):
