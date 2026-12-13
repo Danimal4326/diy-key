@@ -41,14 +41,12 @@ found there is refused, and the detector stays on the CPU. Person re-ID has no R
 
 ### Shared detector for diy-port
 
-The key can serve its loaded detector to a local diy-port daemon over a Unix socket, so both
-processes use one model and one NPU context. `run_all.py` sets
-`DIYKEY_MODELD_SOCKET=/run/diy-modeld.sock` by default; set `DIYKEY_MODELD=0` to disable it.
-The socket is mode 0660 and is local only. In diy-port, set `AIPORT_DETECTOR=shared` (or leave
-`auto`), with `AIPORT_MODELD_SOCKET` pointing at the same path and
-`AIPORT_MODELD_INPUT_SIZE` matching the frame size ffmpeg should decode. The key returns
-normalised boxes and COCO labels; diy-port maps them to its person/vehicle/animal types. If the
-socket is absent, diy-port falls back to its local detector.
+The key runs with `DIYKEY_MODELD_MODE=auto` by default: it checks for an existing HTTP or Unix
+daemon before loading its own. `local` starts one here, `remote` uses `DIYKEY_MODELD_URL` and
+`DIYKEY_MODELD_TOKEN`, and `off` disables sharing. On bare metal, `run_all.py` sets
+`DIYKEY_MODELD_SOCKET=/run/diy-modeld.sock` for `auto` and `local`. In diy-port, the `shared`
+backend discovers a local daemon; `remote` uses `AIPORT_MODELD_URL` and
+`AIPORT_MODELD_TOKEN` only.
 
 For separate containers, mount the same directory that holds the socket; the default `/run` is
 per container.

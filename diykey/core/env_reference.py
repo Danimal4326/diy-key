@@ -24,7 +24,6 @@ INTERNAL = {
     "DIYKEY_CONVERT_PYTHON": "the local converter venv's Python, used by the opt-in auto-start",
     "DIYKEY_MODELD": "set to 0 to stop the local detector socket",
     "DIYKEY_MODELD_SOCKET": "the local detector socket shared with diy-port, set by run_all",
-    "DIYKEY_MODELD_URL": "the HTTP inference daemon, used instead of a local detector",
     "DIYKEY_RKNN_TARGET": "the Rockchip target for automatic ONNX to RKNN conversion",
     "DIYKEY_RKNN_PYTHON": "the RKNN Toolkit2 venv's Python, kept separate from torch 2.15",
     "DIYKEY_CLIP_EXPORT_PYTHON": "the CLIP exporter's own venv, set in the converter image",
@@ -310,6 +309,14 @@ SECTIONS = [
         key("DIYKEY_TORCH_THREADS", "8", "Threads for CLIP, torch re-ID, face enhance and the transformers VLM "
             "(default: cores, at most 8)."),
     ]),
+    section("Inference", [
+        key("DIYKEY_MODELD_MODE", "auto", "auto discovers an existing inference daemon and uses it; "
+            "local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. "
+            "DIYKEY_MODELD=0 is the old off switch."),
+        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote."),
+        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon."),
+    ], note="The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other "
+            "models stay in the key."),
     section("Task queue", [
         key("DIYKEY_TASK_WORKERS", "1", "Events worked on at the same time."),
         key("DIYKEY_TASK_QUEUE_MAX", "200", "Tasks queued at most (full = drop)."),

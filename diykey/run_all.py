@@ -141,8 +141,8 @@ def main():
     child_env = dict(os.environ)
     child_env["PYTHONPATH"] = os.pathsep.join(
         p for p in (REPO, os.environ.get("PYTHONPATH", "")) if p)
-    if (not os.environ.get("DIYKEY_MODELD_URL")
-            and os.environ.get("DIYKEY_MODELD", "1") != "0"):
+    modeld_mode = (os.environ.get("DIYKEY_MODELD_MODE") or "auto").strip().lower()
+    if modeld_mode in ("auto", "local") and os.environ.get("DIYKEY_MODELD", "1") != "0":
         child_env.setdefault("DIYKEY_MODELD_SOCKET", "/run/diy-modeld.sock")
 
     def stage(module, *extra):

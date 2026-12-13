@@ -268,6 +268,16 @@ Parcels left in view of the listed cameras become package detections on their ev
 | `DIYKEY_OPENVINO_DEVICE` **console** | `GPU` | Docker, Linux | The device for features left on auto. |
 | `DIYKEY_TORCH_THREADS` **console** | `8` | all | Threads for CLIP, torch re-ID, face enhance and the transformers VLM (default: cores, at most 8). |
 
+## Inference
+
+The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other models stay in the key.
+
+| Setting | Example | Runtimes | What it does |
+|---|---|---|---|
+| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. |
+| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. |
+| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. |
+
 ## Task queue
 
 | Setting | Example | Runtimes | What it does |

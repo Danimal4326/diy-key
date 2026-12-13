@@ -37,8 +37,24 @@ _path = None
 _lock = threading.Lock()
 
 
+def mode():
+    """auto (discover), local (start here), remote (configured URL), off (no sharing)."""
+    raw = (os.environ.get("DIYKEY_MODELD_MODE") or "auto").strip().lower()
+    if raw not in ("auto", "local", "remote", "off"):
+        log.warning("unknown DIYKEY_MODELD_MODE %r; using auto", raw)
+        return "auto"
+    if raw == "auto" and os.environ.get("DIYKEY_MODELD") == "0":
+        return "off"
+    return raw
+
+
 def http_url():
-    return (os.environ.get("DIY_MODELD_URL") or "").strip()
+    return (os.environ.get("DIYKEY_MODELD_URL") or "").strip()
+
+
+def remote_token():
+    return (os.environ.get("DIYKEY_MODELD_TOKEN")
+            or os.environ.get("DIY_MODELD_TOKEN") or "").strip()
 
 
 def _http_headers(image_rgb):
@@ -51,21 +67,47 @@ def _http_headers(image_rgb):
 
 
 def http_healthy(url, timeout=1.5):
-    """True when /health answers; cheap enough for startup and auto-detection."""
+    """True when /health answers with this service's JSON, not just any HTTP server."""
     if not url:
         return False
     try:
         with urlrequest.urlopen(url.rstrip("/") + "/health", timeout=timeout) as resp:
-            return 200 <= resp.status < 300
-    except (OSError, error.HTTPError, ValueError):
+            if not 200 <= resp.status < 300:
+                return False
+            return bool(json.loads(resp.read()).get("ok"))
+    except (OSError, ValueError, error.HTTPError):
         return False
+
+
+def _socket_healthy(path, timeout=0.3):
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+        return True
+    except OSError:
+        return False
+
+
+def discover():
+    """Find an existing daemon for auto mode. Returns (kind, value) or None."""
+    for candidate in ("http://inference:8090", "http://host.docker.internal:8090",
+                      "http://127.0.0.1:8090"):
+        if http_healthy(candidate):
+            return "url", candidate
+    path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()
+    if _socket_healthy(path):
+        return "socket", path
+    return None
 
 
 def http_request(url, image_rgb, *, token=None, timeout=30.0):
     """POST RGB bytes to /infer and return the detections list."""
     image_rgb = np.ascontiguousarray(image_rgb, dtype=np.uint8)
     headers = _http_headers(image_rgb)
-    token = token if token is not None else os.environ.get("DIY_MODELD_TOKEN", "")
+    token = token if token is not None else remote_token()
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urlrequest.Request(url.rstrip("/") + "/infer", data=image_rgb.tobytes(),

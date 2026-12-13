@@ -303,6 +303,14 @@ SYSTEM = [
     setting("DIYKEY_PSQL_BUDGET_GB", "Search database budget", "int", 0, minimum=0,
             unit="GB", help="Used space that counts as full. 0 turns the budget off.",
             advanced=True, service="database"),
+    setting("DIYKEY_MODELD_MODE", "Inference daemon", "select", "auto",
+            choices=["auto", "local", "remote", "off"],
+            help="auto discovers an existing daemon, local starts one here, remote uses the "
+                 "URL below, off disables sharing."),
+    setting("DIYKEY_MODELD_URL", "Remote inference URL", "url", "",
+            help="Only with Inference daemon = remote, for example http://192.0.2.20:8090."),
+    setting("DIYKEY_MODELD_TOKEN", "Remote inference token", "secret", "",
+            help="Bearer token for the remote inference URL."),
 ]
 
 

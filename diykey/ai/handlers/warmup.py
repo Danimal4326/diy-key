@@ -199,14 +199,28 @@ def _get_tagger():
         if _tagger is None:
             try:
                 from diykey.ai import modeld
-                url = modeld.http_url()
-                if url and modeld.http_healthy(url):
-                    _tagger = ram_tagger.RamTagger(path, remote_url=url)
+                mode = modeld.mode()
+                remote = None
+                if mode == "remote":
+                    url = modeld.http_url()
+                    if url and modeld.http_healthy(url):
+                        remote = ("url", url)
+                    else:
+                        log.warning("remote inference %s is not healthy; using the local detector", url)
+                elif mode == "auto":
+                    remote = modeld.discover()
+                    if remote:
+                        log.info("using existing inference daemon at %s", remote[1])
+                if remote:
+                    kind, value = remote
+                    _tagger = ram_tagger.RamTagger(
+                        path,
+                        remote_url=(value if kind == "url" else None),
+                        remote_socket=(value if kind == "socket" else None))
                 else:
-                    if url:
-                        log.warning("modeld at %s is not healthy; loading the detector locally", url)
                     _tagger = ram_tagger.RamTagger(path)
-                    modeld.start(_tagger)
+                    if mode in ("auto", "local"):
+                        modeld.start(_tagger)
             except Exception as e:  # noqa: BLE001 -- a bad model must not stop results
                 log.warning("RAM tagger for %s failed to load: %r", path, e)
                 _tagger = False

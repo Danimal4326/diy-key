@@ -71,9 +71,11 @@ services:
       DIYKEY_CONVERT_JOBS: /convert-jobs
       # Set rk3588 on a Rockchip host; the converter then writes int8 RKNN models.
       DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
-      # The key uses the local inference container instead of loading its own detector.
-      DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-http://inference:8090}
-      DIY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
+      # Inference sharing: auto discovers an existing daemon, local starts one here,
+      # remote uses the URL, off disables sharing.
+      DIYKEY_MODELD_MODE: ${DIYKEY_MODELD_MODE:-auto}
+      DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-}
+      DIYKEY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
     volumes:
       - state:/state
       - pgsock:/var/run/postgresql

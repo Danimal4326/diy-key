@@ -519,19 +519,21 @@ def _iou(a, b):
 
 
 class RamTagger:
-    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote_url=None):
+    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote_url=None,
+                 remote_socket=None):
         self.conf, self.iou = conf, iou
         self.remote_url = (remote_url or "").strip()
+        self.remote_socket = (remote_socket or "").strip()
         if plus_path is None:
             from diykey.core import config
             plus_path = config.model_path("DIYKEY_RAM_PLUS_MODEL", what="RAM++")
         self.plus = RamPlus(plus_path) if plus_path else None
-        if self.remote_url:
+        if self.remote_url or self.remote_socket:
             self.session = None
             self.input_name = None
             self.size = 0
             self.labels = {}
-            log.info("RAM tagger: remote detector at %s", self.remote_url)
+            log.info("RAM tagger: detector at %s", self.remote_url or self.remote_socket)
             return
         device = os.environ.get("DIYKEY_RAM_DEVICE", "").strip().lower()
         rknn_path = (rknn_model.model_for(model_path)
@@ -583,9 +585,12 @@ class RamTagger:
     def detect(self, img_bgr):
         """[(label, score, (x, y, w, h) in image pixels)], after NMS."""
         t0 = time.monotonic()
-        if self.remote_url:
-            found = modeld.http_request(
-                self.remote_url, cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB))
+        if self.remote_url or self.remote_socket:
+            rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+            if self.remote_url:
+                found = modeld.http_request(self.remote_url, rgb)
+            else:
+                found = modeld.request(self.remote_socket, rgb)
             _prof_add("yolo", t0)
             out = []
             for item in found:
