@@ -200,27 +200,18 @@ def _get_tagger():
             try:
                 from diykey.ai import modeld
                 mode = modeld.mode()
+                find = modeld.finder(mode)
                 remote = None
-                if mode == "remote":
-                    url = modeld.http_url()
-                    if url and modeld.http_healthy(url):
-                        remote = ("url", url)
-                    else:
-                        log.warning("remote inference %s is not healthy; using the local detector", url)
-                elif mode == "auto":
-                    remote = modeld.discover()
-                    if remote:
-                        log.info("using existing inference daemon at %s", remote[1])
-                if remote:
-                    kind, value = remote
-                    _tagger = ram_tagger.RamTagger(
-                        path,
-                        remote_url=(value if kind == "url" else None),
-                        remote_socket=(value if kind == "socket" else None))
-                else:
-                    _tagger = ram_tagger.RamTagger(path)
-                    if mode in ("auto", "local"):
-                        modeld.start(_tagger)
+                if mode == "auto":
+                    remote = modeld.discover()  # waits for a daemon that is still starting
+                elif find:
+                    remote = find()
+                if mode == "remote" and not remote:
+                    log.warning("remote inference %s is not healthy; using the local detector "
+                                "until it is", modeld.http_url() or "(DIYKEY_MODELD_URL unset)")
+                _tagger = ram_tagger.RamTagger(path, remote=remote, find=find)
+                if mode in ("auto", "local") and not remote:
+                    modeld.start(_tagger)
             except Exception as e:  # noqa: BLE001 -- a bad model must not stop results
                 log.warning("RAM tagger for %s failed to load: %r", path, e)
                 _tagger = False

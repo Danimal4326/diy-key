@@ -106,12 +106,24 @@ def discover(wait=None):
             if http_healthy(candidate, timeout=0.5):
                 return "url", candidate
         path = (os.environ.get("DIYKEY_MODELD_SOCKET") or DEFAULT_SOCKET).strip()
-        if _socket_healthy(path):
+        # Never our own socket: the served detector would forward to itself.
+        if path != _path and _socket_healthy(path):
             return "socket", path
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
         time.sleep(min(0.5, remaining))
+
+
+def finder(mode_name):
+    """How RamTagger looks for a daemon in this mode, or None when it never uses one."""
+    if mode_name == "auto":
+        return lambda: discover(wait=0)
+    if mode_name == "remote":
+        url = http_url()
+        if url:
+            return lambda: ("url", url) if http_healthy(url) else None
+    return None
 
 
 def http_request(url, image_rgb, *, token=None, timeout=30.0):
@@ -215,9 +227,10 @@ def start(tagger, socket_path=None):
         if _server is not None:
             return _path
         folder = os.path.dirname(path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
         try:
+            # Inside the try: macOS has no /run and its root is read-only.
+            if folder:
+                os.makedirs(folder, exist_ok=True)
             if os.path.exists(path):
                 os.unlink(path)
             server = _Server(path, _Handler)

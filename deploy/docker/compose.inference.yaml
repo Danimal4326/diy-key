@@ -4,14 +4,16 @@
 #
 #   docker compose -f deploy/docker/compose.inference.yaml up -d --build
 #
-# It creates the `diy-inference` network. The key and any diy-port container join that
-# network and discover this service at http://inference:8090. The key stack no longer
-# starts an inference container, so a second key instance reuses this one by default.
+# The key and any diy-port container on the `diy-inference` network find this service at
+# http://inference:8090, so a second instance reuses it. To start it together with the key,
+# use compose.all.yaml instead.
 name: diy-inference
 
 services:
   inference:
-    image: diy-key:local
+    # A tag of its own: compose cannot build one tag twice at once (compose.all.yaml), and the
+    # build cache makes the second image nearly free.
+    image: diy-inference:local
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile

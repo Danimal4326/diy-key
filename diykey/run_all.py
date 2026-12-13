@@ -142,7 +142,9 @@ def main():
     child_env["PYTHONPATH"] = os.pathsep.join(
         p for p in (REPO, os.environ.get("PYTHONPATH", "")) if p)
     modeld_mode = (os.environ.get("DIYKEY_MODELD_MODE") or "auto").strip().lower()
-    if modeld_mode in ("auto", "local") and os.environ.get("DIYKEY_MODELD", "1") != "0":
+    # macOS has no /run, so there the socket is only served when DIYKEY_MODELD_SOCKET names one.
+    if (modeld_mode in ("auto", "local") and os.environ.get("DIYKEY_MODELD", "1") != "0"
+            and os.path.isdir("/run")):
         child_env.setdefault("DIYKEY_MODELD_SOCKET", "/run/diy-modeld.sock")
 
     def stage(module, *extra):

@@ -26,14 +26,14 @@ DIYKEY_SUBNET=192.0.2.0/24                # that LAN
 DIYKEY_GATEWAY=192.0.2.1                  # its router
 DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the DHCP pool
 DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
-DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_MAC=FC:EC:DA:00:00:01              # unique on the LAN, with colons; keep it once adopted
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
 ```
 
 Start it, then click **Adopt** on the `AI Key` device in Protect:
 
 ```bash
-docker compose up -d --build
+docker compose -f compose.all.yaml up -d --build   # the key and the detector service
 docker compose logs -f diykey             # "WSS CONNECTED" once Protect has adopted it
 ```
 
@@ -71,7 +71,8 @@ deploy/docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models; --target test runs the tests
 ├── Dockerfile.dockerignore  # only diykey/, pyproject.toml and tools/ (model export, requirements) go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
-├── compose.inference.yaml   # separate inference daemon and the diy-inference network
+├── compose.inference.yaml   # the shared detector service on its own
+├── compose.all.yaml         # compose.yaml and compose.inference.yaml as one project
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
@@ -115,17 +116,24 @@ from Protect; with the namespace held elsewhere, PostgreSQL stays reachable thro
 
 ## Inference service
 
-The inference daemon is a separate Compose project. Start it once per host:
+One detector service can serve every key and diy-port container on the host, so the detector is
+loaded once. Pick how it starts:
 
-```bash
-docker compose -f compose.inference.yaml up -d --build
-```
+| You want | Run in `deploy/docker/` |
+|---|---|
+| Key and detector together | `docker compose -f compose.all.yaml up -d --build` |
+| Detector and key as two projects | `docker compose -f compose.inference.yaml up -d --build`, then `docker compose up -d --build` |
+| Key only | `docker compose up -d --build` |
 
-It runs `python -m diykey.ai.modeld_http`, creates the `diy-inference` network, loads one
-detector on `:8090`, and serves `/health` and `/infer`. The key and any diy-port container join
-that network. The key runs with `DIYKEY_MODELD_MODE=auto`, discovers `http://inference:8090`, and
-does not load a second detector. The daemon is published on host port `8090` for a host-network
-diy-port.
+The key and the service meet on the `diy-inference` network, in either start order; Compose warns
+that the second project did not create it, which is expected. With `DIYKEY_MODELD_MODE=auto` (the
+default) the key uses a service it finds at `http://inference:8090` and loads no detector of its
+own. Without one, or while it is away, the key runs the detector itself and looks again every 30
+seconds. The service is also published on host port `8090` for a host-network diy-port. Run it
+from `compose.all.yaml` or from `compose.inference.yaml`, not both: they publish the same port.
+
+`compose.yaml` needs Docker Engine 28.1 or later: the key sits on two networks, and the LAN one
+has to be `eth0` and carry its MAC.
 
 Set `DIYKEY_MODELD_MODEL` in `.env` only when the detector is somewhere else; by default the
 inference service uses the image's built-in YOLOv9-s 320. Set `DIYKEY_MODELD_TOKEN` to require a
@@ -136,7 +144,7 @@ for example:
 ```bash
 docker run -d --name diy-modeld --network host --workdir /opt/diy-key \
   -v "$PWD/models:/models:ro" -e DIYKEY_RAM_MODEL=/opt/diy-key/diykey/models/yolov9-s-320.onnx \
-  diy-key:local python -m diykey.ai.modeld_http
+  diy-inference:local python -m diykey.ai.modeld_http
 ```
 
 The inference container is detector-only. RAM++, CLIP, faces, LPR, Face Enhance and the

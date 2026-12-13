@@ -163,6 +163,8 @@ Per runtime:
 
 - **Docker** (`deploy/docker/`). `compose.yaml` runs three services: `net` holds the key's own
   LAN address and MAC on a macvlan network; `diykey` and `postgres` join its network namespace.
+  `net` also joins `diy-inference`, where `compose.inference.yaml`'s detector service answers;
+  `compose.all.yaml` includes both files.
   The model converter runs as a child of `diykey`, using the venvs copied into that image.
   Overlays add the Intel GPU
   (`compose.igpu.yaml`), the NPU (`compose.npu.yaml`), AI Summary (`compose.vlm.yaml`), speech to

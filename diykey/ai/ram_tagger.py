@@ -19,6 +19,7 @@ import logging
 import os
 import threading
 import time
+from http.client import HTTPException
 
 import cv2
 import numpy as np
@@ -518,45 +519,64 @@ def _iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
+# Seconds between looks for a daemon that is away or has not appeared yet.
+DAEMON_RETRY_S = 30.0
+
+
 class RamTagger:
-    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote_url=None,
-                 remote_socket=None):
+    """With a daemon (`remote`, a ("url"|"socket", address) pair) detection runs there and the
+    local model is not loaded. `find` returns such a pair or None; with it the tagger moves to a
+    daemon that appears later, and back to the local model while the daemon is away."""
+
+    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote=None, find=None):
         self.conf, self.iou = conf, iou
-        self.remote_url = (remote_url or "").strip()
-        self.remote_socket = (remote_socket or "").strip()
+        self.model_path = model_path
+        self.remote, self.find = remote, find
+        self._next_look = time.monotonic() + DAEMON_RETRY_S
+        self._load_lock = threading.Lock()
+        self.session = None
+        self.input_name = None
+        self.size = 0
+        self.labels = {}
         if plus_path is None:
             from diykey.core import config
             plus_path = config.model_path("DIYKEY_RAM_PLUS_MODEL", what="RAM++")
         self.plus = RamPlus(plus_path) if plus_path else None
-        if self.remote_url or self.remote_socket:
-            self.session = None
-            self.input_name = None
-            self.size = 0
-            self.labels = {}
-            log.info("RAM tagger: detector at %s", self.remote_url or self.remote_socket)
-            return
+        if remote:
+            log.info("RAM tagger: detector at %s", remote[1])
+        else:
+            self._local_session()
+
+    def _local_session(self):
+        """The local model's session, loaded at first use."""
+        with self._load_lock:
+            if self.session is None:
+                self._load(self.model_path)
+            return self.session
+
+    def _load(self, model_path):
         device = os.environ.get("DIYKEY_RAM_DEVICE", "").strip().lower()
         rknn_path = (rknn_model.model_for(model_path)
                      if device in ("npu", "rknn", "rockchip") or
                      model_path.lower().endswith(".rknn") else None)
-        self.session = None
+        session = None
         if rknn_path and os.path.exists(rknn_path) and rknn_model.available():
             try:
-                self.session = _RknnYoloSession(rknn_path)
+                session = _RknnYoloSession(rknn_path)
             except Exception as e:  # noqa: BLE001 - fall back to the ONNX model
                 log.warning("RAM tagger: RKNN model %s not usable (%r); using the CPU",
                             rknn_path, e)
-        if self.session is None:
+        if session is None:
             if model_path.lower().endswith(".rknn"):
                 raise RuntimeError(f"RKNN detector {model_path} is not usable")
             if rknn_path and not (os.path.exists(rknn_path) and rknn_model.available()):
                 log.warning("RAM tagger: %s is missing or rknnlite is not installed; using "
                             "the CPU", rknn_path)
-            self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
-        inp = self.session.get_inputs()[0]
+            session = ov_session.session(model_path, ["CPUExecutionProvider"])
+        inp = session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])
-        raw_names = self.session.get_modelmeta().custom_metadata_map.get("names")
+        raw_names = session.get_modelmeta().custom_metadata_map.get("names")
         try:
             labels = ast.literal_eval(raw_names) if isinstance(raw_names, str) else raw_names
         except (ValueError, SyntaxError):
@@ -568,10 +588,35 @@ class RamTagger:
                     self.labels[int(key)] = value
                 except (TypeError, ValueError):
                     pass
-        self.conf, self.iou = conf, iou
-        used = self.session.path + " on Rockchip NPU" \
-            if isinstance(self.session, _RknnYoloSession) else model_path
+        used = session.path + " on Rockchip NPU" \
+            if isinstance(session, _RknnYoloSession) else model_path
         log.info("RAM tagger: %s (%dpx, %d classes)", used, self.size, len(self.labels))
+        self.session = session
+
+    def _daemon(self):
+        """The daemon to use for this frame, looking again when the last look is old."""
+        if self.remote or not self.find or time.monotonic() < self._next_look:
+            return self.remote
+        self._next_look = time.monotonic() + DAEMON_RETRY_S
+        found = self.find()
+        if found:
+            log.info("RAM tagger: detector now at %s", found[1])
+            self.remote = found
+            self.session = None  # the daemon holds the model; drop ours
+        return found
+
+    def _detect_remote(self, remote, img_bgr):
+        kind, address = remote
+        rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+        send = modeld.http_request if kind == "url" else modeld.request
+        out = []
+        for item in send(address, rgb):
+            score = float(item.get("score") or 0.0)
+            if score < self.conf:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in (item.get("box") or [0, 0, 0, 0]))
+            out.append((str(item.get("label") or ""), score, (x1, y1, x2 - x1, y2 - y1)))
+        return out
 
     def _letterbox(self, img):
         h, w = img.shape[:2]
@@ -585,24 +630,23 @@ class RamTagger:
     def detect(self, img_bgr):
         """[(label, score, (x, y, w, h) in image pixels)], after NMS."""
         t0 = time.monotonic()
-        if self.remote_url or self.remote_socket:
-            rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-            if self.remote_url:
-                found = modeld.http_request(self.remote_url, rgb)
-            else:
-                found = modeld.request(self.remote_socket, rgb)
-            _prof_add("yolo", t0)
-            out = []
-            for item in found:
-                score = float(item.get("score") or 0.0)
-                if score < self.conf:
-                    continue
-                x1, y1, x2, y2 = (float(v) for v in (item.get("box") or [0, 0, 0, 0]))
-                out.append((str(item.get("label") or ""), score, (x1, y1, x2 - x1, y2 - y1)))
-            return out
+        remote = self._daemon()
+        if remote:
+            try:
+                out = self._detect_remote(remote, img_bgr)
+                _prof_add("yolo", t0)
+                return out
+            except (OSError, ValueError, HTTPException) as e:
+                if not self.find:
+                    raise
+                log.warning("RAM tagger: detector at %s failed (%s); using the local model",
+                            remote[1], e)
+                self.remote = None
+                self._next_look = time.monotonic() + DAEMON_RETRY_S
+        session = self._local_session()
         canvas, scale, left, top = self._letterbox(img_bgr)
         x = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None].astype(np.float32) / 255
-        out = self.session.run(None, {self.input_name: x})[0][0].T  # [N, 4 + classes]
+        out = session.run(None, {self.input_name: x})[0][0].T  # [N, 4 + classes]
         _prof_add("yolo", t0)
         scores = out[:, 4:]
         cls = scores.argmax(1)

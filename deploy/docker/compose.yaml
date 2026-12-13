@@ -9,8 +9,9 @@
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
 #             nl-search :7443, callbacks :7444. It also runs the model converter child, so
 #             selecting a model needs no separate container or shell command.
-#   inference is a separate Compose project (compose.inference.yaml) on the diy-inference
-#             network. The key discovers it; it does not start it.
+#   inference is the optional shared detector (compose.inference.yaml). This file only joins
+#             its diy-inference network, so it starts with or without it, and finds it there
+#             at any time. compose.all.yaml starts both.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
 #             "unifi-protect" and migrates its AI-result schema there. Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
@@ -32,11 +33,16 @@ services:
     restart: unless-stopped
     init: true
     command: ["tail", "-f", "/dev/null"]
-    mac_address: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+    # Two networks, so say which is which (Docker Engine 28.1+): the LAN side carries the
+    # key's MAC, is eth0 (the image's DIYKEY_IFACE) and holds the default route.
     networks:
       lan:
         ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
-      diy-inference: {}
+        mac_address: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+        interface_name: eth0
+        gw_priority: 1
+      diy-inference:
+        interface_name: eth1
 
   diykey:
     build:
@@ -117,8 +123,10 @@ networks:
       config:
         - subnet: ${DIYKEY_SUBNET:?set DIYKEY_SUBNET in .env}
           gateway: ${DIYKEY_GATEWAY:?set DIYKEY_GATEWAY in .env}
+  # Shared by name with compose.inference.yaml and diy-port; whichever starts first makes it.
+  # Compose then warns that the others did not create it, which is expected.
   diy-inference:
-    external: true
+    name: diy-inference
 
 volumes:
   state:

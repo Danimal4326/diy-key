@@ -4,6 +4,7 @@ import os
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -65,9 +66,19 @@ class ModelDTest(unittest.TestCase):
         with self.assertRaises(OSError):
             modeld.http_request(url, np.zeros((2, 2, 3), np.uint8), token="wrong")
 
-        tagger = ram_tagger.RamTagger("/unused.onnx", plus_path="", remote_url=url)
+        tagger = ram_tagger.RamTagger("/unused.onnx", plus_path="", remote=("url", url))
         with mock.patch.dict(os.environ, {"DIYKEY_MODELD_TOKEN": "secret"}):
             self.assertEqual(tagger.detect(np.zeros((4, 4, 3), np.uint8))[0][0], "person")
+
+    def test_an_uncreatable_socket_folder_is_not_an_error(self):
+        modeld.stop()
+        with mock.patch.object(modeld.os, "makedirs", side_effect=OSError(30, "read-only")):
+            self.assertIsNone(modeld.start(self.tagger, os.path.join(self.tmp.name, "a", "s")))
+
+    def test_discovery_skips_our_own_socket(self):
+        with mock.patch.object(modeld, "http_healthy", return_value=False), \
+                mock.patch.dict(os.environ, {"DIYKEY_MODELD_SOCKET": self.path}):
+            self.assertIsNone(modeld.discover(wait=0))
 
     def test_modes(self):
         with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "remote"}):
@@ -88,6 +99,69 @@ class ModelDTest(unittest.TestCase):
         with mock.patch.object(modeld, "http_healthy", return_value=False), \
                 mock.patch.object(modeld, "_socket_healthy", return_value=True):
             self.assertEqual(modeld.discover(wait=0), ("socket", modeld.DEFAULT_SOCKET))
+
+
+class FakeSession:
+    """One box of class 0, as the ONNX detector answers it."""
+
+    def get_inputs(self):
+        return [SimpleNamespace(name="images", shape=[1, 3, 32, 32])]
+
+    def get_modelmeta(self):
+        return SimpleNamespace(custom_metadata_map={"names": "{0: 'local', 1: 'other'}"})
+
+    def run(self, names, feed):
+        return [np.array([16, 16, 8, 8, 0.9, 0.1], np.float32).reshape(1, 6, 1)]
+
+
+class DaemonFailoverTest(unittest.TestCase):
+    frame = np.zeros((32, 32, 3), np.uint8)
+
+    def setUp(self):
+        patch = mock.patch.object(ram_tagger.ov_session, "session",
+                                  return_value=FakeSession())
+        self.load = patch.start()
+        self.addCleanup(patch.stop)
+        self.up = True
+        send = mock.patch.object(modeld, "http_request", side_effect=self.answer)
+        send.start()
+        self.addCleanup(send.stop)
+
+    def answer(self, url, image):
+        if not self.up:
+            raise OSError("connection refused")
+        return [{"label": "daemon", "score": 0.9, "box": [0, 0, 1, 1]}]
+
+    def find(self):
+        return ("url", "http://d") if self.up else None
+
+    def labels(self, tagger):
+        return [label for label, _, _ in tagger.detect(self.frame)]
+
+    def test_the_daemon_is_used_without_loading_the_model(self):
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
+                                      find=self.find)
+        self.assertEqual(self.labels(tagger), ["daemon"])
+        self.load.assert_not_called()
+
+    def test_outage_uses_the_local_model_then_returns(self):
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
+                                      find=self.find)
+        self.up = False
+        self.assertEqual(self.labels(tagger), ["local"])
+        self.up = True
+        self.assertEqual(self.labels(tagger), ["local"])  # not looked for again yet
+        tagger._next_look = 0
+        self.assertEqual(self.labels(tagger), ["daemon"])
+        self.assertIsNone(tagger.session)
+
+    def test_a_daemon_that_starts_later_is_picked_up(self):
+        self.up = False
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", find=self.find)
+        self.assertEqual(self.labels(tagger), ["local"])
+        self.up = True
+        tagger._next_look = 0
+        self.assertEqual(self.labels(tagger), ["daemon"])
 
 
 if __name__ == "__main__":
