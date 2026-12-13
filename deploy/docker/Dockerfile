@@ -28,8 +28,15 @@ RUN if [ "$WITH_CLIP" = 1 ]; then \
         && /clip-venv/bin/pip install --no-cache-dir \
            --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
         && /clip-venv/bin/pip install --no-cache-dir -r requirements-clip.txt; \
-    fi
+    else mkdir -p /clip-venv; fi
 COPY tools/model_export/ ./
+
+# A self-contained copy of the export environment for the key image. The key starts the
+# converter itself when it runs in a container, so both venvs travel with it.
+FROM export-tools AS export-venv
+RUN python -m venv --without-pip /export-venv \
+    && cp -a /usr/local/lib/python3.11/site-packages/. \
+       /export-venv/lib/python3.11/site-packages/
 
 FROM export-tools AS models
 ARG WITH_CLIP
@@ -68,7 +75,7 @@ RUN if [ "$WITH_RKNN" = 1 ]; then \
         && /rknn-venv/bin/pip install --no-cache-dir \
            --index-url https://download.pytorch.org/whl/cpu torch==2.2.0 \
         && /rknn-venv/bin/pip install --no-cache-dir -r requirements-rknn.txt; \
-    fi
+    else mkdir -p /rknn-venv; fi
 ENV DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python
 COPY diykey/__init__.py /src/diykey/
 COPY diykey/ai/__init__.py diykey/ai/reid_model.py /src/diykey/ai/
@@ -83,7 +90,7 @@ FROM python:3.11-slim-bookworm AS base-cpu
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        ca-certificates curl ffmpeg postgresql-client openssl iproute2 util-linux \
-       libglib2.0-0 libgomp1 \
+       libglib2.0-0 libgl1 libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     # The PostgreSQL image's uid: diy-key applies Protect's password rotation over their socket.
     && useradd --system --uid 999 --no-create-home --shell /usr/sbin/nologin postgres
@@ -188,6 +195,12 @@ RUN PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .
 FROM deps
 COPY --from=src /src/diykey/ ./
 COPY --from=models /out/ models/
+COPY --from=export-venv /export-venv /export-venv
+COPY --from=export-venv /clip-venv /clip-venv
+COPY --from=export-venv /src/tools/model_export /opt/diy-key/tools/model_export
+COPY --from=converter /rknn-venv /rknn-venv
+ENV DIYKEY_CONVERT_PYTHON=/export-venv/bin/python \
+    DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python
 
 # Adoption state (token, TLS keypair the console pins): keep this volume across upgrades.
 VOLUME ["/state"]

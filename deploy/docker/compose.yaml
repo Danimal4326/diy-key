@@ -7,10 +7,8 @@
 #             discovers and identifies the device by them. diykey and postgres join its network
 #             namespace; it never restarts, so they survive each other's restarts.
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
-#             nl-search :7443, callbacks :7444.
-#   converter runs the model conversions the web console queues
-#             (tools/model_export/run_job.py), on 8 CPUs at most, off the key's LAN address.
-#             It starts with the stack and restarts with it; the key never needs a shell.
+#             nl-search :7443, callbacks :7444. It also runs the model converter child, so
+#             selecting a model needs no separate container or shell command.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
 #             "unifi-protect" and migrates its AI-result schema there. Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
@@ -46,6 +44,7 @@ services:
         WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
         WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
         WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
+        WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
     image: diy-key:local
     # Reboot and firmware update restart this container; a namespace of its own would leave
     # postgres on a dead one.
@@ -61,8 +60,10 @@ services:
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
       # The web console writes this file; the key reads it each time it starts.
       DIYKEY_ENV_FILE: /config/diykey.env
-      # Shared with the converter: the web UI queues jobs here.
+      # Shared with the converter child run by this container: the web UI queues jobs here.
       DIYKEY_CONVERT_JOBS: /convert-jobs
+      # Set rk3588 on a Rockchip host; the converter then writes int8 RKNN models.
+      DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
     volumes:
       - state:/state
       - pgsock:/var/run/postgresql
@@ -71,32 +72,6 @@ services:
       # Imported and converted models (DIYKEY_MODEL_LIBRARY defaults to /models-lib).
       - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
       - convert-jobs:/convert-jobs
-
-  # Runs the model conversions the web console queues. It starts with the stack and restarts
-  # with it, so selecting a model needs no shell command.
-  converter:
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
-      target: converter
-      args:
-        # As for the key, so the torch layers come from the same build cache.
-        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
-        # RKNN Toolkit2 on a Rockchip converter host.
-        WITH_RKNN: ${DIYKEY_WITH_RKNN:-0}
-    image: diy-key-converter:local
-    init: true
-    restart: unless-stopped
-    environment:
-      # rk3588 makes a COCO detector export also produce an .rknn file.
-      DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
-    # A host with fewer cores must set this lower: Docker refuses more CPUs than the host has.
-    cpus: ${DIYKEY_CONVERT_CPUS:-8}
-    networks: [convert]
-    volumes:
-      - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
-      - convert-jobs:/convert-jobs
-    security_opt: [no-new-privileges:true]
 
   postgres:
     image: pgvector/pgvector:0.8.0-pg17
@@ -124,7 +99,6 @@ secrets:
 # macvlan on the host NIC. To reuse a macvlan network you already have, replace this with
 #   lan: {external: true, name: <your network>}
 networks:
-  convert: {}
   lan:
     driver: macvlan
     driver_opts:

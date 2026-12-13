@@ -69,9 +69,9 @@ Everything about models is in each row's model list:
   `ram_tags.csv` from your own console. It opens the file and checks that it fits
   before adding it; a file that doesn't fit isn't kept, and the row says why.
 - **Download**: an entry marked Download is fetched and converted by the
-  converter container, which can take minutes. The row shows the progress. Where
-  a licence needs your agreement, the entry says so, and picking it accepts it.
-  Without a running converter the row shows the command that starts it.
+  converter child of the key, which can take minutes. The row shows the progress.
+  Where a licence needs your agreement, the entry says so, and picking it accepts
+  it. Without a running converter the row shows how to restart the key.
 - **Delete** removes a model nothing uses. You have six seconds to undo it.
   **Models nothing uses**, below the features, lists them all.
 - **Use a path on the key** takes any other file. The key checks it when it next

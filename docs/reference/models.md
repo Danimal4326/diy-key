@@ -61,11 +61,11 @@ Cancel. The result goes into the model library as a folder with a `model.json` (
 sha256, source `convert:<exporter>`, licence, pinned source), and the feature's model drop-down
 lists it.
 
-The exporters need torch, which the key's image does not have, so a separate **converter** runs
-them. Docker starts it with the stack. A checkout can let `run_all.py` supervise it instead by
-setting `DIYKEY_CONVERT_PYTHON` to the converter venv's Python. It takes one job at a time, runs
-the exporter under `nice -n 15` with at most 8 threads, and downloads only the pinned sources,
-each checked against its sha256. It needs internet access while it downloads.
+The exporters need torch, which the key's runtime does not need for inference, so the key runs
+them in a separate converter process (the converter child in Docker, or a checkout venv). It
+takes one job at a time, runs the exporter under `nice -n 15` with at most 8 threads, and
+downloads only the pinned sources, each checked against its sha256. It needs internet access
+while it downloads.
 
 | Exporter | Output | Download | Memory |
 |---|---|---|---|
@@ -76,27 +76,25 @@ each checked against its sha256. It needs internet access while it downloads.
 | `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
 | `export_ram_plus.py` | 1.85 GB | about 3 GB | several GB |
 
-**Docker.** The converter is the `converter` service, started by the compose stack, built from
-the Dockerfile's `converter` target (the stage that builds the image's models). It shares two
-folders with the key: the jobs volume (`/convert-jobs`) and the model library
-(`DIYKEY_MODEL_LIBRARY_DIR`, default `deploy/docker/models-lib`, mounted at `/models-lib`). It has no
-ports, no Docker socket, none of the key's state, and its own network instead of the key's LAN
-address. From `deploy/docker/`:
+**Docker.** The converter runs as a child of the `diykey` container, using the export and
+RKNN venvs copied into the key image. It shares the jobs volume (`/convert-jobs`) and the model
+library (`DIYKEY_MODEL_LIBRARY_DIR`, default `deploy/docker/models-lib`, mounted at
+`/models-lib`). There is no separate converter service and no Docker socket. From
+`deploy/docker/`:
 
 ```bash
-docker compose up -d                                 # the converter waits for jobs
-docker compose logs -f converter
-docker compose stop converter                        # optional, while no job is queued
+docker compose up -d
+docker compose logs -f diykey
 ```
 
-It uses at most 8 CPUs; on a host with fewer, set `DIYKEY_CONVERT_CPUS` in `.env` (Docker refuses
-more CPUs than the host has). Stopping it during a job marks the job failed; Retry runs it again.
+The child starts with the key and is restarted with it. It uses at most 8 CPUs; stopping the
+key during a job marks the job failed; Retry runs it again.
 
-For RKNN conversion, build the converter with `DIYKEY_WITH_RKNN=1` and set
-`DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter can
-run on the board. After exporting a COCO detector the job also builds an int8 `.rknn`,
-calibrated on 20 COCO images it downloads from Rockchip's model zoo. If that step fails, the
-job says so in its log and installs the ONNX model alone.
+For RKNN conversion, build the key image with `DIYKEY_WITH_RKNN=1` and set
+`DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter
+child can run on the board. After exporting a COCO detector the job also builds an int8
+`.rknn`, calibrated on 20 COCO images it downloads from Rockchip's model zoo. If that step
+fails, the job says so in its log and installs the ONNX model alone.
 
 **macOS and Linux.** Run the converter from a checkout, in the export venv from
 [tools/model_export/README.md](../../tools/model_export/README.md#setup), with the console's
