@@ -17,6 +17,7 @@ saves each snapshot as its own licensePlate object, never linked to the plate's 
 (only vehicles are grouped), so it would show as an unnamed second card on the License
 Plates page.
 """
+import contextlib
 import importlib.util
 import logging
 import os
@@ -24,6 +25,9 @@ import threading
 import time
 
 import numpy as np
+
+from diykey.ai import plate_fusion
+from diykey.ai import plate_memory
 
 log = logging.getLogger("diykey.lpr")
 
@@ -42,6 +46,8 @@ PLATE_MIN_PX = int(os.environ.get("DIYKEY_LPR_MIN_PX") or 60)
 # and the OCR always emits some text; one unreadable character makes the whole read wrong,
 # so the weakest character decides.
 PLATE_OCR_MIN = float(os.environ.get("DIYKEY_LPR_OCR_MIN") or 0.4)
+# With fusion a small plate only counts for less (plate_fusion.weight), so it may still help.
+FUSION_MIN_PX = int(os.environ.get("DIYKEY_LPR_FUSION_MIN_PX") or 24)
 # enrich.py CROP_MARGIN 1.3 grows the box 15% each side (the frame can lag the box).
 CROP_MARGIN = 0.15
 TOP_K = 5
@@ -326,20 +332,70 @@ def lpr_available():
     return _have("fast_alpr") and _have("cv2")
 
 
+def _load_alpr():
+    """fast-alpr, loaded once; call with _lock held."""
+    global _alpr
+    if _alpr is None:
+        from fast_alpr import ALPR
+        # Both on CPU: the CCT OCR graph and the YOLOv9 dynamic NMS output don't work
+        # under Core ML (enrich.py:244-247).
+        _alpr = ALPR(detector_model=DETECTOR_MODEL, **ocr_model_kwargs(),
+                     detector_providers=["CPUExecutionProvider"],
+                     ocr_providers=["CPUExecutionProvider"])
+    return _alpr
+
+
+def fusion_enabled():
+    return os.environ.get("DIYKEY_LPR_FUSION", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fusion_reader(crop):
+    """crop (BGR) -> [(detector confidence, (x1, y1, x2, y2) crop px, slot probabilities,
+    region probabilities or None)]: fast-alpr's plate boxes, read by its OCR model directly so
+    the per-slot probabilities survive (fast-alpr keeps only the top character of each)."""
+    from fast_plate_ocr.inference.plate_recognizer import _load_image_from_source, preprocess_image
+    out = []
+    with _lock:
+        alpr = _load_alpr()
+        rec = alpr.ocr.ocr_model
+        for det in alpr.detector.predict(crop):
+            if det.confidence < PLATE_SCORE_THRESH:
+                continue
+            b = det.bounding_box
+            x1, y1 = max(b.x1, 0), max(b.y1, 0)
+            x2, y2 = min(b.x2, crop.shape[1]), min(b.y2, crop.shape[0])
+            plate = crop[y1:y2, x1:x2]
+            if plate.size == 0:
+                continue
+            if rec.config.image_color_mode == "rgb":
+                plate = plate[..., ::-1]
+            elif rec.config.image_color_mode == "grayscale":
+                import cv2
+                plate = cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY)
+            x = preprocess_image(_load_image_from_source(np.ascontiguousarray(plate), rec.config))
+            fetch = rec._fetch_outputs if rec.has_region_head else [rec.plate_output_name]
+            outs = dict(zip(fetch, rec.model.run(fetch, {"input": x})))
+            probs = np.asarray(outs[rec.plate_output_name]).reshape(
+                rec.config.max_plate_slots, rec.config.vocabulary_size)
+            region = outs.get(rec.region_output_name) if rec.has_region_head else None
+            out.append((float(det.confidence), (int(x1), int(y1), int(x2), int(y2)), probs,
+                        None if region is None else np.asarray(region).reshape(-1)))
+    return out
+
+
+def ocr_meta():
+    """(alphabet, pad character, region names) of the loaded OCR model."""
+    with _lock:
+        cfg = _load_alpr().ocr.ocr_model.config
+    return cfg.alphabet, cfg.pad_char, list(cfg.plate_regions or [])
+
+
 def _alpr_reader(crop):
     """crop (BGR) -> [(text, confidence 0-1, (x1, y1, x2, y2) crop px)]. Lazy-loads fast-alpr
     once; the lock also serialises predict(), which isn't known to be thread-safe."""
-    global _alpr
     out = []
     with _lock:
-        if _alpr is None:
-            from fast_alpr import ALPR
-            # Both on CPU: the CCT OCR graph and the YOLOv9 dynamic NMS output don't work
-            # under Core ML (enrich.py:244-247).
-            _alpr = ALPR(detector_model=DETECTOR_MODEL, **ocr_model_kwargs(),
-                         detector_providers=["CPUExecutionProvider"],
-                         ocr_providers=["CPUExecutionProvider"])
-        results = _alpr.predict(crop)
+        results = _load_alpr().predict(crop)
     for r in results:
         if r.detection.confidence < PLATE_SCORE_THRESH or not r.ocr or not r.ocr.text:
             continue
@@ -415,23 +471,35 @@ def plate_descriptor(snap_id, text, conf, coord):
             "stationary": False, "tag": "", "trackerID": snap_id, "zones": []}
 
 
-def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
+def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None, fusion_reader=None,
+              extra=None, state_dir=None, now_ms=None):
     """(lpr_json, jpegs) for an event's vehicle tracks, or None when no plate was read.
 
     frames: {ts: BGR ndarray}. vehicle_meta: [{ts, roi: {coord: [x, y, w, h] 0..1000,
     objectType, trackerId}}] (M/346308:76-80, 96: roi is a single object). reader: optional
-    callable(crop) -> [(text, confidence, bbox)] replacing fast-alpr (tests).
+    callable(crop) -> [(text, confidence, bbox)] replacing fast-alpr (tests). fusion_reader:
+    optional callable like _fusion_reader with a `meta` attribute (alphabet, pad, regions);
+    given, or with DIYKEY_LPR_FUSION on, each vehicle's frames are fused into one plate.
+    With fusion only: extra, more frames of the vehicles (plate_frames.collect); state_dir, the
+    instance folder for plate_memory (known plates, parked cars); now_ms, the time it records.
     jpegs: always {} (no plate snapshots are sent, see the module docstring).
     """
     global _unavailable_logged
     t0 = time.monotonic()
-    if reader is None:
+    fused = fusion_reader is not None or (reader is None and fusion_enabled())
+    if (fused and fusion_reader is None) or (not fused and reader is None):
         if not lpr_available():
             if not _unavailable_logged:
                 log.warning("fast-alpr/opencv not installed -- licence plates disabled")
                 _unavailable_logged = True
             return None
-        reader = _alpr_reader
+        if fused:
+            fusion_reader = _fusion_reader
+        else:
+            reader = _alpr_reader
+    if fused:
+        return _build_lpr_fused(camera_id, event_id, frames, vehicle_meta, fusion_reader, t0,
+                                extra, state_dir, now_ms)
     pre_s = infer_s = 0.0
     best = {}    # trackerId -> the read with the highest confidence
     cands = {}   # trackerId -> {text: best confidence}
@@ -477,6 +545,11 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
                              "label": roi.get("label") or m.get("label"),
                              "roi_conf": roi.get("confidence"),
                              "attrs": roi.get("attributes") or {}}
+    return _lpr_result(camera_id, event_id, best, cands, pre_s, infer_s, t0)
+
+
+def _lpr_result(camera_id, event_id, best, cands, pre_s, infer_s, t0):
+    """(lpr_json, {}) from each vehicle's chosen read, or None when there is none."""
     if not best:
         return None
 
@@ -495,7 +568,9 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
             # fast-alpr score would read as ~1% there. No Protect code compares it.
             "topKCandidate": [{"name": t, "confidence": round(100 * c, 1)} for t, c in top],
         }
-        va = vehicle_attributes(b["label"], b["frame"][..., ::-1], b["coord"], b["attrs"])
+        frame = b.get("frame")
+        va = vehicle_attributes(b["label"], None if frame is None else frame[..., ::-1],
+                                b["coord"], b["attrs"])
         if va:
             entry.update(va)
         plate_conf = int(round(100 * b["conf"]))
@@ -507,7 +582,7 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
                            else plate_conf}
         # No plate snapshot (see the module docstring): the plate rides on the vehicle object.
         snap_id = tid + PLATE_TRACKER_OFFSET
-        fh, fw = b["frame"].shape[:2]
+        fh, fw = b.get("shape") or b["frame"].shape[:2]
         tracks.append({"timestamp": int(b["ts"]), "descriptors": [plate_descriptor(
             snap_id, b["text"], b["conf"], _norm_box(*b["box_px"], fw, fh))]})
     lpr_json = {
@@ -522,3 +597,117 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None):
         "timeElapsedMs": int(round((time.monotonic() - t0) * 1000)),
     }
     return lpr_json, jpegs
+
+
+def _read_top(reader, crop, tid, origin, base):
+    """The frame's most trusted plate read, as a fusion entry ({w, probs, region, box_px} plus
+    base), or None. origin: the crop's top-left in the frame."""
+    try:
+        reads = reader(crop) or []
+    except Exception:
+        log.exception("plate read failed on tracker %s", tid)
+        return None
+    top = None
+    for det_conf, bbox, probs, region in reads:
+        x1, y1, x2, y2 = (int(v) for v in bbox)
+        if x2 - x1 < FUSION_MIN_PX:
+            continue
+        w = plate_fusion.weight(det_conf, x2 - x1)
+        if top is None or w > top["w"]:
+            ox, oy = origin
+            top = {**base, "w": w, "probs": probs, "region": region,
+                   "box_px": (ox + x1, oy + y1, ox + x2, oy + y2)}
+    return top
+
+
+def _build_lpr_fused(camera_id, event_id, frames, vehicle_meta, reader, t0, extra=None,
+                     state_dir=None, now_ms=None):
+    """build_lpr with each vehicle's frames fused into one plate (plate_fusion), checked
+    against the plates the key has sent before (plate_memory)."""
+    alphabet, pad, regions = getattr(reader, "meta", None) or ocr_meta()
+    pre_s = infer_s = 0.0
+    seen = {}     # trackerId -> [one entry per frame: the frame's most trusted plate]
+    vehicles = {}  # trackerId -> its roi details, and its largest box with a frame
+    for m in vehicle_meta or ():
+        roi = m.get("roi") or {}
+        tid, coord, ts = roi.get("trackerId"), roi.get("coord"), m.get("ts")
+        if tid is None or not coord or ts is None:
+            continue
+        if str(roi.get("objectType") or "vehicle").lower() not in VEHICLE_OBJECT_TYPES:
+            continue
+        v = vehicles.setdefault(int(tid), {"label": roi.get("label") or m.get("label"),
+                                           "roi_conf": roi.get("confidence"),
+                                           "attrs": roi.get("attributes") or {},
+                                           "frame": None, "coord": coord})
+        frame = frames.get(ts)
+        if frame is None:
+            continue
+        if v["frame"] is None or coord[2] * coord[3] > v["coord"][2] * v["coord"][3]:
+            v["frame"], v["coord"] = frame, coord
+        p0 = time.monotonic()
+        crop = _crop(frame, coord, CROP_MARGIN)
+        pre_s += time.monotonic() - p0
+        if crop is None or crop.shape[0] < 16 or crop.shape[1] < 16:
+            continue
+        i0 = time.monotonic()
+        top = _read_top(reader, crop, tid, _crop_origin(frame, coord, CROP_MARGIN),
+                        {"ts": ts, "coord": coord, "frame": frame, "shape": frame.shape[:2]})
+        infer_s += time.monotonic() - i0
+        if top is not None:
+            seen.setdefault(int(tid), []).append(top)
+    for tid, crops in (extra or {}).items():
+        if int(tid) not in vehicles:
+            continue
+        i0 = time.monotonic()
+        for x in crops:
+            top = _read_top(reader, x["crop"], tid, x["origin"],
+                            {"ts": x["ms"], "coord": x["coord"], "frame": None,
+                             "shape": tuple(x["shape"])})
+            if top is not None:
+                seen.setdefault(int(tid), []).append(top)
+        infer_s += time.monotonic() - i0
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    use_known = plate_memory.known_enabled()
+    cooldown = plate_memory.cooldown_ms()
+    memory = (plate_memory.opened(state_dir, now_ms)
+              if seen and state_dir and (use_known or cooldown) else contextlib.nullcontext())
+    best, cands = {}, {}
+    with memory as store:
+        known = plate_memory.known(store) if store is not None and use_known else {}
+        for tid, entries in seen.items():
+            logp, region = plate_fusion.fuse([(e["probs"], e["region"], e["w"]) for e in entries])
+            dec = plate_fusion.decode(logp, alphabet, pad, region, regions)
+            read = dec["text"] if dec else ""
+            alt = plate_memory.match(logp, alphabet, pad, dec, known) if known and dec else None
+            if len(read) < 3 or (dec["min_conf"] < PLATE_OCR_MIN and not alt and read not in known):
+                log.debug("tracker %s: no plate from %d frames (%s)", tid, len(entries), dec)
+                continue
+            if alt:
+                log.info("tracker %s: read %s, reported as known plate %s", tid, read, alt["text"])
+                dec = {**dec, **alt}
+            anchor = max(entries, key=lambda e: e["w"])
+            v = vehicles[tid]
+            if anchor["frame"] is None:  # an extra frame: attributes from Protect's frames
+                anchor = {**anchor, "frame": v["frame"], "coord": v["coord"]}
+            if store is not None and cooldown and (
+                    plate_memory.recent(store, dec["text"], camera_id, anchor["coord"], now_ms,
+                                        cooldown)
+                    or plate_memory.held(dec["text"], camera_id, anchor["coord"], now_ms)):
+                log.info("tracker %s: plate %s already sent from this spot; skipped", tid,
+                         dec["text"])
+                continue
+            best[tid] = {**anchor, "label": v["label"], "roi_conf": v["roi_conf"],
+                         "attrs": v["attrs"], "text": dec["text"], "conf": dec["conf"]}
+            if store is not None:
+                plate_memory.hold(event_id, dec["text"], camera_id, anchor["coord"], now_ms)
+            c = cands.setdefault(tid, {dec["text"]: dec["conf"]})
+            if alt:  # the read itself as the runner-up; a tie keeps the known plate first
+                c[read] = dec["conf"]
+            for e in entries:  # each frame's own reading, as the runner-up names
+                one = plate_fusion.decode(np.log(np.asarray(e["probs"]) + plate_fusion.EPS),
+                                          alphabet, pad)
+                if one and one["text"] != dec["text"]:
+                    c[one["text"]] = max(c.get(one["text"], 0.0), min(one["conf"], dec["conf"]))
+    log.debug("fused plates from %d vehicle(s), %d extra frame(s)", len(seen),
+              sum(len(c) for c in (extra or {}).values()))
+    return _lpr_result(camera_id, event_id, best, cands, pre_s, infer_s, t0)

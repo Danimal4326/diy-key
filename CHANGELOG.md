@@ -54,6 +54,11 @@ to do.
 - `docs/reference/settings.md`, `docs/how-to/orchestrator.md`, `docs/how-to/upgrade-v2.md`, `deploy/linux/diykey.env.example`.
 - `python -m diykey` starts the key, as `diykey/run_all.py` does.
 - `tools/check_imports.py` checks the import rules in `docs/reference/spec.md`.
+- Licence plates read across frames (`DIYKEY_LPR_FUSION=1`, off by default): each vehicle's
+  frames, with extra sharp frames from the clip, are combined into one plate and checked against
+  European plate formats. Plates the key has sent often correct one-character misreads, and a
+  parked car's plate is sent once an hour (`DIYKEY_LPR_FUSION_FRAMES`, `DIYKEY_LPR_KNOWN`,
+  `DIYKEY_LPR_COOLDOWN_MIN`).
 
 ### Removed
 

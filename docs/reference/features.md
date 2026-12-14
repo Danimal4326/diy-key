@@ -116,8 +116,36 @@ Plates are read on vehicle events, and Protect groups vehicles by plate.
 - A plate the reader can't make out (infrared glare, blur) is not sent (`DIYKEY_LPR_OCR_MIN`,
   default 0.4).
 - Protect groups by the best read only, so a misread plate makes a second vehicle. To trade
-  speed for accuracy, choose a different reading model ([models.md](models.md#licence-plates)).
+  speed for accuracy, choose a different reading model ([models.md](models.md#licence-plates)),
+  or turn on reading across frames (below).
 - **Works when:** the car's card in Protect shows its plate number.
+
+### Reading across frames
+
+With `DIYKEY_LPR_FUSION=1` the key reads each vehicle in several frames and combines them into
+one plate, instead of keeping the single best read. A sharp, close frame counts for more than a
+blurred or distant one. You get fewer wrong plates and more plates read, for more CPU time on
+each vehicle event. It is off by default.
+
+- **More frames.** Besides the frames Protect points at, the key reads up to
+  `DIYKEY_LPR_FUSION_FRAMES` (default 6) more frames of each vehicle from the event's video: the
+  sharpest ones while the vehicle is close. Set it to `0` to read only Protect's frames, which is
+  quicker.
+- **Plate formats.** Plates are checked against the formats of European countries, which fixes
+  look-alike characters such as `O` and `0`. A plate that fits no format, such as a personalised
+  plate, is sent as read.
+- **Known plates.** The key remembers the plates it sends. When a read is one character away
+  from a plate it has sent at least three times, and the reader was unsure of that character,
+  the key sends the known plate, so a car that comes every day stays one vehicle in Protect. A
+  read too unsure to send on its own is sent when it matches a known plate. `DIYKEY_LPR_KNOWN=0`
+  turns this off.
+- **Parked cars.** A parked car can start event after event. Its plate is sent once an hour from
+  the same place on the same camera (`DIYKEY_LPR_COOLDOWN_MIN`, in minutes; `0` sends it every
+  time). In the events in between, the car is shown without a plate.
+- The remembered plates are kept in `plate_memory.json` in the key's state folder, on the key
+  only. Delete the file to start again.
+
+All licence plate settings are in [settings.md](settings.md#licence-plates).
 
 ## AI Summary
 
