@@ -8,10 +8,18 @@ path:diykey/ai/cloud/vision.py
 allow:data:image
 path:diykey/tests/test_vlm_describe.py
 allow:data:image
-# Documented example MAC in the setup guides, and macOS's masked-ether example.
+# Documented setup example and macOS's masked-ether example.
 path:diykey/tests/*
 allow:(?i)FC:EC:DA:00:00:01
 allow:02:00:00:00:00:00
+
+# Legacy v1 backlog log lines, published on the MacOS branch: emulated-camera
+# placeholders, local test stubs and the two devices recorded there.
+allow:(?i)aa:bb:cc:33:44:(?:aa|bb|cc)
+allow:02:00:00:00:00:0[13]
+allow:02:a0:c6:ff:20:1f
+allow:80:be:af:92:83:56
+allow:fc:ec:da:00:00:02
 # Upstream Docker container user, not a host home.
 path:deploy/docker/compose.stt.yaml
 allow:/home/ovms
