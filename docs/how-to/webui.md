@@ -6,8 +6,8 @@ edits `diykey.env`, manages models, and applies settings on Linux, macOS and
 Docker. Open it at `http://<host>:8091/` (see [Access](#access)).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/web-console-features-dark.png">
-  <img src="images/web-console-features-light.png" width="860" alt="The Features page: each feature with its switch, model and CPU, GPU or NPU choice">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/web-console-features-dark.png">
+  <img src="../images/web-console-features-light.png" width="860" alt="The Features page: each feature with its switch, model and CPU, GPU or NPU choice">
 </picture>
 
 The page has four screens: **Overview**, **Activity**, **Features** and
@@ -16,6 +16,8 @@ with the **Auto** button in the header (Auto, Light, Dark); this browser keeps
 the choice. The header shows whether the key is adopted, connected and
 reporting, and how many features need a fix. A screen that already shows one of
 these leaves it out of the header, and a phone shows only what's wrong.
+
+<img src="../images/web-console-tour.gif" width="720" alt="A tour of the four screens: Overview, Activity, Features and System">
 
 ## Overview: is it healthy?
 

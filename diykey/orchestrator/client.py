@@ -34,12 +34,12 @@ def env_setting(name, environ=None):
 DEFAULT_TIMEOUT = 10
 MAX_RETRY_AFTER = 900
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
-SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")  # leak-allow: RFC 6598 range constant
 PRIVATE_NETWORKS = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("10.0.0.0/8"),  # leak-allow: RFC 1918 range constant
+    ipaddress.ip_network("172.16.0.0/12"),  # leak-allow: RFC 1918 range constant
+    ipaddress.ip_network("192.168.0.0/16"),  # leak-allow: RFC 1918 range constant
+    ipaddress.ip_network("fc00::/7"),  # leak-allow: RFC 4193 range constant
 )
 
 
@@ -85,7 +85,7 @@ def open_no_redirect(req, timeout=DEFAULT_TIMEOUT, context=None):
 
 def _http_allowed(hostname):
     """Plain HTTP is acceptable only on localhost or a literal loopback,
-    RFC 1918, IPv6 private or 100.64.0.0/10 address. Hostnames, link-local and
+    RFC 1918, IPv6 private or CGNAT address. Hostnames, link-local and
     public addresses need HTTPS or DIYKEY_ORCHESTRATOR_ALLOW_HTTP=1."""
     if not hostname:
         return False

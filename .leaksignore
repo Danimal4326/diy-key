@@ -20,3 +20,13 @@ path:deploy/docker/stt/graph.pbtxt
 allow:/home/ovms
 path:deploy/docker/vlm/graph.pbtxt
 allow:/home/ovms
+
+# Licensed web console assets: the UI serves the fonts, and docs link the screenshots and tour.
+path:diykey/webui/fonts/*.woff2
+path:docs/images/*.png
+path:docs/images/*.gif
+
+# Pre-v2 tree kept in published history only: fixture addresses, CIDR constants and face crops.
+path:aikey-emu/tests/*
+path:diykey/stage5_faceid/models/*.jpg
+path:diykey/stage6_orchestrator/client.py
