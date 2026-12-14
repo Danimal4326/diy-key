@@ -90,3 +90,23 @@ def embed(crop_bgr):
 
 def plates(crop_bgr):
     return _request("/lpr", crop_bgr, "lpr").get("plates") or []
+
+
+def fusion_meta():
+    headers = {}
+    token = _token("lpr")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = request.Request(_url("lpr") + "/lpr/meta", headers=headers, method="GET")
+    try:
+        with urls.urlopen_no_redirect(req, 30.0) as resp:
+            body = json.loads(resp.read())
+    except error.HTTPError as e:
+        raise OSError(e.read().decode("utf-8", "replace") or str(e)) from e
+    if body.get("error"):
+        raise OSError(body["error"])
+    return body
+
+
+def fusion(crop_bgr):
+    return _request("/lpr-fusion", crop_bgr, "lpr").get("plates") or []
