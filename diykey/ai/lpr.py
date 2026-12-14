@@ -323,13 +323,28 @@ def _have(mod):
 
 
 def lpr_available():
-    return _have("fast_alpr") and _have("cv2")
+    from diykey.ai import remote_infer
+    return remote_infer.lpr_enabled() or (_have("fast_alpr") and _have("cv2"))
 
 
 def _alpr_reader(crop):
     """crop (BGR) -> [(text, confidence 0-1, (x1, y1, x2, y2) crop px)]. Lazy-loads fast-alpr
     once; the lock also serialises predict(), which isn't known to be thread-safe."""
     global _alpr
+    from diykey.ai import remote_infer
+    if remote_infer.lpr_healthy():
+        out = []
+        for plate in remote_infer.plates(crop):
+            text = str(plate.get("text") or "").strip()
+            detection = float(plate.get("detection_confidence") or plate.get("confidence") or 0)
+            ocr = float(plate.get("ocr_confidence") or detection)
+            box = plate.get("box") or []
+            if (not text or detection < PLATE_SCORE_THRESH or ocr < PLATE_OCR_MIN
+                    or len(box) != 4):
+                continue
+            out.append((text, min(detection, ocr),
+                        (int(box[0]), int(box[1]), int(box[2]), int(box[3]))))
+        return out
     out = []
     with _lock:
         if _alpr is None:

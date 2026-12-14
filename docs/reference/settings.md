@@ -270,13 +270,19 @@ Parcels left in view of the listed cameras become package detections on their ev
 
 ## Inference
 
-The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other models stay in the key.
+The shared daemon serves the object detector plus optional face and LPR endpoints. RAM++, CLIP, re-ID and the other key-only models stay in the key.
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
 | `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. The orchestrator can't change it. |
 | `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. The orchestrator can't change it. |
 | `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. The orchestrator can't change it. |
+| `DIYKEY_FACE_MODE` | `local` | all | remote sends face crops to the shared /faces endpoint; local keeps YuNet/SFace in the key. The orchestrator can't change it. |
+| `DIYKEY_FACE_MODELD_URL` |  | all | Face endpoint URL; blank uses DIYKEY_MODELD_URL. The orchestrator can't change it. |
+| `DIYKEY_FACE_MODELD_TOKEN` |  | all | Face endpoint token; blank uses DIYKEY_MODELD_TOKEN. The orchestrator can't change it. |
+| `DIYKEY_LPR_MODE` | `local` | all | remote sends plate crops to the shared /lpr endpoint; local keeps fast-alpr in the key. The orchestrator can't change it. |
+| `DIYKEY_LPR_MODELD_URL` |  | all | Plate endpoint URL; blank uses DIYKEY_MODELD_URL. The orchestrator can't change it. |
+| `DIYKEY_LPR_MODELD_TOKEN` |  | all | Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN. The orchestrator can't change it. |
 
 ## Task queue
 

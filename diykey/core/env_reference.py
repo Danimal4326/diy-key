@@ -318,8 +318,20 @@ SECTIONS = [
             local_only=True),
         key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon.",
             local_only=True),
-    ], note="The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other "
-            "models stay in the key."),
+        key("DIYKEY_FACE_MODE", "local", "remote sends face crops to the shared /faces endpoint; "
+            "local keeps YuNet/SFace in the key.", local_only=True),
+        key("DIYKEY_FACE_MODELD_URL", "", "Face endpoint URL; blank uses DIYKEY_MODELD_URL.",
+            local_only=True),
+        key("DIYKEY_FACE_MODELD_TOKEN", "", "Face endpoint token; blank uses DIYKEY_MODELD_TOKEN.",
+            local_only=True),
+        key("DIYKEY_LPR_MODE", "local", "remote sends plate crops to the shared /lpr endpoint; "
+            "local keeps fast-alpr in the key.", local_only=True),
+        key("DIYKEY_LPR_MODELD_URL", "", "Plate endpoint URL; blank uses DIYKEY_MODELD_URL.",
+            local_only=True),
+        key("DIYKEY_LPR_MODELD_TOKEN", "", "Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN.",
+            local_only=True),
+    ], note="The shared daemon serves the object detector plus optional face and LPR endpoints. "
+            "RAM++, CLIP, re-ID and the other key-only models stay in the key."),
     section("Task queue", [
         key("DIYKEY_TASK_WORKERS", "1", "Events worked on at the same time."),
         key("DIYKEY_TASK_QUEUE_MAX", "200", "Tasks queued at most (full = drop)."),

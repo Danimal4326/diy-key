@@ -163,6 +163,20 @@ class BuildLprTest(unittest.TestCase):
         self.assertEqual(len(cm.output), 1)
 
 
+class RemoteLprTest(unittest.TestCase):
+    def test_remote_plate_is_used_when_healthy(self):
+        from diykey.ai import remote_infer
+        plate = {"text": "ABC123", "confidence": 0.9, "detection_confidence": 0.91,
+                 "ocr_confidence": 0.95, "box": [10, 20, 110, 50]}
+        with mock.patch.dict(os.environ, {"DIYKEY_LPR_MODE": "remote",
+                                          "DIYKEY_LPR_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "lpr_healthy", return_value=True), \
+                mock.patch.object(remote_infer, "plates", return_value=[plate]):
+            self.assertTrue(lpr.lpr_available())
+            out = lpr._alpr_reader(np.zeros((64, 128, 3), np.uint8))
+        self.assertEqual(out, [("ABC123", 0.91, (10, 20, 110, 50))])
+
+
 class OcrModelTest(unittest.TestCase):
     def test_reader_passes_both_models(self):
         alpr_cls = mock.Mock(return_value=mock.Mock(predict=mock.Mock(return_value=[])))
