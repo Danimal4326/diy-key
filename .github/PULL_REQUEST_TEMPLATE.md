@@ -18,6 +18,6 @@
 ## Checklist
 
 - [ ] One change, one commit, branched from the current `main`
-- [ ] Tests pass: `venv/bin/python -m unittest discover -s diykey/tests -t .`
+- [ ] Tests pass: `PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .`
 - [ ] Docs and `CHANGELOG.md` updated where users see a change
 - [ ] No vendor material, lab details, secrets or camera footage

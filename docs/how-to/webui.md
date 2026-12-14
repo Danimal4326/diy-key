@@ -17,7 +17,7 @@ the choice. The header shows whether the key is adopted, connected and
 reporting, and how many features need a fix. A screen that already shows one of
 these leaves it out of the header, and a phone shows only what's wrong.
 
-<img src="../images/web-console-tour.gif" width="720" alt="A tour of the four screens: Overview, Activity, Features and System">
+<img src="../images/web-console-tour.gif" width="720" alt="A tour of the console: Overview, Features and Activity">
 
 ## Overview: is it healthy?
 

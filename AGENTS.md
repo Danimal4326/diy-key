@@ -31,7 +31,7 @@ Interoperability only: no vendor code or binaries in the repo, no console modifi
 - Loggers are `diykey.<part>` (`diykey.ucp4`, `diykey.webui`, `diykey.pg`, ...).
 - A new setting goes in `diykey/core/env_reference.py` (and `env_schema.py` when the web console
   edits it); then run `python3 tools/gen_env_examples.py`. A test fails until both are done.
-- Tests: `venv/bin/python -m unittest discover -s diykey/tests -t .` from the repo root, or
+- Tests: `PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .` from the repo root, or
   `docker build -f deploy/docker/Dockerfile --target test .`. New pure logic gets tests.
 - Restart a running instance after code changes: macOS `touch ~/.diy-key/<instance>/restart`,
   Linux `systemctl restart diy-key-instance-<name>`, Docker `docker compose up -d --build` in

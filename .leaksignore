@@ -8,9 +8,10 @@ path:diykey/ai/cloud/vision.py
 allow:data:image
 path:diykey/tests/test_vlm_describe.py
 allow:data:image
-# Synthetic MAC fixtures in unit tests; not device identities.
+# Documented example MAC in the setup guides, and macOS's masked-ether example.
 path:diykey/tests/*
-allow:([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}
+allow:(?i)FC:EC:DA:00:00:01
+allow:02:00:00:00:00:00
 # Upstream Docker container user, not a host home.
 path:deploy/docker/compose.stt.yaml
 allow:/home/ovms

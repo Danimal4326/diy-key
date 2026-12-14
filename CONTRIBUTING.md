@@ -51,7 +51,7 @@ wire protocol and never ships or modifies Ubiquiti code.
   push and pull request; run the Docker target too when dependencies or the image change:
 
   ```bash
-  venv/bin/python -m unittest discover -s diykey/tests -t .
+  PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .
   docker build -f deploy/docker/Dockerfile --target test .   # the same tests on the image's dependencies
   ```
 
