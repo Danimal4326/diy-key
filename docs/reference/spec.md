@@ -392,7 +392,7 @@ trims search rows when it reaches 80 % of `DIYKEY_PSQL_BUDGET_GB`.
 
 ```bash
 python3 -m venv venv && venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"     # add clip, clip-openvino, vlm, openvino
-venv/bin/python -m unittest discover -s diykey/tests -t .    # from the repository root
+PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .    # from the repository root
 docker build -f deploy/docker/Dockerfile --target test .     # the same tests on the image's dependencies
 ```
 

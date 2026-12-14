@@ -114,7 +114,7 @@ Instance folders (`~/.diy-key/<instance>/`) don't move.
 
 - Code imports the package: `from diykey.ai import clip_embed`. The module map is in
   [spec.md](../reference/spec.md).
-- Tests: `python -m unittest discover -s diykey/tests -t .` from the repository root, or
+- Tests: `PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .` from the repository root, or
   `docker build -f deploy/docker/Dockerfile --target test .`.
 - Parts run as modules: `python -m diykey.webui.server`, `python -m diykey.protocol.ucp4.client`.
   `diykey/run_all.py` still runs by path and starts them that way. It no longer starts a gRPC

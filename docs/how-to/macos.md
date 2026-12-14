@@ -81,7 +81,7 @@ python3.13 -m venv venv
 venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 # Add the extras you use, e.g. ".[lpr,clip]": clip (Find Anything, torch), clip-openvino,
 # vlm (DIYKEY_VLM=transformers), openvino.
-venv/bin/python -m unittest discover -s diykey/tests -t .   # tests that need a model skip if it isn't installed
+PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .   # tests that need a model skip if it isn't installed
 ```
 
 The service scripts run `venv/bin/python` from the repository root, so keep the venv there. The

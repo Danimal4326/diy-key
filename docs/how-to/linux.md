@@ -307,5 +307,5 @@ the first `recognizeKeyFrames` task followed by `event …: <description>` and
 No hardware needed; from the repository root:
 
 ```bash
-~/diykey-venv/bin/python -m unittest discover -s diykey/tests -t .
+PYTHONDONTWRITEBYTECODE=1 ~/diykey-venv/bin/python -m unittest discover -s diykey/tests -t .
 ```
