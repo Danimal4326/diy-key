@@ -25,7 +25,7 @@ What it is not:
 
 Works with UniFi Protect **7.4.114**. Protect 7.3 is not supported: 7.4 removed Second Stage
 Verification and reads the speech-to-text flag as `supportStt` instead of `supportTts`, and the
-key implements only what 7.4 asks for. The last code for 7.3 is on the `v1` branch.
+key implements only what 7.4 asks for. The last code for 7.3 is on the `v1-pre-refactor` branch.
 
 ## 2. Layout
 
@@ -122,7 +122,7 @@ At start it:
 |---|---|---|---|
 | Discovery | `diykey.protocol.discovery` | yes | UBNT discovery responder, UDP/10001 |
 | Adoption API | `diykey.protocol.adopt_http` | yes | HTTPS :8080 |
-| Key core | `diykey.protocol.ucp4.client` | yes | ucp4 to the console, the nl-search socket, the task queue, the models; also runs the rerank server on `127.0.0.1:8123` in a thread |
+| Key core | `diykey.protocol.ucp4.client` | yes | ucp4 to the console, the nl-search socket, the task queue, the models; also runs the rerank server on `127.0.0.1:8123` in a thread, and serves the loaded detector on the local modeld socket when `DIYKEY_MODELD_SOCKET` is set |
 | Orchestrator reporter | `diykey.orchestrator.reporter` | no | Off with `DIYKEY_ORCHESTRATOR=0`; idles until configured |
 | Web console | `diykey.webui.server` | no | `127.0.0.1:8091` by default (`DIYKEY_WEBUI_BIND`, `DIYKEY_WEBUI_PORT`); off with `DIYKEY_WEBUI=0` |
 
@@ -161,15 +161,17 @@ console when a saved setting takes effect and what a restart runs.
 
 Per runtime:
 
-- **Docker** (`deploy/docker/`). `compose.yaml` runs four services: `net` holds the key's own
-  LAN address and MAC on a macvlan network; `diykey` and `postgres` join its network namespace;
-  `converter` starts only with `--profile convert`. Overlays add the Intel GPU
+- **Docker** (`deploy/docker/`). `compose.yaml` runs three services: `net` holds the key's own
+  LAN address and MAC on a macvlan network; `diykey` and `postgres` join its network namespace.
+  `net` also joins `diy-inference`, where `compose.inference.yaml`'s detector service answers;
+  `compose.all.yaml` includes both files. The inference container also runs the model converter
+  the web console queues. Overlays add the Intel GPU
   (`compose.igpu.yaml`), the NPU (`compose.npu.yaml`), AI Summary (`compose.vlm.yaml`), speech to
   text (`compose.stt.yaml`) and Deep Analysis search (`compose.session-search.yaml`); the model
   servers' graphs are in `deploy/docker/vlm/`, `deploy/docker/stt/` and
   `deploy/docker/stt-cpu/`. Local files that stay out of git live next to the compose files:
   `.env`, `diykey.env`, `pg_superuser.secret`, `models/`, `models-lib/`, `pg-ssl/`. The container
-  never gets the Docker socket, so the key cannot recreate itself or start the converter.
+  never gets the Docker socket, so the key cannot recreate itself.
 - **Linux systemd** (`diykey/targets/systemd.py`). One unit per instance,
   `diy-key-instance-<name>.service`, on its own macvlan sub-interface with its own MAC and DHCP
   lease or static address. Commands: `create`, `destroy`, `refresh`, `list`. The MAC, device ID
@@ -247,7 +249,7 @@ changing them needs no restart.
 
 ## 6. The protocol at a glance
 
-Facts below come from Protect's code and live captures; `CLAUDE.md` has the details and sources.
+Facts below come from Protect's code and live captures; `AGENTS.md` has the details and sources.
 
 ### Ports
 
@@ -389,8 +391,8 @@ trims search rows when it reaches 80 % of `DIYKEY_PSQL_BUDGET_GB`.
 ### Install and test
 
 ```bash
-python3 -m venv venv && venv/bin/pip install -e ".[lpr]"     # add clip, clip-openvino, vlm, openvino
-venv/bin/python -m unittest discover -s diykey/tests -t .    # from the repository root
+python3 -m venv venv && venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"     # add clip, clip-openvino, vlm, openvino
+PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .    # from the repository root
 docker build -f deploy/docker/Dockerfile --target test .     # the same tests on the image's dependencies
 ```
 
@@ -410,7 +412,7 @@ settings, secrets and model files. Stages:
 |---|---|
 | `export-tools` | torch (CPU) and the export requirements, plus a separate venv for the CLIP exporter |
 | `models` | Runs the exporters: YOLOv9 detector and OSNet re-ID always; RAM++, CLIP, GFPGAN and OWLv2 when `WITH_RAM_PLUS`, `WITH_CLIP` (default on), `WITH_FACE_ENHANCE`, `WITH_PACKAGE` are 1 |
-| `converter` | `export-tools` plus `tools/model_export/run_job.py` and the two package modules it needs; started with `docker compose --profile convert up -d converter` |
+| `converter` | `export-tools` plus `tools/model_export/run_job.py` and the two package modules it needs; the inference image copies its RKNN venv |
 | `base-cpu`, `base-openvino`, `deps` | Python slim with ffmpeg, psql and openssl; the requirements from `pyproject.toml` via `tools/requirements.py`; plate models checked against `diykey/lpr-models.sha256`; YuNet and SFace face models with pinned sha256; with `ACCEL=openvino`, Intel's GPU and NPU runtime |
 | `test` | `deps` plus `diykey/`, `tools/`, `deploy/` and `pyproject.toml`; runs the unit tests, including the checks that read `tools/` and `deploy/`. Not built by default |
 | runtime (last) | `deps`, the package without `tests/` at `/opt/diy-key/diykey`, the exported models in `models/`, `image.env` (the image's own `DIYKEY_*` values, which a cleared setting returns to), `VOLUME /state`, `CMD python run_all.py --state-dir /state` |
@@ -430,7 +432,7 @@ Ubiquiti's file, mounted by the user under `/models`.
   to stop; protocol in `diykey/library/converter.py`). The converter takes the oldest queued job, runs
   its exporter under `nice -n 15` with at most 8 threads, and installs the result into the model
   library with a `model.json`. It heartbeats `converter.json` so the console can say when none is
-  running. In Docker it is the `converter` service; elsewhere, run it from the export venv.
+  running. In Docker the inference container starts it; elsewhere, run it from the export venv.
 - **Fetch scripts** (`tools/fetch/`). `fetch-vlm.sh`, `fetch-stt.sh` and
   `fetch-session-search.sh` download already-published models for the Docker overlays at pinned
   revisions and check each file against the lists in `tools/fetch/vlm/`, `tools/fetch/stt/` and

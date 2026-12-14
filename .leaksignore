@@ -8,9 +8,18 @@ path:diykey/ai/cloud/vision.py
 allow:data:image
 path:diykey/tests/test_vlm_describe.py
 allow:data:image
-# Synthetic MAC fixtures in unit tests; not device identities.
+# Documented setup example and macOS's masked-ether example.
 path:diykey/tests/*
-allow:([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}
+allow:(?i)FC:EC:DA:00:00:01
+allow:02:00:00:00:00:00
+
+# Legacy v1 backlog log lines, published on the MacOS branch: emulated-camera
+# placeholders, local test stubs and the two devices recorded there.
+allow:(?i)aa:bb:cc:33:44:(?:aa|bb|cc)
+allow:02:00:00:00:00:0[13]
+allow:02:a0:c6:ff:20:1f
+allow:80:be:af:92:83:56
+allow:fc:ec:da:00:00:02
 # Upstream Docker container user, not a host home.
 path:deploy/docker/compose.stt.yaml
 allow:/home/ovms
@@ -20,3 +29,21 @@ path:deploy/docker/stt/graph.pbtxt
 allow:/home/ovms
 path:deploy/docker/vlm/graph.pbtxt
 allow:/home/ovms
+
+# This file quotes range literals in its own rules; it holds no addresses.
+path:.leaksignore
+
+# Licensed web console assets: the UI serves the fonts, and docs link the screenshots and tour.
+path:diykey/webui/fonts/*.woff2
+path:docs/images/*.png
+path:docs/images/*.gif
+
+# Pre-v2 tree kept in published history only: fixture addresses, CIDR constants and face crops.
+path:aikey-emu/tests/*
+path:diykey/stage5_faceid/models/*.jpg
+path:diykey/stage6_orchestrator/client.py
+
+# RFC range constants in the orchestrator client, including copies before the inline
+# leak-allow comments were added. A literal host address still fails the scan.
+allow:ipaddress\.ip_network\("(?:100\.64\.0\.0/10|10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|fc00::/7)"\)
+allow:100\.64\.0\.0/10 address

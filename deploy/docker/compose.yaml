@@ -8,8 +8,9 @@
 #             namespace; it never restarts, so they survive each other's restarts.
 #   diykey    run_all.py: discovery UDP/10001, adopt HTTPS :8080, ucp4 to the console :7442,
 #             nl-search :7443, callbacks :7444.
-#   converter only with --profile convert: runs the model conversions the web console queues
-#             (tools/model_export/run_job.py), on 8 CPUs at most, off the key's LAN address.
+#   inference is the optional shared detector (compose.inference.yaml). This file only joins
+#             its diy-inference network, so it starts with or without it, and finds it there
+#             at any time. compose.all.yaml starts both.
 #   postgres  Protect connects to :5432 on the same IP (SSL, no certificate check) as
 #             "unifi-protect" and migrates its AI-result schema there. Only
 #             the console may connect over TCP, and only with SSL (pg-entrypoint.sh). It shares
@@ -31,10 +32,16 @@ services:
     restart: unless-stopped
     init: true
     command: ["tail", "-f", "/dev/null"]
-    mac_address: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+    # Two networks, so say which is which (Docker Engine 28.1+): the LAN side carries the
+    # key's MAC, is eth0 (the image's DIYKEY_IFACE) and holds the default route.
     networks:
       lan:
         ipv4_address: ${DIYKEY_IP:?set DIYKEY_IP in .env}
+        mac_address: ${DIYKEY_MAC:?set DIYKEY_MAC in .env}
+        interface_name: eth0
+        gw_priority: 1
+      diy-inference:
+        interface_name: eth1
 
   diykey:
     build:
@@ -49,7 +56,9 @@ services:
     # Reboot and firmware update restart this container; a namespace of its own would leave
     # postgres on a dead one.
     network_mode: "service:net"
-    depends_on: [net]
+    depends_on:
+      net:
+        condition: service_started
     restart: unless-stopped
     init: true
     env_file: diykey.env
@@ -60,8 +69,13 @@ services:
       DIYKEY_CONSOLE_HOST: ${DIYKEY_CONSOLE_HOST:?set DIYKEY_CONSOLE_HOST in .env}
       # The web console writes this file; the key reads it each time it starts.
       DIYKEY_ENV_FILE: /config/diykey.env
-      # Shared with the converter: the web UI queues jobs here.
+      # Shared with the inference container's converter: the web UI queues jobs here.
       DIYKEY_CONVERT_JOBS: /convert-jobs
+      # Inference sharing: auto discovers the separate inference Compose project; remote
+      # uses the URL; local starts one inside this key; off disables sharing.
+      DIYKEY_MODELD_MODE: ${DIYKEY_MODELD_MODE:-auto}
+      DIYKEY_MODELD_URL: ${DIYKEY_MODELD_URL:-http://inference:8090}
+      DIYKEY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
     volumes:
       - state:/state
       - pgsock:/var/run/postgresql
@@ -70,29 +84,6 @@ services:
       # Imported and converted models (DIYKEY_MODEL_LIBRARY defaults to /models-lib).
       - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
       - convert-jobs:/convert-jobs
-
-  # Started by hand when the web UI has a conversion to run (docs/reference/models.md):
-  #   docker compose --profile convert up -d converter
-  # The key cannot start it: it never gets the Docker socket. It has no ports and no LAN
-  # address, only a network of its own for the pinned downloads, and none of the key's state.
-  converter:
-    profiles: [convert]
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
-      target: converter
-      args:
-        # As for the key, so the torch layers come from the same build cache.
-        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
-    image: diy-key-converter:local
-    init: true
-    # A host with fewer cores must set this lower: Docker refuses more CPUs than the host has.
-    cpus: ${DIYKEY_CONVERT_CPUS:-8}
-    networks: [convert]
-    volumes:
-      - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
-      - convert-jobs:/convert-jobs
-    security_opt: [no-new-privileges:true]
 
   postgres:
     image: pgvector/pgvector:0.8.0-pg17
@@ -120,7 +111,6 @@ secrets:
 # macvlan on the host NIC. To reuse a macvlan network you already have, replace this with
 #   lan: {external: true, name: <your network>}
 networks:
-  convert: {}
   lan:
     driver: macvlan
     driver_opts:
@@ -129,9 +119,14 @@ networks:
       config:
         - subnet: ${DIYKEY_SUBNET:?set DIYKEY_SUBNET in .env}
           gateway: ${DIYKEY_GATEWAY:?set DIYKEY_GATEWAY in .env}
+  # Shared by name with compose.inference.yaml and diy-port; whichever starts first makes it.
+  # Compose then warns that the others did not create it, which is expected.
+  diy-inference:
+    name: diy-inference
 
 volumes:
   state:
   pgdata:
   pgsock:
   convert-jobs:
+    name: diy-key_convert-jobs

@@ -6,8 +6,8 @@ edits `diykey.env`, manages models, and applies settings on Linux, macOS and
 Docker. Open it at `http://<host>:8091/` (see [Access](#access)).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/web-console-features-dark.png">
-  <img src="images/web-console-features-light.png" width="860" alt="The Features page: each feature with its switch, model and CPU, GPU or NPU choice">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/web-console-features-dark.png">
+  <img src="../images/web-console-features-light.png" width="860" alt="The Features page: each feature with its switch, model and CPU, GPU or NPU choice">
 </picture>
 
 The page has four screens: **Overview**, **Activity**, **Features** and
@@ -16,6 +16,8 @@ with the **Auto** button in the header (Auto, Light, Dark); this browser keeps
 the choice. The header shows whether the key is adopted, connected and
 reporting, and how many features need a fix. A screen that already shows one of
 these leaves it out of the header, and a phone shows only what's wrong.
+
+<img src="../images/web-console-tour.gif" width="720" alt="A tour of the console: Overview, Features and Activity">
 
 ## Overview: is it healthy?
 
@@ -69,9 +71,9 @@ Everything about models is in each row's model list:
   `ram_tags.csv` from your own console. It opens the file and checks that it fits
   before adding it; a file that doesn't fit isn't kept, and the row says why.
 - **Download**: an entry marked Download is fetched and converted by the
-  converter container, which can take minutes. The row shows the progress. Where
-  a licence needs your agreement, the entry says so, and picking it accepts it.
-  Without a running converter the row shows the command that starts it.
+  converter, which can take minutes. The row shows the progress.
+  Where a licence needs your agreement, the entry says so, and picking it accepts
+  it. Without a running converter the row shows how to start it.
 - **Delete** removes a model nothing uses. You have six seconds to undo it.
   **Models nothing uses**, below the features, lists them all.
 - **Use a path on the key** takes any other file. The key checks it when it next

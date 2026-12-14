@@ -9,7 +9,7 @@ full: [CHANGELOG.md](../../CHANGELOG.md).
 
 **Update the console to Protect 7.4 first.** Version 2.0 no longer answers Protect 7.3's Second
 Stage Verification and no longer sends the flags 7.3 reads, so on 7.3 those features stop. For a
-7.3 console, stay on the `v1` branch.
+7.3 console, stay on the `v1-pre-refactor` branch.
 
 `DIYKEY_VERIFY_OVERRIDE` is no longer read; remove it from `diykey.env` when convenient.
 
@@ -19,7 +19,7 @@ Stage Verification and no longer sends the flags 7.3 reads, so on 7.3 those feat
    In your virtual environment, from the repository root:
 
    ```bash
-   venv/bin/pip install -e ".[lpr]"        # add clip, clip-openvino, vlm, openvino as you use them
+   venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"        # add clip, clip-openvino, vlm, openvino as you use them
    ```
 
 2. **Orchestrator settings** are called `DIYKEY_ORCHESTRATOR_*` instead of `DIY_ORCHESTRATOR_*`.
@@ -50,6 +50,22 @@ The database and the key's state are Docker volumes, which compose finds by the 
 `diy-key` whatever folder it runs from, so adoption and search results carry over. A missing
 `.env` stops compose with an error; a missing `models/` doesn't, so check the models folder moved
 before you start. Model downloads moved to `tools/fetch/` and still fill `deploy/docker/models/`.
+
+## Already on an earlier 2.0 build
+
+The repository layout is unchanged, so an existing 2.0 install keeps its state and adoption.
+
+- **Linux and macOS:** update the checkout, run `venv/bin/pip install -c deploy/constraints.txt -e .`,
+  then `instance_manager refresh <name>` for each instance. The unit keeps its interpreter and
+  identity; the new `inference.env` is optional.
+- **Docker:** the model converter moved into the inference container. A key-only
+  `compose.yaml` still runs the key, but queued conversions wait. Set
+  `COMPOSE_FILE=compose.all.yaml` in `.env` and run `docker compose up -d --build`, or start
+  `compose.inference.yaml` as a separate project. The existing `diy-key_convert-jobs` volume and
+  `models-lib` folder are reused. Do not remove the key's state or database volumes.
+- **Protect 7.3:** stay on the `v1-pre-refactor` branch. The 7.4 line is not compatible with 7.3.
+
+No re-adoption is needed when updating within 2.0.
 
 ## Linux with systemd
 
@@ -98,7 +114,7 @@ Instance folders (`~/.diy-key/<instance>/`) don't move.
 
 - Code imports the package: `from diykey.ai import clip_embed`. The module map is in
   [spec.md](../reference/spec.md).
-- Tests: `python -m unittest discover -s diykey/tests -t .` from the repository root, or
+- Tests: `PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .` from the repository root, or
   `docker build -f deploy/docker/Dockerfile --target test .`.
 - Parts run as modules: `python -m diykey.webui.server`, `python -m diykey.protocol.ucp4.client`.
   `diykey/run_all.py` still runs by path and starts them that way. It no longer starts a gRPC

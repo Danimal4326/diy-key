@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The versions the unit tests last ran with, so Docker, Linux and macOS install the same ones.
+# pyproject.toml still says what is needed; this only picks the version:
+#   pip install -c deploy/constraints.txt -e ".[lpr]"
+# Each one must have wheels for Python 3.11 to 3.14 on x86-64 and arm64 Linux, and for
+# Python 3.11 to 3.13 on macOS 13. Python 3.14 needs macOS 14 or newer.
+# To move one: change it here, then run the tests.
+websockets==17.3
+requests==2.34.2
+urllib3==2.8.0
+numpy==2.4.6
+opencv-python-headless==5.0.0.93
+# A range: macOS 13 has no wheel after 1.23.2, and no Python 3.14 wheel at all.
+onnxruntime>=1.23.2,<=1.32.0
+tokenizers==0.23.3
+cryptography==50.0.2

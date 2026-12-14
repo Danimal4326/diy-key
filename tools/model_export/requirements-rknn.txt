@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# RKNN conversion in its own venv. Toolkit2 2.3.2 requires torch <= 2.2, while
+# the exporters pin torch 2.15, so the converter keeps the two venvs apart.
+torch==2.2.0
+rknn-toolkit2==2.3.2
+numpy==1.26.4
+onnx==1.16.1
+onnxoptimizer==0.3.8
+onnxruntime>=1.16
+opencv-python>=4.5.5.64
+Pillow>=10.0.1
+protobuf==3.20.3
+psutil>=5.9.0
+ruamel.yaml>=0.17.21
+scipy>=1.9.3
+tqdm>=4.64.1
+fast-histogram>=0.11
+setuptools<81

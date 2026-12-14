@@ -26,6 +26,48 @@ Each model's device setting (`DIYKEY_ACCEL`, `DIYKEY_OPENVINO_DEVICE`, `DIYKEY_C
 `DIYKEY_RERANK_DEVICE`) is described in [settings.md](settings.md), and for Docker in
 [docker.md](../how-to/docker.md#models-in-the-image).
 
+The NPU choice is Intel OpenVINO for the model features (object tags, re-ID, package
+detection, CLIP and the text models). Faces also has a Rockchip NPU path: put
+`RetinaFace_mobile320.rknn` in the face model folder and set `DIYKEY_FACE_DEVICE=npu`.
+RetinaFace then detects on the RK3588 NPU while SFace keeps producing the 128-d embedding
+Protect's face library uses. The v1 w600k 512-d embedder is not used because Protect's
+library is SFace space. Without `rknnlite` or the RKNN model, the NPU choice stays disabled
+with that reason.
+
+The object-tag detector can also run on an RK3588: set `DIYKEY_RAM_DEVICE=rknn`, and the key
+loads the `.rknn` file beside `DIYKEY_RAM_MODEL`, with its `.rknn.json` and `.rknn.check.npz`.
+At load it runs the reference image in the `.npz`; a model that misses what the ONNX model
+found there is refused, and the detector stays on the CPU. Person re-ID has no Rockchip path:
+
+### Shared detector for diy-port
+
+The key runs with `DIYKEY_MODELD_MODE=auto` by default: it checks for an existing HTTP or Unix
+daemon before loading its own. `local` starts one here, `remote` uses `DIYKEY_MODELD_URL` and
+`DIYKEY_MODELD_TOKEN`, and `off` disables sharing. On bare metal, `run_all.py` sets
+`DIYKEY_MODELD_SOCKET=/run/diy-modeld.sock` for `auto` and `local`. In diy-port, the `shared`
+backend discovers a local daemon; `remote` uses `AIPORT_MODELD_URL` and
+`AIPORT_MODELD_TOKEN` only.
+
+For separate containers, mount the same directory that holds the socket; the default `/run` is
+per container.
+
+In Docker, the same image runs `python -m diykey.ai.modeld_http` as the `inference` service.
+Clients use `DIYKEY_MODELD_URL` (key) or `AIPORT_MODELD_URL` (port) instead of a socket. The key
+compose sets `http://inference:8090` by default; the port host stack uses
+`http://127.0.0.1:8090`, and the bridge/macOS stacks use `host.docker.internal:8090`. Set
+`DIYKEY_MODELD_TOKEN`/`AIPORT_MODELD_TOKEN` when the endpoint requires a token (the standalone
+service also accepts `DIY_INFERENCE_TOKEN_FILE`). A standalone `diy-inference` service on the
+same host adds `diy-inference:8090`; its `docs/reference/install-contract.md` covers the shared
+deployment when that repository is published.
+OSNet did not convert to a usable model with Toolkit2 2.3.2.
+
+The GPU choice is Intel-only; a Mali or other non-Intel render node is reported as a
+graphics device but not as an OpenVINO GPU.
+
+If a saved GPU/NPU choice is unavailable on the current host, the console shows CPU and the
+model loaders fall back to it. Choose CPU and apply to clear the stale saved value; the face
+path does the same when `rknnlite` or the RKNN model is missing.
+
 Some choices are fixed by Protect, not by diy-key: Find Anything stores 768-d CLIP vectors, so
 it needs a ViT-L/14 CLIP; re-ID vectors are 512-d (OSNet); Deep Analysis search asks for
 multilingual-e5-small by name and stores its 384-d vectors.
@@ -35,15 +77,16 @@ multilingual-e5-small by name and stores its 384-d vectors.
 The web console's model library can run the exporters above for you: **Import or convert…**,
 **Convert**, pick the exporter, **Start conversion**. YOLOv9 (GPL-3.0) and GFPGAN (third-party
 notices, non-commercial weights) ask you to tick their licence note first. The job card shows
-the step (download, verify, export, check, install), the last log lines, and Cancel. The result
-goes into the model library as a folder with a `model.json` (kind, files, sha256, source
-`convert:<exporter>`, licence, pinned source), and the feature's model drop-down lists it.
+the step (download, verify, export, rknn when enabled, check, install), the last log lines, and
+Cancel. The result goes into the model library as a folder with a `model.json` (kind, files,
+sha256, source `convert:<exporter>`, licence, pinned source), and the feature's model drop-down
+lists it.
 
-The exporters need torch, which the key's image does not have, so a separate **converter** runs
-them. The key never starts it: start it yourself when a job says it is waiting for one. It takes
-one job at a time, runs the exporter under `nice -n 15` with at most 8 threads, and downloads
-only the pinned sources, each checked against its sha256. It needs internet access while it
-downloads.
+The exporters need torch, which the key's runtime does not need for inference, so the key runs
+them in a separate converter process. In Docker that process is a child of the inference
+container; a checkout runs it from the export venv. It takes one job at a time, runs the
+exporter under `nice -n 15` with at most 8 threads, and downloads only the pinned sources,
+each checked against its sha256. It needs internet access while it downloads.
 
 | Exporter | Output | Download | Memory |
 |---|---|---|---|
@@ -54,21 +97,25 @@ downloads.
 | `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
 | `export_ram_plus.py` | 1.85 GB | about 3 GB | several GB |
 
-**Docker.** The converter is the `converter` service, under the compose profile `convert`, built
-from the Dockerfile's `converter` target (the stage that builds the image's models). It shares
-two folders with the key: the jobs volume (`/convert-jobs`) and the model library
-(`DIYKEY_MODEL_LIBRARY_DIR`, default `deploy/docker/models-lib`, mounted at `/models-lib`). It has no
-ports, no Docker socket, none of the key's state, and its own network instead of the key's LAN
-address. From `deploy/docker/`:
+**Docker.** The inference container runs the converter as a child. It has no LAN address,
+none of the key's state and no Docker socket, and shares the jobs volume (`/convert-jobs`,
+host volume `diy-key_convert-jobs`) and the model library (`DIYKEY_MODEL_LIBRARY_DIR`, default
+`deploy/docker/models-lib`, mounted at `/models-lib`). From `deploy/docker/`:
 
 ```bash
-docker compose --profile convert up -d converter    # start; it waits for jobs
-docker compose logs -f converter
-docker compose --profile convert stop converter      # when you are done
+docker compose -f compose.all.yaml up -d
+docker compose logs -f inference
 ```
 
-It uses at most 8 CPUs; on a host with fewer, set `DIYKEY_CONVERT_CPUS` in `.env` (Docker refuses
-more CPUs than the host has). Stopping it during a job marks the job failed; Retry runs it again.
+Stopping the inference container during a job marks the job failed; Retry runs it again.
+Conversion needs the inference container on the same host: a remote daemon does not share the
+key's jobs volume, and the key-only stack has no converter.
+
+For RKNN conversion, keep `DIYKEY_WITH_RKNN=1` (the default) and set
+`DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter
+can run on the board. After exporting a COCO detector the job also builds an int8
+`.rknn`, calibrated on 20 COCO images it downloads from Rockchip's model zoo. If that step
+fails, the job says so in its log and installs the ONNX model alone.
 
 **macOS and Linux.** Run the converter from a checkout, in the export venv from
 [tools/model_export/README.md](../../tools/model_export/README.md#setup), with the console's
@@ -93,6 +140,24 @@ sudo ~/model-export-venv/bin/python tools/model_export/run_job.py \
 `--clip-python` is only needed for CLIP, which exports from its own venv. Ctrl-C stops it. The
 downloads stay in `<jobs>/.work/` after a failed job, so a retry does not fetch them again; a
 job that succeeds or is cancelled removes them.
+
+A checkout can start and stop the converter with the key. Set `DIYKEY_CONVERT_PYTHON` to the
+converter venv's Python and add `DIYKEY_RKNN_TARGET=rk3588` plus
+`DIYKEY_RKNN_PYTHON` for the second venv when converting for Rockchip; `run_all.py` starts
+`tools/model_export/run_job.py` as a supervised child. Install the RKNN packages in that second
+venv with:
+
+```bash
+python3.11 -m venv ~/rknn-convert-venv
+. ~/rknn-convert-venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.2.0
+pip install -r tools/model_export/requirements-rknn.txt
+```
+
+Toolkit2 needs torch 2.2 or older, while the exporters pin 2.15, so the venvs stay separate.
+Without `DIYKEY_CONVERT_PYTHON`, start the converter manually as above. LPR still uses
+fast-alpr's CPU providers; its plate detector and OCR models are not part of the automatic RKNN
+step yet.
 
 ## Licence plates
 

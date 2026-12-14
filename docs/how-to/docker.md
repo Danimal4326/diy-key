@@ -26,8 +26,9 @@ DIYKEY_SUBNET=192.0.2.0/24                # that LAN
 DIYKEY_GATEWAY=192.0.2.1                  # its router
 DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the DHCP pool
 DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
-DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_MAC=FC:EC:DA:00:00:01              # unique on the LAN, with colons; keep it once adopted
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+COMPOSE_FILE=compose.all.yaml             # the key and the detector service
 ```
 
 Start it, then click **Adopt** on the `AI Key` device in Protect:
@@ -71,6 +72,9 @@ deploy/docker/
 ├── Dockerfile               # model export stage, then python:3.11-slim-bookworm + diykey/ + models; --target test runs the tests
 ├── Dockerfile.dockerignore  # only diykey/, pyproject.toml and tools/ (model export, requirements) go into the build
 ├── compose.yaml             # diykey + pgvector/pgvector:0.8.0-pg17 (build context: the repository root)
+├── compose.inference.yaml   # the shared detector service on its own
+├── compose.all.yaml         # compose.yaml and compose.inference.yaml as one project
+├── compose.inference.igpu.yaml  # optional: the detector service on the Intel GPU
 ├── compose.igpu.yaml        # optional: detector, RAM++ and CLIP on the Intel GPU
 ├── compose.npu.yaml         # optional: some models on an Intel NPU
 ├── pg-entrypoint.sh         # PostgreSQL: SSL certificate and pg_hba.conf, then the image's entrypoint
@@ -111,6 +115,57 @@ The key's address and MAC belong to a small `net` container that only holds the 
 namespace. `diykey` and PostgreSQL both join it (`network_mode: service:net`), so `:5432` is on the
 key's address like on the real device. `diykey` restarts itself on a reboot or firmware update
 from Protect; with the namespace held elsewhere, PostgreSQL stays reachable through that.
+
+## Inference service
+
+One detector service can serve every key and diy-port container on the host, so the detector is
+loaded once. The same container runs the model converter child; the key writes conversion jobs
+to the shared `diy-key_convert-jobs` volume and the inference container installs the result into
+`models-lib`. Pick how it starts:
+
+| You want | Run in `deploy/docker/` |
+|---|---|
+| Key and detector together | set `COMPOSE_FILE=compose.all.yaml` in `.env`, then `docker compose up -d --build` |
+| Detector and key as two projects | `docker compose -f compose.inference.yaml up -d --build`, then `docker compose up -d --build` |
+| Key only | leave `COMPOSE_FILE` unset, `docker compose up -d --build`; there is no converter and queued conversions wait |
+
+The key and the service meet on the `diy-inference` network, in either start order; Compose warns
+that the second project did not create it, which is expected. With `DIYKEY_MODELD_MODE=auto` (the
+default) the key uses a service it finds at `http://inference:8090` and loads no detector of its
+own. Without one, or while it is away, the key runs the detector itself and looks again every 30
+seconds. The service is also published on host port `8090` for a host-network diy-port. Run it
+from `compose.all.yaml` or from `compose.inference.yaml`, not both: they publish the same port.
+
+With `compose.all.yaml`, the `COMPOSE_FILE` line matters: without it a later
+`docker compose up -d --build` updates the key and leaves the detector service on its old
+image. Where this guide adds overlays to `COMPOSE_FILE`, start the list with
+`compose.all.yaml` in place of `compose.yaml`.
+
+For the detector service on an Intel GPU (see [Intel GPU](#intel-gpu-openvino) for the host),
+also add `compose.inference.igpu.yaml`:
+
+```bash
+COMPOSE_FILE=compose.all.yaml:compose.igpu.yaml:compose.inference.igpu.yaml
+```
+
+`compose.yaml` needs Docker Engine 28.1 or later: the key sits on two networks, and the LAN one
+has to be `eth0` and carry its MAC.
+
+Set `DIYKEY_MODELD_MODEL` in `.env` only when the detector is somewhere else; by default the
+inference service uses the image's built-in YOLOv9-s 320. Set `DIYKEY_MODELD_TOKEN` to require a
+bearer token. To use another inference container or a remote daemon, set
+`DIYKEY_MODELD_MODE=remote` and `DIYKEY_MODELD_URL` in `.env`. The daemon can run without the key,
+for example:
+
+```bash
+docker run -d --name diy-modeld --network host --workdir /opt/diy-key \
+  -v "$PWD/models:/models:ro" -e DIYKEY_RAM_MODEL=/opt/diy-key/diykey/models/yolov9-s-320.onnx \
+  diy-inference:local python -m diykey.ai.modeld_http
+```
+
+The inference container is detector-only. RAM++, CLIP, faces, LPR, Face Enhance and the
+text/speech models still run inside the key or their existing containers. The converter runs at
+`nice -n 15` and the container has a low CPU share, so an export yields to the key and an NVR.
 
 ## Setup
 
@@ -275,7 +330,9 @@ changing a `DIYKEY_WITH_*` setting, rebuild: `docker compose up -d --build`.
 ## Intel GPU (OpenVINO)
 
 On a host with an Intel GPU, the detector, RAM++ and CLIP can run on it through OpenVINO, which
-takes their load off the CPU and is faster: use it when the host has one. diy-key asks for
+takes their load off the CPU and is faster: use it when the host has one. A key that uses the
+[detector service](#inference-service) also needs `compose.inference.igpu.yaml` for the
+detector. diy-key asks for
 low GPU priority, so an NVR detector on the same iGPU (Frigate, for example) is scheduled first.
 Face recognition, licence plates and face enhancement stay on the CPU. Re-ID stays on the CPU
 too, but on OpenVINO's CPU plugin: several times faster than onnxruntime, with the same

@@ -166,10 +166,12 @@ class TestCatalog(unittest.TestCase):
         self.assertIn("unknown", env_schema.validate("DIYKEY_NOPE", "1")[1])
 
 
-def _hw(igpu=False, npu=False, apple=False, openvino=False):
+def _hw(igpu=False, npu=False, apple=False, openvino=False, rockchip_npu=False, rknn=True):
     return {"cpu": {"found": True, "detail": "4 cores"},
             "igpu": {"found": igpu, "detail": "no Intel GPU found (/dev/dri)"},
             "npu": {"found": npu, "detail": "no Intel NPU found (/dev/accel)"},
+            "rockchip_npu": {"found": rockchip_npu, "detail": "no Rockchip NPU"},
+            "rknn": rknn,
             "apple": {"found": apple, "detail": ""}, "openvino": openvino}
 
 
@@ -177,6 +179,62 @@ def _values(**extra):
     values = {key: "" for key in env_schema.SETTINGS}
     values.update(extra)
     return values
+
+
+class TestFaceDevice(unittest.TestCase):
+    def _with_model(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        open(os.path.join(tmp.name, env_schema.FACE_RKNN_FILE), "wb").close()
+        return tmp.name
+
+    def test_face_npu_choice_is_available_on_a_rockchip_npu(self):
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=self._with_model()), hw=_hw(rockchip_npu=True))
+        self.assertEqual(device["current"], "cpu")
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertTrue(npu["available"])
+        self.assertEqual(npu["env"], {"DIYKEY_FACE_DEVICE": "npu"})
+
+    def test_face_npu_choice_is_disabled_without_a_rockchip_npu(self):
+        device = features.describe_device("face", _values(), hw=_hw(rockchip_npu=False))
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertFalse(npu["available"])
+        self.assertIn("no Rockchip NPU", npu["why"])
+
+    def test_face_npu_choice_is_disabled_without_rknnlite(self):
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=self._with_model()),
+            hw=_hw(rockchip_npu=True, rknn=False))
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertFalse(npu["available"])
+        self.assertIn("rknnlite", npu["why"])
+
+    def test_face_npu_choice_requires_the_rknn_model(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        device = features.describe_device(
+            "face", _values(DIYKEY_FACE_MODELS=tmp.name), hw=_hw(rockchip_npu=True))
+        npu = next(c for c in device["choices"] if c["id"] == "npu")
+        self.assertFalse(npu["available"])
+        self.assertIn(env_schema.FACE_RKNN_FILE, npu["why"])
+
+    def test_saved_face_npu_displays_as_cpu_when_unavailable(self):
+        values = _values(DIYKEY_FACE_DEVICE="npu")
+        device = features.describe_device("face", values, hw=_hw(rockchip_npu=False))
+        self.assertEqual(device["current"], "cpu")
+
+
+class TestUnavailableDeviceFallback(unittest.TestCase):
+    def test_saved_gpu_displays_as_cpu_without_an_intel_gpu(self):
+        values = _values(DIYKEY_REID_DEVICE="GPU")
+        device = features.describe_device("reid", values, hw=_hw(igpu=False))
+        self.assertEqual(device["current"], "cpu")
+
+    def test_saved_openvino_gpu_displays_as_cpu_without_an_intel_gpu(self):
+        values = _values(DIYKEY_ACCEL="openvino", DIYKEY_OPENVINO_DEVICE="GPU")
+        device = features.describe_device("tags", values, hw=_hw(igpu=False))
+        self.assertEqual(device["current"], "cpu")
 
 
 class TestProblem(unittest.TestCase):
@@ -248,13 +306,21 @@ class TestDevices(unittest.TestCase):
         self.assertFalse(choices["gpu"]["available"])
         self.assertIn("/dev/dri", choices["gpu"]["why"])
         self.assertFalse(choices["npu"]["available"])
-        self.assertNotIn("device", rows["face"])
+        face = {c["id"]: c for c in rows["face"]["device"]["choices"]}
+        self.assertTrue(face["cpu"]["available"])
+        self.assertFalse(face["npu"]["available"])
+        self.assertIn("no Rockchip NPU", face["npu"]["why"])
         self.assertNotIn("device", rows["vlm"])
 
     def test_found_hardware_enables_choices(self):
-        hw = _hw(igpu=True, npu=True, openvino=True)
+        hw = _hw(igpu=True, npu=True, openvino=True, rockchip_npu=True)
         rows = {r["id"]: r for r in features.describe_modules(_values(), hw=hw)}
-        self.assertTrue(all(c["available"] for c in rows["tags"]["device"]["choices"]))
+        tags = rows["tags"]["device"]["choices"]
+        self.assertTrue(all(c["available"] for c in tags
+                            if c["env"].get("DIYKEY_RAM_DEVICE") != "rknn"))
+        rockchip = next(c for c in tags if c["env"].get("DIYKEY_RAM_DEVICE") == "rknn")
+        self.assertFalse(rockchip["available"])
+        self.assertIn("isn't beside", rockchip["why"])
         enhance = {c["id"]: c for c in rows["enhance"]["device"]["choices"]}
         self.assertFalse(enhance["coreml"]["available"])
         self.assertIn("Mac", enhance["coreml"]["why"])
@@ -266,19 +332,21 @@ class TestDevices(unittest.TestCase):
         cpu = {mid: next(c for c in rows[mid]["device"]["choices"] if c["id"] == "cpu")["env"]
                for mid in ("tags", "reid", "clip")}
         self.assertEqual(cpu, {
-            "tags": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU"},
+            "tags": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU",
+                     "DIYKEY_RAM_DEVICE": ""},
             "reid": {"DIYKEY_REID_DEVICE": "CPU-OV"}, "clip": {"DIYKEY_CLIP_DEVICE": ""}})
 
     def test_every_device_is_offered_or_explained(self):
         for mid, device in env_schema.DEVICES.items():
-            if mid != "enhance":
-                ids = {c["id"] for c in device["choices"]} | set(device.get("missing") or {})
-                self.assertEqual(ids, {"cpu", "gpu", "npu"}, mid)
+            if mid == "enhance":
+                continue
+            ids = {c["id"] for c in device["choices"]} | set(device.get("missing") or {})
+            self.assertEqual(ids, {"cpu", "npu"} if mid == "face" else {"cpu", "gpu", "npu"}, mid)
 
     def test_npu_is_offered_only_where_it_works(self):
         offered = {mid for mid, device in env_schema.DEVICES.items()
                    if any(c["id"] == "npu" for c in device["choices"])}
-        self.assertEqual(offered, {"tags", "reid", "package"})
+        self.assertEqual(offered, {"tags", "reid", "package", "face"})
 
     def test_npu_needs_its_driver(self):
         self.addCleanup(features.hardware.cache_clear)

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """build_result: tagObjs from roiMeta (SW:2737-2760), and never searchSnapshots."""
+import json
 import os
+import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -16,6 +19,76 @@ from diykey.tests.protect_labels import convert_ram_tags_to_labels
 class FakeTagger:
     def tag_frame(self, img):
         return [{"tag": "person", "confScore": 0.9}]
+
+
+def fake_rknnlite(boxes, scores):
+    seen = {"feeds": []}
+
+    class RKNNLite:
+        def load_rknn(self, path):
+            seen["path"] = path
+            return 0
+
+        def init_runtime(self):
+            return 0
+
+        def inference(self, inputs):
+            seen["feeds"].append(inputs[0])
+            return [boxes, scores]
+
+        def release(self):
+            pass
+
+    pkg = types.ModuleType("rknnlite")
+    api = types.ModuleType("rknnlite.api")
+    api.RKNNLite = RKNNLite
+    pkg.api = api
+    return {"rknnlite": pkg, "rknnlite.api": api}, seen
+
+
+class RknnRamTaggerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.onnx = os.path.join(self.tmp.name, "yolov9-s-320.onnx")
+        self.rknn = os.path.join(self.tmp.name, "yolov9-s-320.rknn")
+        open(self.onnx, "wb").close()
+        open(self.rknn, "wb").close()
+        with open(self.rknn + ".json", "w", encoding="utf-8") as f:
+            json.dump({"input_size": 320, "names": {"0": "person"}}, f)
+        np.savez(self.rknn + ".check.npz", image=np.full((320, 320, 3), 100, np.uint8),
+                 expected=np.array([[0, 160, 160, 100, 100]], np.float32))
+        self.img = np.full((200, 400, 3), 100, np.uint8)
+        self.boxes = np.array([160, 160, 100, 100], np.float32).reshape(1, 4, 1)
+
+    def load(self, score):
+        modules, seen = fake_rknnlite(self.boxes, np.full((1, 1, 1), score, np.float32))
+        with unittest.mock.patch.dict(os.environ, {"DIYKEY_RAM_DEVICE": "rknn"}), \
+                unittest.mock.patch.dict(sys.modules, modules), \
+                unittest.mock.patch.object(ram_tagger.rknn_model, "available",
+                                           return_value=True):
+            return ram_tagger.RamTagger(self.onnx, plus_path=""), seen
+
+    def test_rknn_detector_gets_nhwc_bytes_and_joins_its_two_outputs(self):
+        tagger, seen = self.load(0.9)
+        dets = tagger.detect(self.img)
+        self.assertEqual(seen["path"], self.rknn)
+        feed = seen["feeds"][-1]
+        self.assertEqual((feed.shape, feed.dtype), ((1, 320, 320, 3), np.uint8))
+        self.assertEqual(int(feed[0, 160, 160, 0]), 100)
+        self.assertEqual(tagger.labels, {0: "person"})
+        self.assertEqual([d[0] for d in dets], ["person"])
+
+    def test_a_model_that_misses_the_reference_is_refused(self):
+        cpu = unittest.mock.Mock()
+        cpu.get_inputs.return_value = [types.SimpleNamespace(name="images",
+                                                             shape=[1, 3, 320, 320])]
+        cpu.get_modelmeta.return_value = types.SimpleNamespace(custom_metadata_map={})
+        with unittest.mock.patch.object(ram_tagger.ov_session, "session", return_value=cpu), \
+                self.assertLogs("diykey.ram", "WARNING") as logs:
+            tagger, _ = self.load(0.0)
+        self.assertIs(tagger.session, cpu)
+        self.assertIn("misses class 0", logs.output[0])
 
 
 class RamImagesTest(unittest.TestCase):

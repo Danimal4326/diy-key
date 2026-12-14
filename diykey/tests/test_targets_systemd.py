@@ -316,6 +316,27 @@ class TestCreateIdentity(unittest.TestCase):
         with self.assertRaises(systemd.InstanceError):
             systemd.create_instance("dup", parent_iface="eth0")
 
+    def test_inference_remote_writes_env(self):
+        state = os.path.join(self.d, "remote")
+        with mock.patch.object(systemd, "_inference_health", return_value=True):
+            systemd._configure_inference(state, "remote=http://orch:8090", None)
+        with open(os.path.join(state, "inference.env")) as f:
+            env = f.read()
+        self.assertIn("DIYKEY_MODELD_MODE=remote", env)
+        self.assertIn("DIYKEY_MODELD_URL=http://orch:8090", env)
+        self.assertEqual(os.stat(os.path.join(state, "inference.env")).st_mode & 0o777, 0o600)
+
+    def test_inference_auto_reuses_a_daemon(self):
+        state = os.path.join(self.d, "auto")
+        with mock.patch.object(systemd, "_inference_health", return_value=True), \
+                mock.patch.object(systemd, "_inference_token", return_value="secret"):
+            systemd._configure_inference(state, "auto", None)
+        with open(os.path.join(state, "inference.env")) as f:
+            env = f.read()
+        self.assertIn("DIYKEY_MODELD_MODE=auto", env)
+        self.assertIn("DIYKEY_MODELD_URL=http://127.0.0.1:8090", env)
+        self.assertIn("DIYKEY_MODELD_TOKEN=secret", env)
+
 
 class TestStateMove(unittest.TestCase):
     """core/state.py: a pre-v2 folder inside the checkout moves once and is followed after."""

@@ -53,6 +53,46 @@ The first argument is a work folder for the checkouts and weights (about 8 GB wi
 GFPGAN and OWLv2). A rerun reuses them; delete the folder when you are done. The second is where the
 model files go.
 
+## RKNN for the Rockchip NPU
+
+The converter can also produce an int8 `.rknn` of the COCO detector. Toolkit2 2.3.2 requires
+torch 2.2 or older, while the exporters pin torch 2.15, so use a second venv. The arm64 wheel
+runs on the board:
+
+```bash
+python3.11 -m venv ~/rknn-convert-venv
+. ~/rknn-convert-venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.2.0
+pip install -r tools/model_export/requirements-rknn.txt
+```
+
+Then run the converter with the target and that Python:
+
+```bash
+python tools/model_export/run_job.py --rknn-target rk3588 \
+    --rknn-python ~/rknn-convert-venv/bin/python \
+    --jobs /var/lib/diy-key/<instance>/convert-jobs \
+    --library /var/lib/diy-key/<instance>/models
+```
+
+`DIYKEY_RKNN_TARGET` and `DIYKEY_RKNN_PYTHON` set the same two values.
+
+The download and export steps are unchanged. After a detector export the job cuts the graph
+before its last `Concat` (boxes and class scores need separate int8 scales), calibrates on 20
+pinned COCO images, and adds `<model>.rknn`, `<model>.rknn.json` and `<model>.rknn.check.npz`
+to the model folder. The last holds one image and the ONNX model's detections in it; the key
+refuses an RKNN model that does not reproduce them. That check catches a broken model, not a
+slightly weaker one. Other exporters are left alone.
+
+Measured on an RK3588 against the ONNX model on the 20 images: YOLOv9-s 320 found 139 of 156
+detections and 10 others, at 22 ms an image instead of 286 ms on the CPU. A YOLOv8n 640 of your
+own does better with `--algorithm normal` (188 of 209, 37 ms instead of 332 ms):
+
+```bash
+~/rknn-convert-venv/bin/python tools/model_export/rknn_convert.py <model-folder> \
+    coco-detector rk3588 --algorithm normal
+```
+
 **YOLOv9-s** is Frigate's documented recipe: yolov9's own `export.py` at 320 px with a
 simplified ONNX graph. `--img-size 640` gives the 640 px model. Its log shows a `RuntimeError`
 ("No Adapter ... for Shape"): torch could not convert the model down to the opset 12 that

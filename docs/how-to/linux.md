@@ -16,7 +16,7 @@ outside your router's DHCP pool first.
 ```bash
 sudo apt-get install -y python3-venv ffmpeg postgresql postgresql-<major>-pgvector
 git clone https://github.com/hutchx86/diy-key && cd diy-key
-python3 -m venv ~/diykey-venv && ~/diykey-venv/bin/pip install -e ".[lpr]"
+python3 -m venv ~/diykey-venv && ~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 sudo -u postgres psql < deploy/postgres/init.sql
 ```
 
@@ -34,12 +34,20 @@ then click **Adopt** on the `AI Key` device in Protect:
 
 ```bash
 sudo "$HOME/diykey-venv/bin/python" diykey/core/instance_manager.py create main \
-  --parent-iface eth0 --ip 192.0.2.18 --gateway 192.0.2.1
+  --parent-iface eth0 --ip 192.0.2.18 --gateway 192.0.2.1 \
+  --inference auto --inference-model /path/to/detector.onnx
 sudo install -m 600 deploy/linux/diykey.env.example /var/lib/diy-key/main/diykey.env
 sudoedit /var/lib/diy-key/main/diykey.env      # set DIYKEY_CONSOLE_HOST; delete the Identity lines
 sudo systemctl restart diy-key-instance-main
 journalctl -u diy-key-instance-main -f         # "WSS CONNECTED" once adopted
 ```
+
+`--inference local` keeps the detector in the key. `auto` reuses a healthy
+diy-inference daemon or installs one from `DIY_INFERENCE_INSTALLER` (or the
+sibling checkout) using `--inference-model`. `remote=http://host:8090` uses an
+existing daemon and `DIYKEY_MODELD_TOKEN` when set. The settings live in the
+instance's separate `inference.env`, so copying `diykey.env.example` does not
+overwrite them; `diykey.env` and the local console still override them.
 
 Then switch the AI features on for your cameras in Protect: object indexing, face recognition,
 licence plates, AI Summary, speech to text. [features.md](../reference/features.md) says where for each one.
@@ -71,13 +79,14 @@ sudo apt-get install -y python3-venv ffmpeg postgresql isc-dhcp-client
 
 # From the repository root (Python 3.11 or newer):
 python3 -m venv ~/diykey-venv
-~/diykey-venv/bin/pip install -e ".[lpr]"
+~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"
 # Add the extras for the features you enable, e.g. ".[lpr,clip-openvino]":
 #   clip           DIYKEY_CLIP=1 (torch + open_clip)
 #   clip-openvino  DIYKEY_CLIP_MODEL (the OpenVINO export, no torch)
 #   lpr            DIYKEY_LPR
 #   vlm            DIYKEY_VLM=transformers
 #   openvino       DIYKEY_ACCEL=openvino (Intel GPU)
+#   (the Rockchip NPU needs a local rknn-toolkit-lite2 wheel, see Face recognition)
 ```
 
 The install is editable: the venv runs the checkout in place, so a `git pull` needs no reinstall
@@ -86,6 +95,53 @@ wheel. `torch` + `open_clip_torch` are in the `clip` extra because they are larg
 is slow; leave Find Anything off unless you want it on the board. On x86-64,
 `DIYKEY_CLIP_MODEL` runs the same model through OpenVINO instead (CPU, or an Intel iGPU with
 `DIYKEY_CLIP_DEVICE=GPU`), without torch.
+
+## Face recognition
+
+The Docker image fetches the two face models; on a checkout, fetch them once from the repository
+root:
+
+```bash
+mkdir -p diykey/models
+z=https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
+curl -fsSL -o diykey/models/face_detection_yunet_2023mar.onnx \
+  $z/face_detection_yunet/face_detection_yunet_2023mar.onnx
+curl -fsSL -o diykey/models/face_recognition_sface_2021dec.onnx \
+  $z/face_recognition_sface/face_recognition_sface_2021dec.onnx
+```
+
+This runs on the CPU, which is the default and the recommended setting on the board.
+
+### Rockchip NPU (optional)
+
+`DIYKEY_FACE_DEVICE=npu` moves face detection to the RK3588 NPU. Faces are still embedded on the
+CPU.
+
+> [!NOTE]
+> In a 2026-11 test on 100 face crops from 83 to 493 px, the NPU detector (RetinaFace, 320 px
+> input) did worse than the CPU one (YuNet): 80 faces against 91 at the thresholds in use, and
+> 12 ms against 4.6 ms. The comparison has not been repeated on 2.0.
+
+It needs three things:
+
+- **The runtime.** Install the key first:
+  `~/diykey-venv/bin/pip install -c deploy/constraints.txt -e ".[lpr]"`.
+  Then install the Rockchip wheel matching your Python and `librknnrt` 2.3.2 from the board's
+  vendor image or `rknn-toolkit2/rknn-toolkit-lite2/packages/`:
+  `~/diykey-venv/bin/pip install ./rknn_toolkit_lite2-2.3.2-cp311-cp311-linux_aarch64.whl`.
+  The wheel is not on PyPI, so it is not a pyproject extra; it needs Python 3.11 or 3.12 to
+  match the wheel.
+- **`librknnrt.so`** in `/usr/lib`, from the board's vendor image or
+  [rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) 2.3.2.
+- **The model**, `RetinaFace_mobile320.rknn` in the face model folder. Convert it on an x86-64
+  Linux host with Python 3.10 and `rknn-toolkit2==2.3.2`:
+
+  ```bash
+  git clone https://github.com/airockchip/rknn_model_zoo
+  cd rknn_model_zoo/examples/RetinaFace/model && sh download_model.sh
+  cd ../python
+  python convert.py ../model/RetinaFace_mobile320.onnx rk3588 i8 ../model/RetinaFace_mobile320.rknn
+  ```
 
 ## PostgreSQL for AI results
 
@@ -251,5 +307,5 @@ the first `recognizeKeyFrames` task followed by `event …: <description>` and
 No hardware needed; from the repository root:
 
 ```bash
-~/diykey-venv/bin/python -m unittest discover -s diykey/tests -t .
+PYTHONDONTWRITEBYTECODE=1 ~/diykey-venv/bin/python -m unittest discover -s diykey/tests -t .
 ```

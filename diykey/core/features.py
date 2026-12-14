@@ -137,21 +137,39 @@ def _ready(module, values, exists):
     return True, ""
 
 
-def _device_nodes(pattern, sysfs_class, vendor):
+def _device_nodes(pattern, sysfs_class, vendor, sysfs_root="/sys"):
     """Device nodes matching pattern whose PCI vendor is `vendor`. A node whose vendor
-    can't be read (no /sys in a container) counts: OpenVINO checks again when it loads."""
+    can't be read counts only when the class tree itself is absent, as in a container that
+    passed the device through without /sys."""
+    class_dir = os.path.join(sysfs_root, "class", sysfs_class)
+    class_present = os.path.isdir(class_dir)
     found = []
     for node in sorted(glob.glob(pattern)):
-        path = os.path.join("/sys/class", sysfs_class, os.path.basename(node), "device",
+        path = os.path.join(sysfs_root, "class", sysfs_class, os.path.basename(node), "device",
                             "vendor")
         try:
             with open(path) as f:
                 seen = f.read().strip().lower()
         except OSError:
             seen = ""
-        if seen in ("", vendor):
+        if seen == vendor or (seen == "" and not class_present):
             found.append(node)
     return found
+
+
+def _rockchip_npu(sysfs_root="/sys"):
+    """True when a DRM render node reports a Rockchip NPU, or the RKNPU debug node exists."""
+    pattern = os.path.join(sysfs_root, "class", "drm", "renderD*", "device", "of_node",
+                           "compatible")
+    for path in glob.glob(pattern):
+        try:
+            with open(path) as f:
+                text = f.read().lower()
+        except OSError:
+            continue
+        if "rockchip" in text and "npu" in text:
+            return True
+    return os.path.exists(os.path.join(sysfs_root, "kernel", "debug", "rknpu", "load"))
 
 
 @functools.lru_cache(maxsize=1)
@@ -161,13 +179,18 @@ def hardware():
     openvino = importlib.util.find_spec("openvino") is not None
     apple = sys.platform == "darwin"
     intel = "0x8086"
+    render_nodes = glob.glob("/dev/dri/renderD*")
     gpu_nodes = _device_nodes("/dev/dri/renderD*", "drm", intel)
     npu_nodes = _device_nodes("/dev/accel/accel*", "accel", intel)
+    rockchip_npu = _rockchip_npu()
+    rknn = importlib.util.find_spec("rknnlite") is not None
     if gpu_nodes and openvino:
         igpu = {"found": True, "detail": "Intel GPU through OpenVINO"}
     elif gpu_nodes:
         igpu = {"found": False, "detail": "an Intel GPU is here, but OpenVINO isn't "
                                           "installed"}
+    elif render_nodes:
+        igpu = {"found": False, "detail": "a graphics device is here, but it is not an Intel GPU"}
     elif apple:
         igpu = {"found": False, "detail": "OpenVINO's GPU is an Intel GPU; Core ML and "
                                           "PyTorch use the Apple GPU themselves"}
@@ -180,6 +203,10 @@ def hardware():
                                          "(libze_intel_npu) isn't installed"}
     elif npu_nodes:
         npu = {"found": False, "detail": "an NPU is here, but OpenVINO isn't installed"}
+    elif rockchip_npu:
+        npu = {"found": False, "detail": "a Rockchip NPU is here; Faces can use it through "
+                                          "RKNN, but the other models use Intel NPU through "
+                                          "OpenVINO"}
     elif apple:
         npu = {"found": False, "detail": "the Neural Engine is reached through Core ML only"}
     else:
@@ -188,6 +215,9 @@ def hardware():
         "cpu": {"found": True, "detail": f"{os.cpu_count() or '?'} cores"},
         "igpu": igpu,
         "npu": npu,
+        "rockchip_npu": {"found": rockchip_npu,
+                         "detail": "Rockchip NPU via RKNN" if rockchip_npu else "no Rockchip NPU"},
+        "rknn": rknn,
         "apple": {"found": apple,
                   "detail": "Core ML: Apple GPU and Neural Engine" if apple else "not a Mac"},
         "openvino": openvino,
@@ -200,6 +230,13 @@ def _available(needs, hw):
         return True, ""
     if needs in ("igpu", "npu"):
         return bool(hw[needs]["found"]), "" if hw[needs]["found"] else hw[needs]["detail"]
+    if needs == "rockchip_npu":
+        found = hw.get("rockchip_npu", {})
+        if not found.get("found"):
+            return False, found.get("detail", "no Rockchip NPU found")
+        if not hw.get("rknn"):
+            return False, "a Rockchip NPU is here, but rknnlite isn't installed"
+        return True, ""
     if needs == "apple":
         return bool(hw["apple"]["found"]), "" if hw["apple"]["found"] else \
             "Core ML runs on a Mac only"
@@ -219,6 +256,9 @@ def _choice_env(device, choice, openvino=False):
 def _current_choice(device, values):
     """The choice id the settings select now, or "" for a value no choice describes."""
     if device["kind"] == "accel":
+        if str(values.get("DIYKEY_RAM_DEVICE") or "").strip().lower() in (
+                "rknn", "npu", "rockchip"):
+            return "npu"
         if str(values.get("DIYKEY_ACCEL") or "").strip().lower() != "openvino":
             return "cpu"
         ov = str(values.get("DIYKEY_OPENVINO_DEVICE") or "").strip().upper()
@@ -239,11 +279,17 @@ def _current_choice(device, values):
 
 def _effective_choice(device, values, hw):
     """_current_choice, except that Core ML off a Mac is the CPU: face_enhance keeps only
-    the providers onnxruntime has."""
+    the providers onnxruntime has. A saved choice this host cannot run also displays as CPU,
+    because the model loaders fall back to the CPU."""
     choice = _current_choice(device, values)
     if device["keys"] == ["DIYKEY_FACE_ENHANCE_PROVIDER"] and \
             choice in ("coreml", "mlprogram") and not hw["apple"]["found"]:
         return "cpu"
+    chosen = next((c for c in device["choices"] if c["id"] == choice), None)
+    if chosen is not None:
+        same = [c for c in device["choices"] if c["id"] == choice]
+        if not any(_available(c.get("needs"), hw)[0] for c in same):
+            return "cpu"
     return choice
 
 
@@ -260,10 +306,34 @@ def describe_device(module_id, values, hw=None):
         choices.append({"id": choice["id"], "label": choice["label"],
                         "detail": choice["detail"],
                         "env": _choice_env(device, choice, hw["openvino"]),
-                        "available": ok, "why": why})
+                        "available": ok, "why": why,
+                        "needs": choice.get("needs") or ""})
+    if module_id == "face":
+        folder = str(values.get("DIYKEY_FACE_MODELS") or env_schema.FACE_DIR_DEFAULT)
+        if not os.path.exists(os.path.join(folder, env_schema.FACE_RKNN_FILE)):
+            for choice in choices:
+                if choice["id"] == "npu" and choice["available"]:
+                    choice["available"] = False
+                    choice["why"] = (f"{env_schema.FACE_RKNN_FILE} isn't in "
+                                     "DIYKEY_FACE_MODELS")
+    if module_id == "tags":
+        key = "DIYKEY_RAM_MODEL"
+        raw = str(values.get(key) or "").strip()
+        rknn = os.path.splitext(os.path.expanduser(raw))[0] + ".rknn" if raw else ""
+        for choice in choices:
+            if choice.get("needs") != "rockchip_npu" or not choice["available"]:
+                continue
+            if not rknn or not os.path.exists(rknn):
+                choice["available"] = False
+                choice["why"] = f"{os.path.basename(rknn) if rknn else 'the .rknn model'} " \
+                                f"isn't beside {key}"
+    current = _effective_choice(device, values, hw)
+    if current != "cpu" and not any(c["id"] == current and c["available"] for c in choices):
+        if any(c["id"] == "cpu" and c["available"] for c in choices):
+            current = "cpu"
     return {
         "keys": list(device["keys"]),
-        "current": _effective_choice(device, values, hw),
+        "current": current,
         "values": {k: str(values.get(k) or "") for k in device["keys"]},
         "choices": choices,
         "note": device.get("note", ""),

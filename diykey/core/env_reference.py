@@ -21,6 +21,12 @@ INTERNAL = {
     "DIYKEY_SUPERVISOR_PID": "run_all's pid, so the web console can ask it to restart",
     "DIYKEY_CONVERT_JOBS": "the converter's job folder, set by compose",
     "DIYKEY_MODEL_LIBRARY": "the model library folder inside the container, set by compose",
+    "DIYKEY_CONVERT_PYTHON": "the local converter venv's Python, used by the opt-in auto-start",
+    "DIYKEY_MODELD": "set to 0 to stop the local detector socket",
+    "DIYKEY_MODELD_SOCKET": "the local detector socket shared with diy-port, set by run_all",
+    "DIYKEY_RUN_JOB": "the converter entry point inside the inference image",
+    "DIYKEY_RKNN_TARGET": "the Rockchip target for automatic ONNX to RKNN conversion",
+    "DIYKEY_RKNN_PYTHON": "the RKNN Toolkit2 venv's Python, kept separate from torch 2.15",
     "DIYKEY_CLIP_EXPORT_PYTHON": "the CLIP exporter's own venv, set in the converter image",
     "DIYKEY_INSTANCE": "the macOS instance name, set by the service wrapper",
     "DIYKEY_LAUNCHD_LABEL": "the launchd label, set by the service wrapper",
@@ -155,6 +161,8 @@ SECTIONS = [
         key("DIYKEY_RAM_MODEL", "/path/to/yolov9-s-320.onnx", "COCO ONNX detector. Unset: no RAM result. 0/off "
             "also stops offering Recognize Anything and retroactive processing.",
             values={DOCKER: f"{_IMG}/yolov9-s-320.onnx"}, active=(DOCKER,)),
+        key("DIYKEY_RAM_DEVICE", "", "rknn runs the .rknn file beside DIYKEY_RAM_MODEL on a "
+            "Rockchip NPU; empty uses onnxruntime or OpenVINO.", runtimes=(LINUX,)),
         key("DIYKEY_RAM_PLUS_MODEL", "/path/to/ram_plus.onnx", "Optional second stage: RAM++.",
             values={DOCKER: f"{_IMG}/ram_plus/ram_plus.onnx"}),
         key("DIYKEY_RAM_PLUS_PROVIDER", "coreml", "coreml (default) or cpu.", runtimes=(MACOS,)),
@@ -195,8 +203,13 @@ SECTIONS = [
     ], note="Everything is on by default, like the firmware; set a key to 0/off to hide that capability. "
             "A capability without its model fails the task it receives, not the device."),
     section("Faces", [
+        key("DIYKEY_FACE_DEVICE", "", "Face recognition device: empty uses YuNet + SFace on the CPU; "
+            "npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU. "
+            "The NPU path needs rknnlite and RetinaFace_mobile320.rknn in the face model folder.",
+            runtimes=(LINUX,)),
         key("DIYKEY_FACE_MODELS", "/path/to/models", "Folder with face_detection_yunet_2023mar.onnx and "
-            "face_recognition_sface_2021dec.onnx (default: the package's models/ folder)."),
+            "face_recognition_sface_2021dec.onnx (default: the package's models/ folder). For the Rockchip "
+            "NPU path, also put RetinaFace_mobile320.rknn there."),
         key("DIYKEY_FACE_THRESH", "0.8", "YuNet score floor."),
         key("DIYKEY_FACE_EMBED_MIN_NORM", "7.0", "Drop poor SFace vectors (0 keeps all)."),
         key("DIYKEY_FACE_MASK_CONF", "90", "The fixed mask confidence reported (no mask model)."),
@@ -297,6 +310,16 @@ SECTIONS = [
         key("DIYKEY_TORCH_THREADS", "8", "Threads for CLIP, torch re-ID, face enhance and the transformers VLM "
             "(default: cores, at most 8)."),
     ]),
+    section("Inference", [
+        key("DIYKEY_MODELD_MODE", "auto", "auto discovers an existing inference daemon and uses it; "
+            "local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. "
+            "DIYKEY_MODELD=0 is the old off switch.", local_only=True),
+        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote.",
+            local_only=True),
+        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon.",
+            local_only=True),
+    ], note="The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other "
+            "models stay in the key."),
     section("Task queue", [
         key("DIYKEY_TASK_WORKERS", "1", "Events worked on at the same time."),
         key("DIYKEY_TASK_QUEUE_MAX", "200", "Tasks queued at most (full = drop)."),

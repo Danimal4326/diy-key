@@ -141,6 +141,11 @@ def main():
     child_env = dict(os.environ)
     child_env["PYTHONPATH"] = os.pathsep.join(
         p for p in (REPO, os.environ.get("PYTHONPATH", "")) if p)
+    modeld_mode = (os.environ.get("DIYKEY_MODELD_MODE") or "auto").strip().lower()
+    # macOS has no /run, so there the socket is only served when DIYKEY_MODELD_SOCKET names one.
+    if (modeld_mode in ("auto", "local") and os.environ.get("DIYKEY_MODELD", "1") != "0"
+            and os.path.isdir("/run")):
+        child_env.setdefault("DIYKEY_MODELD_SOCKET", "/run/diy-modeld.sock")
 
     def stage(module, *extra):
         return [sys.executable, "-m", module, *extra, *common]
@@ -184,6 +189,20 @@ def main():
             "--device-id", args.device_id), env=child_env))
     else:
         print("Web UI disabled (DIYKEY_WEBUI=0)")
+
+    # A checkout can run the converter itself, in its own venv with torch and
+    # RKNN Toolkit2. Docker runs it in the inference container and leaves this unset.
+    converter_python = (os.environ.get("DIYKEY_CONVERT_PYTHON") or "").strip()
+    run_job = os.path.join(REPO, "tools", "model_export", "run_job.py")
+    if converter_python and os.path.exists(converter_python) and os.path.exists(run_job):
+        child_env.setdefault("DIYKEY_CONVERT_JOBS",
+                             os.path.join(args.state_dir, "convert-jobs"))
+        child_env.setdefault("DIYKEY_MODEL_LIBRARY",
+                             os.path.join(args.state_dir, "models"))
+        optional.append(subprocess.Popen([converter_python, "-u", run_job], env=child_env))
+        print(f"Converter started with {converter_python}")
+    elif converter_python:
+        print(f"Converter disabled: {converter_python} or {run_job} is missing")
 
     print(f"Started {len(procs) + len(optional)} components. Ctrl-C to stop all.")
 

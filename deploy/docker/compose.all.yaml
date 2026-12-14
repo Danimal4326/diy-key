@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# DIY-Key and the shared detector service as one project:
+#
+#   docker compose -f compose.all.yaml up -d --build
+#
+# compose.yaml alone is the key; compose.inference.yaml alone is the detector. Overlays go
+# after this file, e.g. -f compose.all.yaml -f compose.igpu.yaml.
+name: diy-key
+
+include:
+  - compose.yaml
+  - compose.inference.yaml

@@ -19,7 +19,7 @@ CLIP for everything else. An object becomes:
 
 Things this module does beyond the rules, each to stop a specific false result:
   - Fingerprints are kept per lighting mode (colour day / greyscale IR). CLIP puts a night crop
-    far from the same object by day (see CLAUDE.md "Traps"), so comparing across modes would
+    far from the same object by day (see AGENTS.md "Traps"), so comparing across modes would
     report every parked car as replaced at dusk. An object not yet seen in this mode matches on
     a strict box alone and its fingerprint for the mode is added.
   - In an event with several frames, something seen in only one or two of them is not stationary

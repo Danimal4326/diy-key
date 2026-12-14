@@ -56,11 +56,13 @@ DIYKEY_SUBNET=192.0.2.0/24                # that LAN
 DIYKEY_GATEWAY=192.0.2.1                  # its router
 DIYKEY_IP=192.0.2.18                      # the key's address: free, outside the DHCP pool
 DIYKEY_CONSOLE_HOST=192.0.2.1             # your Protect console
-DIYKEY_MAC=FCECDA000001                   # unique on the LAN; keep it once adopted
+DIYKEY_MAC=FC:EC:DA:00:00:01              # unique on the LAN, with colons; keep it once adopted
 DIYKEY_DEVICE_ID=                         # paste the uuidgen output
+COMPOSE_FILE=compose.all.yaml             # the key and its detector service
 ```
 
-Start it, then click **Adopt** on the `AI Key` device in Protect:
+Start it (the key and its detector service; Docker Engine 28.1 or later), then click **Adopt** on the
+`AI Key` device in Protect:
 
 ```bash
 docker compose up -d --build
@@ -88,7 +90,7 @@ Not using Docker? Quick starts for [Linux with systemd](docs/how-to/linux.md#qui
 | --- | --- |
 | **What** | A self-hosted AI Key that UniFi Protect adopts like the real device |
 | **Runs on** | Docker on Linux x86-64, Linux with systemd, macOS with launchd |
-| **Protect** | 7.4.114; 7.3 uses the `v1` branch |
+| **Protect** | 7.4.114; 7.3 uses the `v1-pre-refactor` branch |
 | **AI work** | Object tags, Find Anything, faces, person re-ID, licence plates, package detection, AI Summary, Deep Understanding and speech to text |
 | **Data** | Models run on your hardware; PostgreSQL stores Protect's search rows |
 | **License** | AGPL-3.0-or-later |
@@ -172,7 +174,7 @@ With every model loaded the key itself uses about 6.4 GB of RAM, 3.7 GB of it fo
 server runs separately and needs its own; summaries from a cloud service need none.
 
 Works with UniFi Protect 7.4.114. Protect 7.3 is no longer supported: it needs Second Stage
-Verification and feature flags that 7.4 removed, so run the `v1` branch for a 7.3 console.
+Verification and feature flags that 7.4 removed, so run the `v1-pre-refactor` branch for a 7.3 console.
 
 Models, and how to get or export them: [docs/reference/models.md](docs/reference/models.md).
 
@@ -233,7 +235,7 @@ From the repository root:
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -e .
+venv/bin/pip install -c deploy/constraints.txt -e .
 PYTHONDONTWRITEBYTECODE=1 venv/bin/python -m unittest discover -s diykey/tests -t .
 docker build -f deploy/docker/Dockerfile --target test .
 ```
@@ -245,7 +247,7 @@ pull request.
 
 ## Roadmap / known limitations
 
-- Protect 7.3 is not supported; use the `v1` branch for that console version.
+- Protect 7.3 is not supported; use the `v1-pre-refactor` branch for that console version.
 - AI Summary, Deep Understanding, speech to text, Face Enhance, package detection, Deep Analysis
   search and RAM++ tags need their model or server configured first.
 - No Ubiquiti firmware or binaries are included; the key implements the public protocol only.
@@ -255,7 +257,7 @@ pull request.
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first
 change; participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). The project context
-for coding agents is in [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md).
+for coding agents is in [AGENTS.md](AGENTS.md).
 
 ## Credits
 

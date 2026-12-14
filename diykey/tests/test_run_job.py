@@ -11,6 +11,7 @@ import textwrap
 import threading
 import time
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -197,6 +198,36 @@ class TestRunJob(unittest.TestCase):
     def leftovers(self):
         return [n for n in os.listdir(self.lib) if n.startswith(".")]
 
+    def test_a_failed_rknn_conversion_is_only_logged(self):
+        with mock.patch.object(run_job.rknn_convert, "convert_folder",
+                               side_effect=RuntimeError("boom")):
+            conv = self.converter()
+            conv.rknn_target = "rk3588"
+            with self.assertRaises(RuntimeError):
+                conv._rknn(self.lib, self.lib, "coco-detector")
+
+    def test_existing_model_gets_the_new_rknn_files(self):
+        os.makedirs(self.lib, exist_ok=True)
+        conv = self.converter()
+        exporter = self.exporters["ok"]
+        first = os.path.join(self.tmp.name, "staging1")
+        os.makedirs(first)
+        with open(os.path.join(first, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        model_id = conv._install(self.jobs, first, exporter, {"inputs": [], "outputs": []})
+        dest = os.path.join(self.lib, model_id)
+        second = os.path.join(self.tmp.name, "staging2")
+        os.makedirs(second)
+        with open(os.path.join(second, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(second, "fake.onnx.rknn"), "wb") as f:
+            f.write(b"rknn")
+        second_id = conv._install(self.jobs, second, exporter, {"inputs": [], "outputs": []})
+        self.assertEqual(second_id, model_id)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "fake.onnx.rknn")))
+        with open(os.path.join(dest, "model.json")) as f:
+            self.assertIn("fake.onnx.rknn", json.load(f)["files"])
+
     @unittest.skipUnless(HAS_ORT, "onnxruntime not installed")
     def test_success_installs_model_and_manifest(self):
         job_id = self.queue("ok")
@@ -210,7 +241,7 @@ class TestRunJob(unittest.TestCase):
         for _, h in conv.history:
             if h["step"] and h["step"] not in steps:
                 steps.append(h["step"])
-        self.assertEqual(steps, list(converter.STEPS))
+        self.assertEqual(steps, [s for s in converter.STEPS if s != "rknn"])
         progress = [h["progress"] for _, h in conv.history]
         self.assertEqual(progress, sorted(progress))
 

@@ -73,6 +73,10 @@ MODULES = [
         build_note="RAM++ is a Docker build option (DIYKEY_WITH_RAM_PLUS=1). Elsewhere, "
                    "point DIYKEY_RAM_PLUS_MODEL at an export.",
         settings=[
+            setting("DIYKEY_RAM_DEVICE", "Device", "text",
+                    help="Empty, rknn (Rockchip NPU), or an OpenVINO device; the detector "
+                         "uses the .rknn file beside DIYKEY_RAM_MODEL when set to rknn.",
+                    placeholder="CPU"),
             setting("DIYKEY_RAM_PLUS_MODEL", "RAM++ model", "path",
                     help="Optional second-stage tagger, ONNX.", model=True),
             setting("DIYKEY_RAM_TAGS", "Protect tag list", "path",
@@ -124,7 +128,7 @@ MODULES = [
     module(
         "face", "Faces",
         "Finds faces and groups them on the Faces page.",
-        "face_recog.py", "YuNet + SFace", "Key core only",
+        "face_recog.py", "YuNet + SFace / RKNN", "Key core only",
         enable={"control": "switch", "key": "DIYKEY_FACE", "kind": "flag"},
         flags=["supportFaceRecognition"], warmup=["face"],
         settings=[
@@ -299,6 +303,14 @@ SYSTEM = [
     setting("DIYKEY_PSQL_BUDGET_GB", "Search database budget", "int", 0, minimum=0,
             unit="GB", help="Used space that counts as full. 0 turns the budget off.",
             advanced=True, service="database"),
+    setting("DIYKEY_MODELD_MODE", "Inference daemon", "select", "auto",
+            choices=["auto", "local", "remote", "off"],
+            help="auto discovers an existing daemon, local starts one here, remote uses the "
+                 "URL below, off disables sharing."),
+    setting("DIYKEY_MODELD_URL", "Remote inference URL", "url", "",
+            help="Only with Inference daemon = remote, for example http://192.0.2.20:8090."),
+    setting("DIYKEY_MODELD_TOKEN", "Remote inference token", "secret", "",
+            help="Bearer token for the remote inference URL."),
 ]
 
 
@@ -352,16 +364,24 @@ _TEXT_MISSING = {"npu": "The NPU can't take text of varying length"}
 # Where each module's models run, offered as choices. "accel" sets two keys together:
 # ov_session.py reads DIYKEY_OPENVINO_DEVICE only while DIYKEY_ACCEL=openvino.
 DEVICES = {
-    "tags": {"kind": "accel", "keys": ["DIYKEY_ACCEL", "DIYKEY_OPENVINO_DEVICE"], "choices": [
+    "tags": {"kind": "accel", "keys": ["DIYKEY_ACCEL", "DIYKEY_OPENVINO_DEVICE",
+                                      "DIYKEY_RAM_DEVICE"], "choices": [
         {"id": "cpu", "label": "CPU", "detail": "the CPU; Core ML on a Mac",
-         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": ""},
-         "openvino": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU"}},
+         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": "", "DIYKEY_RAM_DEVICE": ""},
+         "openvino": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "CPU",
+                      "DIYKEY_RAM_DEVICE": ""}},
         {"id": "gpu", "label": "GPU", "detail": "Intel GPU through OpenVINO",
-         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "GPU"},
+         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "GPU",
+                 "DIYKEY_RAM_DEVICE": ""},
          "needs": "igpu"},
         {"id": "npu", "label": "NPU", "detail": "Intel NPU through OpenVINO",
-         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "NPU"},
-         "needs": "npu"}]},
+         "env": {"DIYKEY_ACCEL": "openvino", "DIYKEY_OPENVINO_DEVICE": "NPU",
+                 "DIYKEY_RAM_DEVICE": ""},
+         "needs": "npu"},
+        {"id": "npu", "label": "NPU", "detail": "Rockchip NPU through RKNN",
+         "env": {"DIYKEY_ACCEL": "", "DIYKEY_OPENVINO_DEVICE": "",
+                 "DIYKEY_RAM_DEVICE": "rknn"},
+         "needs": "rockchip_npu"}]},
     "clip": {"kind": "key", "key": "DIYKEY_CLIP_DEVICE",
              "note": "Applies to an OpenVINO model folder; open_clip picks MPS or CUDA itself.",
              # Its f16 image vectors drift to 0.96 cosine from the stored f32 ones.
@@ -376,6 +396,11 @@ DEVICES = {
            "missing": _TEXT_MISSING},
     "rerank": {"kind": "key", "key": "DIYKEY_RERANK_DEVICE", "choices": _TEXT_DEVICES,
                "missing": _TEXT_MISSING},
+    "face": {"kind": "key", "key": "DIYKEY_FACE_DEVICE", "choices": [
+        {"id": "cpu", "label": "CPU", "detail": "YuNet + SFace", "value": ""},
+        {"id": "npu", "label": "NPU",
+         "detail": "RetinaFace on the Rockchip NPU; SFace 128-d on the CPU. Needs rknnlite and RetinaFace_mobile320.rknn",
+         "value": "npu", "needs": "rockchip_npu"}]},
     "enhance": {"kind": "key", "key": "DIYKEY_FACE_ENHANCE_PROVIDER", "choices": [
         {"id": "coreml", "label": "Core ML", "detail": "Apple GPU and Neural Engine, else "
                                                        "the CPU", "value": "", "needs": "apple"},
@@ -393,6 +418,11 @@ for _device in DEVICES.values():
 # The tags device keys belong to no settings list, but the env writer must accept them.
 SETTINGS.setdefault("DIYKEY_ACCEL", setting("DIYKEY_ACCEL", "Accelerator", "select",
                                             choices=["openvino"]))
+
+
+SETTINGS.setdefault("DIYKEY_FACE_DEVICE",
+                    setting("DIYKEY_FACE_DEVICE", "Face device", "select", "",
+                            choices=["", "npu"]))
 
 
 SETTINGS.setdefault("DIYKEY_OPENVINO_DEVICE",
@@ -446,6 +476,7 @@ FACE_DIR_DEFAULT = os.path.join(_ROOT, "models")
 
 
 FACE_FILES = ("face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx")
+FACE_RKNN_FILE = "RetinaFace_mobile320.rknn"
 
 
 # The Protect feature behind each getInfo flag, for the preview's sentences.

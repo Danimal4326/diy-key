@@ -28,7 +28,7 @@ RUN if [ "$WITH_CLIP" = 1 ]; then \
         && /clip-venv/bin/pip install --no-cache-dir \
            --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
         && /clip-venv/bin/pip install --no-cache-dir -r requirements-clip.txt; \
-    fi
+    else mkdir -p /clip-venv; fi
 COPY tools/model_export/ ./
 
 FROM export-tools AS models
@@ -54,10 +54,28 @@ RUN if [ "$WITH_PACKAGE" = 1 ]; then \
         python export_owlv2.py /work /out/package; \
     fi
 
-# The converter: runs the conversions the web console queues (tools/model_export/run_job.py,
-# compose profile "convert"). Not part of the key's image.
+# A self-contained export environment for the inference image's converter child.
+FROM export-tools AS export-venv
+RUN python -m venv --without-pip /export-venv \
+    && cp -a /usr/local/lib/python3.11/site-packages/. \
+       /export-venv/lib/python3.11/site-packages/
+
+# The converter: runs the conversions the web console queues (tools/model_export/run_job.py).
+# The inference image copies its RKNN venv; the target remains usable on its own.
 #   docker build -f deploy/docker/Dockerfile --target converter -t diy-key-converter .
 FROM export-tools AS converter
+ARG WITH_RKNN=0
+RUN if [ "$WITH_RKNN" = 1 ]; then \
+        apt-get update \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+           cmake build-essential libgl1 libglib2.0-0 \
+        && rm -rf /var/lib/apt/lists/* \
+        && python -m venv /rknn-venv \
+        && /rknn-venv/bin/pip install --no-cache-dir \
+           --index-url https://download.pytorch.org/whl/cpu torch==2.2.0 \
+        && /rknn-venv/bin/pip install --no-cache-dir -r requirements-rknn.txt; \
+    else mkdir -p /rknn-venv; fi
+ENV DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python
 COPY diykey/__init__.py /src/diykey/
 COPY diykey/ai/__init__.py diykey/ai/reid_model.py /src/diykey/ai/
 COPY diykey/library/__init__.py diykey/library/converter.py /src/diykey/library/
@@ -71,18 +89,18 @@ FROM python:3.11-slim-bookworm AS base-cpu
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        ca-certificates curl ffmpeg postgresql-client openssl iproute2 util-linux \
-       libglib2.0-0 libgomp1 \
+       libglib2.0-0 libgl1 libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     # The PostgreSQL image's uid: diy-key applies Protect's password rotation over their socket.
     && useradd --system --uid 999 --no-create-home --shell /usr/sbin/nologin postgres
 
 WORKDIR /opt/diy-key/diykey
 
-# Only pyproject.toml decides these layers, so a code change doesn't reinstall them.
-COPY pyproject.toml tools/requirements.py /opt/diy-key/build/
+# Only pyproject.toml and the constraints decide these layers, so a code change doesn't reinstall them.
+COPY pyproject.toml tools/requirements.py deploy/constraints.txt /opt/diy-key/build/
 COPY diykey/lpr-models.sha256 ./
 RUN python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml lpr > /tmp/req.txt \
-    && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt
+    && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt
 
 # Plate models fetched at build time, so plate tasks never download them. Names only: a local
 # OCR model is set at run time (DIYKEY_LPR_OCR_MODEL, docs/reference/models.md).
@@ -148,14 +166,14 @@ RUN d=$(mktemp -d) && cd "$d" \
        $(find ./npu -name 'intel-driver-compiler-npu_*.deb' -o -name 'intel-level-zero-npu_*.deb') \
     && rm -rf /var/lib/apt/lists/* "$d"
 RUN python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml --only-extras openvino > /tmp/req.txt \
-    && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt
+    && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt
 
 FROM base-${ACCEL} AS deps
 ARG WITH_CLIP
 # With the openvino extra, so openvino-telemetry keeps its pin on the CPU variant too.
 RUN if [ "$WITH_CLIP" = 1 ]; then \
         python /opt/diy-key/build/requirements.py --pyproject /opt/diy-key/build/pyproject.toml --only-extras openvino clip-openvino > /tmp/req.txt \
-        && pip install --no-cache-dir -r /tmp/req.txt && rm /tmp/req.txt; \
+        && pip install --no-cache-dir -c /opt/diy-key/build/constraints.txt -r /tmp/req.txt && rm /tmp/req.txt; \
     fi
 
 # The code without its tests, for the runtime image.
@@ -173,10 +191,29 @@ COPY deploy/ deploy/
 COPY diykey/ diykey/
 RUN PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s diykey/tests -t .
 
+FROM deps AS inference
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=src /src/diykey/ ./
+COPY --from=models /out/ models/
+COPY --from=export-venv /export-venv /export-venv
+COPY --from=export-venv /clip-venv /clip-venv
+COPY --from=export-venv /src/tools/model_export /opt/diy-key/tools/model_export
+COPY --from=converter /rknn-venv /rknn-venv
+WORKDIR /opt/diy-key
+ENV DIYKEY_CONVERT_PYTHON=/export-venv/bin/python \
+    DIYKEY_RKNN_PYTHON=/rknn-venv/bin/python \
+    DIYKEY_CLIP_EXPORT_PYTHON=/clip-venv/bin/python \
+    DIYKEY_CONVERT_JOBS=/convert-jobs \
+    DIYKEY_MODEL_LIBRARY=/models-lib \
+    PYTHONUNBUFFERED=1 \
+    OPENVINO_TELEMETRY_OPTOUT=1
+CMD ["python", "-m", "diykey.ai.modeld_http"]
+
 FROM deps
 COPY --from=src /src/diykey/ ./
 COPY --from=models /out/ models/
-
 # Adoption state (token, TLS keypair the console pins): keep this volume across upgrades.
 VOLUME ["/state"]
 

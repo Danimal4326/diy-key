@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The shared detector and converter service. Run this once per Docker host:
+#
+#   docker compose -f deploy/docker/compose.inference.yaml up -d --build
+#
+# The key and any diy-port container on the `diy-inference` network find this service at
+# http://inference:8090, so a second instance reuses it. The inference container also runs the
+# model converter child, sharing `diy-key_convert-jobs` and `models-lib` with the key. To start it
+# together with the key, use compose.all.yaml instead.
+name: diy-inference
+
+services:
+  inference:
+    # A tag of its own: compose cannot build one tag twice at once (compose.all.yaml), and the
+    # build cache makes the second image nearly free.
+    image: diy-inference:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: inference
+      args:
+        WITH_RAM_PLUS: ${DIYKEY_WITH_RAM_PLUS:-0}
+        WITH_CLIP: ${DIYKEY_WITH_CLIP:-1}
+        WITH_FACE_ENHANCE: ${DIYKEY_WITH_FACE_ENHANCE:-0}
+        WITH_PACKAGE: ${DIYKEY_WITH_PACKAGE:-0}
+        WITH_RKNN: ${DIYKEY_WITH_RKNN:-1}
+    command: ["python", "-m", "diykey.ai.modeld_http"]
+    working_dir: /opt/diy-key
+    restart: unless-stopped
+    init: true
+    environment:
+      # The image's built-in detector; override when the model lives on the host.
+      DIYKEY_RAM_MODEL: ${DIYKEY_MODELD_MODEL:-/opt/diy-key/diykey/models/yolov9-s-320.onnx}
+      DIYKEY_RAM_DEVICE: ${DIYKEY_RAM_DEVICE:-}
+      DIYKEY_RKNN_TARGET: ${DIYKEY_RKNN_TARGET:-}
+      DIY_MODELD_TOKEN: ${DIYKEY_MODELD_TOKEN:-}
+      DIY_MODELD_BIND: 0.0.0.0
+      DIY_MODELD_PORT: "8090"
+      DIYKEY_CONVERT_JOBS: /convert-jobs
+      DIYKEY_MODEL_LIBRARY: /models-lib
+    volumes:
+      - ${DIYKEY_MODELS_DIR:-./models}:/models:ro
+      - ${DIYKEY_MODEL_LIBRARY_DIR:-./models-lib}:/models-lib
+      - convert-jobs:/convert-jobs
+    ports:
+      # Host-network diy-port containers use http://127.0.0.1:8090. Remote clients use
+      # the host's address and the same port, or their own inference container.
+      - "8090:8090"
+    networks: [diy-inference]
+    # The converter child runs third-party exporter code and shares the detector's cgroup.
+    # Keep the container behind the key and an NVR for CPU time; the detector inherits this share.
+    cpu_shares: 256
+    cpus: ${DIYKEY_CONVERT_CPUS:-0}
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 20s
+
+networks:
+  diy-inference:
+    name: diy-inference
+
+volumes:
+  convert-jobs:
+    name: diy-key_convert-jobs

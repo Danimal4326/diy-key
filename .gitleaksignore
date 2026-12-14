@@ -1,0 +1,13 @@
+# False positives from the generic-api-key rule, all in published history:
+# SHA-256 digests, model names and environment-variable names. Fingerprint form
+# is commit:file:rule:line.
+4813de6f7e8621063a8fe3de8fd41a235c907cf0:diykey/tests/test_models_lib.py:generic-api-key:590
+c4697ac796856039448c49fc958f1c38f4239221:docker/postgres-hybrid/Dockerfile:generic-api-key:25
+c4697ac796856039448c49fc958f1c38f4239221:docker/postgres-hybrid/Dockerfile:generic-api-key:28
+7e94ad93c0adb233f2a71c999d5229f4e24f0df7:docker/compose.vlm.yaml:generic-api-key:13
+31f19e42aecf1338cf5803e11a0216e259367ce4:diykey/tests/test_vlm_describe.py:generic-api-key:192
+7b09f5684fbce4ecb0578579fe5667f5339c83db:scripts/model_export/export_owlv2.py:generic-api-key:55
+7b09f5684fbce4ecb0578579fe5667f5339c83db:scripts/model_export/export_owlv2.py:generic-api-key:56
+7b09f5684fbce4ecb0578579fe5667f5339c83db:scripts/model_export/export_owlv2.py:generic-api-key:57
+6965ade7d3b7543ec2bce609610ca998a5104146:diykey/tests/test_clip_embed.py:generic-api-key:17
+53ad330b8f9ba09230b38a64a97ee0ea5e16e0e0:diykey/tests/test_clip_embed.py:generic-api-key:17

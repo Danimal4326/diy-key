@@ -19,13 +19,16 @@ import logging
 import os
 import threading
 import time
+from http.client import HTTPException
 
 import cv2
 import numpy as np
 
 from diykey.ai import clip_embed
+from diykey.ai import modeld
 from diykey.ai import ov_session
 from diykey.ai import reid_model
+from diykey.ai import rknn_model
 
 log = logging.getLogger("diykey.ram")
 
@@ -448,20 +451,172 @@ def plus_filter(plus_tags, object_type):
     return out
 
 
+class _RknnYoloSession:
+    """The part of an onnxruntime session RamTagger uses, on the Rockchip NPU.
+
+    The converter writes the input size and COCO names beside the .rknn file as
+    `<model>.rknn.json` (RKNN does not keep ONNX metadata). The int8 model takes NHWC uint8 and
+    answers boxes and class scores as two tensors (see tools/model_export/rknn_convert.py).
+    `<model>.rknn.check.npz` holds one image and what the ONNX model found in it; a model that
+    does not find the same here is refused.
+    """
+
+    def __init__(self, path):
+        import types
+        self.path = path
+        self.model = rknn_model.RknnModel(path)
+        side = rknn_model.read_sidecar(path)
+        self.size = int(side.get("input_size") or 0)
+        self.names = side.get("names")
+        if not self.size or not isinstance(self.names, dict):
+            raise RuntimeError(f"RKNN detector {path} needs {rknn_model.sidecar(path)} "
+                               "with input_size and names")
+        self.input_name = "images"
+        self._types = types
+        self._check()
+
+    def _check(self):
+        try:
+            with np.load(self.path + ".check.npz") as ref:
+                image, expected = ref["image"], ref["expected"]
+        except (OSError, KeyError, ValueError) as e:
+            raise RuntimeError(f"no usable {os.path.basename(self.path)}.check.npz: {e}")
+        x = image.transpose(2, 0, 1)[None].astype(np.float32) / 255
+        rows = self.run(None, {self.input_name: x})[0][0].T
+        for cls, *box in expected:
+            hits = rows[rows[:, 4 + int(cls)] >= 0.35, :4]
+            if not any(_iou(box, hit) >= 0.6 for hit in hits):
+                raise RuntimeError(f"RKNN detector misses class {int(cls)} that the ONNX "
+                                   "model found in the reference image")
+
+    def get_inputs(self):
+        return [self._types.SimpleNamespace(
+            name=self.input_name, shape=[1, 3, self.size, self.size])]
+
+    def get_outputs(self):
+        return [self._types.SimpleNamespace(name="output", shape=[1, 84, None])]
+
+    def get_modelmeta(self):
+        return self._types.SimpleNamespace(
+            custom_metadata_map={"names": repr(self.names)})
+
+    def get_providers(self):
+        return ["RKNN"]
+
+    def run(self, names, feed):
+        x = np.rint(feed[self.input_name] * 255).astype(np.uint8).transpose(0, 2, 3, 1)
+        boxes, scores = self.model.infer([np.ascontiguousarray(x)])[:2]
+        return [np.concatenate([boxes.reshape(1, 4, -1),
+                                scores.reshape(1, len(self.names), -1)], axis=1)]
+
+
+def _iou(a, b):
+    """Overlap of two (centre x, centre y, width, height) boxes."""
+    w = min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2)
+    h = min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2)
+    inter = max(w, 0) * max(h, 0)
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
+# Seconds between looks for a daemon that is away or has not appeared yet.
+DAEMON_RETRY_S = 30.0
+
+
 class RamTagger:
-    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None):
+    """With a daemon (`remote`, a ("url"|"socket", address) pair) detection runs there and the
+    local model is not loaded. `find` returns such a pair or None; with it the tagger moves to a
+    daemon that appears later, and back to the local model while the daemon is away."""
+
+    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote=None, find=None):
+        self.conf, self.iou = conf, iou
+        self.model_path = model_path
+        self.remote, self.find = remote, find
+        self._next_look = time.monotonic() + DAEMON_RETRY_S
+        self._load_lock = threading.Lock()
+        self.session = None
+        self.input_name = None
+        self.size = 0
+        self.labels = {}
         if plus_path is None:
             from diykey.core import config
             plus_path = config.model_path("DIYKEY_RAM_PLUS_MODEL", what="RAM++")
         self.plus = RamPlus(plus_path) if plus_path else None
-        self.session = ov_session.session(model_path, ["CPUExecutionProvider"])
-        inp = self.session.get_inputs()[0]
+        if remote:
+            log.info("RAM tagger: detector at %s", remote[1])
+        else:
+            self._local_session()
+
+    def _local_session(self):
+        """The local model's session, loaded at first use."""
+        with self._load_lock:
+            if self.session is None:
+                self._load(self.model_path)
+            # Read under the lock: another thread may drop it once the daemon answers.
+            return self.session
+
+    def _load(self, model_path):
+        device = os.environ.get("DIYKEY_RAM_DEVICE", "").strip().lower()
+        rknn_path = (rknn_model.model_for(model_path)
+                     if device in ("npu", "rknn", "rockchip") or
+                     model_path.lower().endswith(".rknn") else None)
+        session = None
+        if rknn_path and os.path.exists(rknn_path) and rknn_model.available():
+            try:
+                session = _RknnYoloSession(rknn_path)
+            except Exception as e:  # noqa: BLE001 - fall back to the ONNX model
+                log.warning("RAM tagger: RKNN model %s not usable (%r); using the CPU",
+                            rknn_path, e)
+        if session is None:
+            if model_path.lower().endswith(".rknn"):
+                raise RuntimeError(f"RKNN detector {model_path} is not usable")
+            if rknn_path and not (os.path.exists(rknn_path) and rknn_model.available()):
+                log.warning("RAM tagger: %s is missing or rknnlite is not installed; using "
+                            "the CPU", rknn_path)
+            session = ov_session.session(model_path, ["CPUExecutionProvider"])
+        inp = session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])
-        names = self.session.get_modelmeta().custom_metadata_map.get("names")
-        self.labels = ast.literal_eval(names) if names else {}
-        self.conf, self.iou = conf, iou
-        log.info("RAM tagger: %s (%dpx, %d classes)", model_path, self.size, len(self.labels))
+        raw_names = session.get_modelmeta().custom_metadata_map.get("names")
+        try:
+            labels = ast.literal_eval(raw_names) if isinstance(raw_names, str) else raw_names
+        except (ValueError, SyntaxError):
+            labels = {}
+        self.labels = {}
+        if isinstance(labels, dict):
+            for key, value in labels.items():
+                try:
+                    self.labels[int(key)] = value
+                except (TypeError, ValueError):
+                    pass
+        used = session.path + " on Rockchip NPU" \
+            if isinstance(session, _RknnYoloSession) else model_path
+        log.info("RAM tagger: %s (%dpx, %d classes)", used, self.size, len(self.labels))
+        self.session = session
+
+    def _daemon(self):
+        """The daemon to use for this frame, looking again when the last look is old."""
+        if self.remote or not self.find or time.monotonic() < self._next_look:
+            return self.remote
+        self._next_look = time.monotonic() + DAEMON_RETRY_S
+        found = self.find()
+        if found:
+            log.info("RAM tagger: detector now at %s", found[1])
+            self.remote = found
+        return found
+
+    def _detect_remote(self, remote, img_bgr):
+        kind, address = remote
+        rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+        send = modeld.http_request if kind == "url" else modeld.request
+        out = []
+        for item in send(address, rgb):
+            score = float(item.get("score") or 0.0)
+            if score < self.conf:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in (item.get("box") or [0, 0, 0, 0]))
+            out.append((str(item.get("label") or ""), score, (x1, y1, x2 - x1, y2 - y1)))
+        return out
 
     def _letterbox(self, img):
         h, w = img.shape[:2]
@@ -475,9 +630,28 @@ class RamTagger:
     def detect(self, img_bgr):
         """[(label, score, (x, y, w, h) in image pixels)], after NMS."""
         t0 = time.monotonic()
+        remote = self._daemon()
+        if remote:
+            try:
+                out = self._detect_remote(remote, img_bgr)
+                if self.session is not None:
+                    # Only now that it has answered a frame: a healthy daemon can still refuse
+                    # them (wrong token), and reloading ours every retry would cost seconds.
+                    with self._load_lock:
+                        self.session = None
+                _prof_add("yolo", t0)
+                return out
+            except (OSError, ValueError, HTTPException) as e:
+                if not self.find:
+                    raise
+                log.warning("RAM tagger: detector at %s failed (%s); using the local model",
+                            remote[1], e)
+                self.remote = None
+                self._next_look = time.monotonic() + DAEMON_RETRY_S
+        session = self._local_session()
         canvas, scale, left, top = self._letterbox(img_bgr)
         x = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None].astype(np.float32) / 255
-        out = self.session.run(None, {self.input_name: x})[0][0].T  # [N, 4 + classes]
+        out = session.run(None, {self.input_name: x})[0][0].T  # [N, 4 + classes]
         _prof_add("yolo", t0)
         scores = out[:, 4:]
         cls = scores.argmax(1)

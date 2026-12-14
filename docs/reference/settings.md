@@ -116,6 +116,7 @@ The reporter starts by default and idles until configured, in the web console or
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
 | `DIYKEY_RAM_MODEL` **console** | `/path/to/yolov9-s-320.onnx` | all | COCO ONNX detector. Unset: no RAM result. 0/off also stops offering Recognize Anything and retroactive processing. |
+| `DIYKEY_RAM_DEVICE` **console** |  | Linux | rknn runs the .rknn file beside DIYKEY_RAM_MODEL on a Rockchip NPU; empty uses onnxruntime or OpenVINO. |
 | `DIYKEY_RAM_PLUS_MODEL` **console** | `/path/to/ram_plus.onnx` | all | Optional second stage: RAM++. |
 | `DIYKEY_RAM_PLUS_PROVIDER` | `coreml` | macOS | coreml (default) or cpu. |
 | `DIYKEY_RAM_PLUS_MAX` **console** | `16` | all | Tags kept per image. |
@@ -155,7 +156,8 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
-| `DIYKEY_FACE_MODELS` **console** | `/path/to/models` | all | Folder with face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx (default: the package's models/ folder). |
+| `DIYKEY_FACE_DEVICE` **console** |  | Linux | Face recognition device: empty uses YuNet + SFace on the CPU; npu uses RetinaFace on the Rockchip NPU and keeps the 128-d SFace embedder on the CPU. The NPU path needs rknnlite and RetinaFace_mobile320.rknn in the face model folder. |
+| `DIYKEY_FACE_MODELS` **console** | `/path/to/models` | all | Folder with face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx (default: the package's models/ folder). For the Rockchip NPU path, also put RetinaFace_mobile320.rknn there. |
 | `DIYKEY_FACE_THRESH` **console** | `0.8` | all | YuNet score floor. |
 | `DIYKEY_FACE_EMBED_MIN_NORM` | `7.0` | all | Drop poor SFace vectors (0 keeps all). |
 | `DIYKEY_FACE_MASK_CONF` | `90` | all | The fixed mask confidence reported (no mask model). |
@@ -265,6 +267,16 @@ Parcels left in view of the listed cameras become package detections on their ev
 | `DIYKEY_ACCEL` **console** | `openvino` | Docker, Linux | openvino: models may run on an Intel GPU or NPU. |
 | `DIYKEY_OPENVINO_DEVICE` **console** | `GPU` | Docker, Linux | The device for features left on auto. |
 | `DIYKEY_TORCH_THREADS` **console** | `8` | all | Threads for CLIP, torch re-ID, face enhance and the transformers VLM (default: cores, at most 8). |
+
+## Inference
+
+The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other models stay in the key.
+
+| Setting | Example | Runtimes | What it does |
+|---|---|---|---|
+| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. The orchestrator can't change it. |
+| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. The orchestrator can't change it. |
+| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. The orchestrator can't change it. |
 
 ## Task queue
 
