@@ -206,6 +206,75 @@ class TestRunJob(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 conv._rknn(self.lib, self.lib, "coco-detector")
 
+    def test_face_pair_runs_the_rknn_step(self):
+        face = dict(self.exporters["ok"], id="face_pair", kind="face-pair", entry=".")
+        self.exporters["face_pair"] = face
+        converter.BY_ID["face_pair"] = face
+        self.addCleanup(converter.BY_ID.pop, "face_pair", None)
+        job_id = self.queue("face_pair")
+        conv = self.converter()
+        conv.rknn_target = "rk3588"
+        with mock.patch.object(run_job.rknn_convert, "convert_folder",
+                               return_value=[]) as convert:
+            conv.serve(once=True)
+        convert.assert_called_once()
+        self.assertEqual(self.status(job_id)["state"], "done", self.log(job_id))
+
+    def test_existing_file_is_replaced_when_its_content_changes(self):
+        os.makedirs(self.lib, exist_ok=True)
+        conv = self.converter()
+        exporter = dict(self.exporters["ok"], id="face_pair", kind="face-pair",
+                        entry=".", model_name="YuNet + SFace")
+        first = os.path.join(self.tmp.name, "staging1")
+        os.makedirs(first)
+        with open(os.path.join(first, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(first, "RetinaFace_mobile320.rknn"), "wb") as f:
+            f.write(b"old")
+        model_id = conv._install(self.jobs, first, exporter, {"inputs": [], "outputs": []})
+        dest = os.path.join(self.lib, model_id)
+        second = os.path.join(self.tmp.name, "staging2")
+        os.makedirs(second)
+        with open(os.path.join(second, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(second, "RetinaFace_mobile320.rknn"), "wb") as f:
+            f.write(b"new")
+        second_id = conv._install(self.jobs, second, exporter, {"inputs": [], "outputs": []})
+        self.assertEqual(second_id, model_id)
+        with open(os.path.join(dest, "RetinaFace_mobile320.rknn"), "rb") as f:
+            self.assertEqual(f.read(), b"new")
+
+    def test_replacing_a_symlinked_model_file_does_not_write_through_it(self):
+        os.makedirs(self.lib, exist_ok=True)
+        conv = self.converter()
+        exporter = dict(self.exporters["ok"], id="face_pair", kind="face-pair",
+                        entry=".", model_name="YuNet + SFace")
+        first = os.path.join(self.tmp.name, "staging1")
+        os.makedirs(first)
+        with open(os.path.join(first, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(first, "RetinaFace_mobile320.rknn"), "wb") as f:
+            f.write(b"old")
+        model_id = conv._install(self.jobs, first, exporter, {"inputs": [], "outputs": []})
+        dest = os.path.join(self.lib, model_id)
+        target = os.path.join(self.tmp.name, "target")
+        with open(target, "wb") as f:
+            f.write(b"target-old")
+        os.unlink(os.path.join(dest, "RetinaFace_mobile320.rknn"))
+        os.symlink(target, os.path.join(dest, "RetinaFace_mobile320.rknn"))
+        second = os.path.join(self.tmp.name, "staging2")
+        os.makedirs(second)
+        with open(os.path.join(second, "fake.onnx"), "wb") as f:
+            f.write(self.onnx)
+        with open(os.path.join(second, "RetinaFace_mobile320.rknn"), "wb") as f:
+            f.write(b"new")
+        conv._install(self.jobs, second, exporter, {"inputs": [], "outputs": []})
+        self.assertFalse(os.path.islink(os.path.join(dest, "RetinaFace_mobile320.rknn")))
+        with open(os.path.join(dest, "RetinaFace_mobile320.rknn"), "rb") as f:
+            self.assertEqual(f.read(), b"new")
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"target-old")
+
     def test_existing_model_gets_the_new_rknn_files(self):
         os.makedirs(self.lib, exist_ok=True)
         conv = self.converter()
@@ -397,6 +466,25 @@ class TestHelpers(unittest.TestCase):
     def test_slug(self):
         self.assertEqual(run_job.slug("OSNet_ain x1.0"), "osnet-ain-x1-0")
         self.assertEqual(run_job.slug("..//"), "model")
+
+    def test_face_pair_id_ignores_the_optional_rknn_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("face_detection_yunet_2023mar.onnx",
+                         "face_recognition_sface_2021dec.onnx",
+                         "RetinaFace_mobile320.onnx"):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(name.encode())
+            exporter = {"id": "face_pair", "kind": "face-pair", "entry": ".",
+                        "model_name": "YuNet + SFace", "licence": "MIT / Apache-2.0",
+                        "script": "export_face.py", "pins": {"REF": "x"}}
+            first = run_job.build_manifest(d, exporter, converter,
+                                           {"inputs": [], "outputs": []})
+            with open(os.path.join(d, "RetinaFace_mobile320.rknn"), "wb") as f:
+                f.write(b"rknn")
+            second = run_job.build_manifest(d, exporter, converter,
+                                            {"inputs": [], "outputs": []})
+        self.assertEqual(first["id"], second["id"])
+        self.assertNotEqual(first["sha256"], second["sha256"])
 
     def test_folder_manifest_hashes_the_file_list(self):
         with tempfile.TemporaryDirectory() as d:

@@ -43,7 +43,7 @@ def fetch(url, dest, digest):
         return dest
     print(f"downloading {url}")
     tmp = dest + ".part"
-    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
+    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
         for block in iter(lambda: r.read(1 << 20), b""):
             f.write(block)
     got = sha256(tmp)

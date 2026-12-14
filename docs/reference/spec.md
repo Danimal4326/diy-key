@@ -425,9 +425,10 @@ Ubiquiti's file, mounted by the user under `/models`.
 
 - **Export** (`tools/model_export/`, documented in its `README.md`). One script per model that is
   not published in the form the key loads: `export_yolov9.py`, `export_ram_plus.py`,
-  `export_clip.py`, `export_osnet.py`, `export_gfpgan.py`, `export_owlv2.py`. Each pins its source,
-  checks every download's sha256, exports, and checks the result before writing. They need torch,
-  so they run in their own venv or the Docker build, never in the key.
+  `export_clip.py`, `export_osnet.py`, `export_gfpgan.py`, `export_face.py`, `export_owlv2.py`.
+  Each pins its source, checks every download's sha256, exports, and checks the result before
+  writing. Most need torch; `export_face.py` only downloads. They run in their own venv or the
+  Docker build, never in the key.
 - **The converter** (`tools/model_export/run_job.py`). The web console cannot run exporters; it
   writes a job folder (`job.json`, then `status.json` and `log.txt` from the converter, `cancel`
   to stop; protocol in `diykey/library/converter.py`). The converter takes the oldest queued job, runs

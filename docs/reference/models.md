@@ -12,7 +12,7 @@ format is refused at load time, with a warning in the log, and that feature stay
 | Extra tags (optional) | `DIYKEY_RAM_PLUS_MODEL` | RAM++ swin-L, ONNX | `DIYKEY_WITH_RAM_PLUS=1` | `tools/model_export/export_ram_plus.py` |
 | Find Anything | `DIYKEY_CLIP_MODEL` | CLIP ViT-L/14 (OpenAI weights), OpenVINO IR | built in | `tools/model_export/export_clip.py` |
 | Person re-ID, tap-to-find | `DIYKEY_REID_MODEL` | OSNet-AIN x1.0 MSMT17, ONNX | built in | `tools/model_export/export_osnet.py` |
-| Face recognition | `DIYKEY_FACE_MODELS` (folder) | YuNet 2023mar + SFace 2021dec | built in | the two `.onnx` files from opencv_zoo (URLs and sha256 in `deploy/docker/Dockerfile`) |
+| Face recognition | `DIYKEY_FACE_MODELS` (folder) | YuNet 2023mar + SFace 2021dec | built in | `tools/model_export/export_face.py` (also fetches the RetinaFace ONNX for the Rockchip NPU) |
 | Faces-page Enhance (optional) | `DIYKEY_FACE_ENHANCE_MODEL` | GFPGAN v1.3, ONNX | `DIYKEY_WITH_FACE_ENHANCE=1` | `tools/model_export/export_gfpgan.py` |
 | Package detection (optional, per camera) | `DIYKEY_PACKAGE_MODEL` | OWLv2 B/16 with fixed prompts, ONNX | `DIYKEY_WITH_PACKAGE=1` | `tools/model_export/export_owlv2.py` |
 | Licence plates: reading | `DIYKEY_LPR_OCR_MODEL` | `cct-s-v2-global-model` | built in (build arg `LPR_OCR_MODEL`) | a model name (downloaded on first use), or a local model, see below |
@@ -82,8 +82,9 @@ Cancel. The result goes into the model library as a folder with a `model.json` (
 sha256, source `convert:<exporter>`, licence, pinned source), and the feature's model drop-down
 lists it.
 
-The exporters need torch, which the key's runtime does not need for inference, so the key runs
-them in a separate converter process. In Docker that process is a child of the inference
+Most exporters need torch, which the key's runtime does not need for inference, so the key runs
+them in a separate converter process; `export_face.py` only downloads the pinned OpenCV Zoo and
+Rockchip files. In Docker that process is a child of the inference
 container; a checkout runs it from the export venv. It takes one job at a time, runs the
 exporter under `nice -n 15` with at most 8 threads, and downloads only the pinned sources,
 each checked against its sha256. It needs internet access while it downloads.
@@ -93,6 +94,7 @@ each checked against its sha256. It needs internet access while it downloads.
 | `export_osnet.py` | 9.5 MB | 17 MB | - |
 | `export_yolov9.py` | 28 MB | weights and a git checkout | - |
 | `export_gfpgan.py` | 342 MB | 349 MB | about 3 GB |
+| `export_face.py` | 40 MB | 40 MB | - |
 | `export_owlv2.py` | 343 MB | 0.6 GB | about 4 GB |
 | `export_clip.py` | 860 MB | 1.7 GB | about 6 GB |
 | `export_ram_plus.py` | 1.85 GB | about 3 GB | several GB |
@@ -114,8 +116,9 @@ key's jobs volume, and the key-only stack has no converter.
 For RKNN conversion, keep `DIYKEY_WITH_RKNN=1` (the default) and set
 `DIYKEY_RKNN_TARGET=rk3588` in `.env`. Toolkit2 2.3.2 has an arm64 wheel, so the converter
 can run on the board. After exporting a COCO detector the job also builds an int8
-`.rknn`, calibrated on 20 COCO images it downloads from Rockchip's model zoo. If that step
-fails, the job says so in its log and installs the ONNX model alone.
+`.rknn`, calibrated on 20 COCO images it downloads from Rockchip's model zoo. After a face
+export it builds `RetinaFace_mobile320.rknn` with the model zoo's RetinaFace recipe. If that
+step fails, the job says so in its log and installs the ONNX model alone.
 
 **macOS and Linux.** Run the converter from a checkout, in the export venv from
 [tools/model_export/README.md](../../tools/model_export/README.md#setup), with the console's

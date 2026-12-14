@@ -40,7 +40,7 @@ MB = 1 << 20
 
 DOCKER_START = "docker compose -f compose.all.yaml up -d"
 
-# The six exporters, from tools/model_export/README.md and each script's docstring and
+# The seven exporters, from tools/model_export/README.md and each script's docstring and
 # constants. `pins` are the scripts' own constants (test_library_converter checks them against the
 # scripts); the scripts download and sha256-check the sources themselves. Sizes, downloads,
 # memory and CPU time are the README's words; None where it states none.
@@ -118,6 +118,24 @@ EXPORTERS = (
         "pins": {"REF": "2eac2033893ca7f427f4035d80fe95b92649ac56",
                  "WEIGHTS_SHA256":
                      "c953a88f2727c85c3d9ae72e2bd4846bbaf59fe6972ad94130e23e7017524a70"},
+    },
+    {
+        "id": "face_pair", "script": "export_face.py", "name": "YuNet + SFace",
+        "kind": "face-pair", "setting": "DIYKEY_FACE_MODELS",
+        "output": "YuNet + SFace + RetinaFace_mobile320.onnx (RKNN when enabled)",
+        "entry": ".", "model_name": "YuNet + SFace",
+        "approx_bytes": 40 * MB, "download_bytes": 40 * MB, "memory": None,
+        "cpu_time": "a few seconds", "approx_minutes": 0.1,
+        "licence": "MIT / Apache-2.0", "needs_ack": "", "ack_text": "",
+        "source": "opencv/opencv_zoo at a pinned commit and Rockchip's rknn_model_zoo "
+                  "RetinaFace ONNX; every file is sha256-checked",
+        "pins": {"OPENCV_ZOO_REF": "48b10fa505aeb51fbd127fc60a5c660040e823b7",
+                 "YUNET_SHA256":
+                     "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+                 "SFACE_SHA256":
+                     "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+                 "RETINAFACE_SHA256":
+                     "1061ac88e7c833cf058c3e8eb50367dc5e3daadcc14967b5dede8ac4409b86fa"},
     },
     {
         "id": "owlv2", "script": "export_owlv2.py", "name": "OWLv2 B/16 (package prompts)",

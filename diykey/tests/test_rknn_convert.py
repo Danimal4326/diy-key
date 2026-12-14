@@ -6,6 +6,7 @@ import os
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -38,8 +39,18 @@ class ConvertTest(unittest.TestCase):
 
     def test_other_kinds_are_not_converted(self):
         with tempfile.TemporaryDirectory() as folder:
-            for kind in ("reid", "face-pair", "clip"):
+            for kind in ("reid", "clip"):
                 self.assertEqual(rknn_convert.convert_folder(folder, kind, "rk3588"), [])
+
+    def test_face_pair_uses_the_retinaface_recipe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, rknn_convert.FACE_ONNX)
+            open(path, "wb").close()
+            with mock.patch.object(rknn_convert, "convert_face",
+                                   return_value=[path + ".rknn"]) as convert:
+                self.assertEqual(rknn_convert.convert_folder(folder, "face-pair", "rk3588"),
+                                 [path + ".rknn"])
+            convert.assert_called_once_with(path, "rk3588", None)
 
     def test_calibration_images_are_pinned(self):
         self.assertEqual(len(rknn_convert.CALIB), 20)

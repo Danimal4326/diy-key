@@ -74,6 +74,13 @@ CALIB = (
 # normal; YOLOv8n 640 188 of 209 with normal, 155 with kl_divergence. mmse is too slow there.
 ALGORITHM = "kl_divergence"
 
+# RetinaFace, the face detector on the Rockchip NPU. The model zoo publishes the ONNX and a
+# one-image calibration set; the conversion settings are its Python convert.py.
+FACE_ONNX = "RetinaFace_mobile320.onnx"
+FACE_CALIB_URL = ("https://raw.githubusercontent.com/airockchip/rknn_model_zoo/"
+                  "bad6c7334531becaf90a561988519b7bec34d0ab/examples/RetinaFace/model/test.jpg")
+FACE_CALIB_SHA256 = "25efa6be22e9a7e87a2e8b2020f88ac1cbd38a06b49b2cb379e2bba9fca2b6fc"
+
 
 def calibration_images(folder):
     from _common import fetch
@@ -191,8 +198,49 @@ def convert_detector(path, target, calib_dir, algorithm=ALGORITHM):
     return [out, out + ".json", out + ".check.npz"]
 
 
+def convert_face(path, target, calib_dir=None):
+    """Convert RetinaFace_mobile320.onnx with the model zoo's quantization recipe."""
+    import tempfile
+    from _common import fetch
+
+    if calib_dir:
+        return _convert_face(path, target, calib_dir, fetch)
+    with tempfile.TemporaryDirectory() as tmp:
+        return _convert_face(path, target, tmp, fetch)
+
+
+def _convert_face(path, target, calib_dir, fetch):
+    os.makedirs(calib_dir, exist_ok=True)
+    image = fetch(FACE_CALIB_URL, os.path.join(calib_dir, "RetinaFace-test.jpg"),
+                  FACE_CALIB_SHA256)
+    dataset = os.path.join(calib_dir, "RetinaFace-dataset.txt")
+    with open(dataset, "w", encoding="utf-8") as f:
+        f.write(image + "\n")
+    out = os.path.splitext(path)[0] + ".rknn"
+    from rknn.api import RKNN
+    rk = RKNN(verbose=False)
+    try:
+        if rk.config(mean_values=[[104, 117, 123]], std_values=[[1, 1, 1]],
+                     target_platform=target) != 0:
+            raise RuntimeError(f"config failed for {path}")
+        if rk.load_onnx(model=path) != 0:
+            raise RuntimeError(f"load_onnx failed for {path}")
+        if rk.build(do_quantization=True, dataset=dataset) != 0:
+            raise RuntimeError(f"build failed for {path}")
+        if rk.export_rknn(out) != 0:
+            raise RuntimeError(f"export_rknn failed for {path}")
+    finally:
+        rk.release()
+    return [out]
+
+
 def convert_folder(folder, kind, target, calib_dir=None, algorithm=ALGORITHM):
-    """Convert the folder's detector; return the files written ([] for any other kind)."""
+    """Convert the folder's detector or face model; return the files written."""
+    if kind == "face-pair":
+        path = os.path.join(folder, FACE_ONNX)
+        if not os.path.isfile(path):
+            return []
+        return convert_face(path, target, calib_dir)
     if kind != "coco-detector":
         return []
     onnx_path = next((os.path.join(folder, n) for n in sorted(os.listdir(folder))
