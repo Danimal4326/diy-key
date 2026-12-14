@@ -257,7 +257,7 @@ pull request.
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first
 change; participation is covered by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). The project context
-for coding agents is in [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md).
+for coding agents is in [AGENTS.md](AGENTS.md).
 
 ## Credits
 

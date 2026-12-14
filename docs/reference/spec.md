@@ -249,7 +249,7 @@ changing them needs no restart.
 
 ## 6. The protocol at a glance
 
-Facts below come from Protect's code and live captures; `CLAUDE.md` has the details and sources.
+Facts below come from Protect's code and live captures; `AGENTS.md` has the details and sources.
 
 ### Ports
 

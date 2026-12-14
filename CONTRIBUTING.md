@@ -97,7 +97,7 @@ issue.
 
 Welcome, under the same rules. You are the author: read and understand every line, run the tests
 yourself, and check that the Protect facts it states have a source. Project context for coding
-agents is in [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md).
+agents is in [AGENTS.md](AGENTS.md).
 
 ## Licence
 
