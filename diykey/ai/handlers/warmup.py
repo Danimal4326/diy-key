@@ -193,7 +193,7 @@ def _get_tagger():
             from diykey.ai import modeld
             mode = modeld.mode()
             find = modeld.finder(mode)
-            remote = find() if find else (modeld.discover(wait=0) if mode == "auto" else None)
+            remote = find() if (mode == "remote" and find) else None
             if remote:
                 with _tagger_lock:
                     if _tagger is None:
