@@ -21,6 +21,9 @@ allow:/home/ovms
 path:deploy/docker/vlm/graph.pbtxt
 allow:/home/ovms
 
+# This file quotes range literals in its own rules; it holds no addresses.
+path:.leaksignore
+
 # Licensed web console assets: the UI serves the fonts, and docs link the screenshots and tour.
 path:diykey/webui/fonts/*.woff2
 path:docs/images/*.png
@@ -30,3 +33,8 @@ path:docs/images/*.gif
 path:aikey-emu/tests/*
 path:diykey/stage5_faceid/models/*.jpg
 path:diykey/stage6_orchestrator/client.py
+
+# RFC range constants in the orchestrator client, including copies before the inline
+# leak-allow comments were added. A literal host address still fails the scan.
+allow:ipaddress\.ip_network\("(?:100\.64\.0\.0/10|10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|fc00::/7)"\)
+allow:100\.64\.0\.0/10 address
