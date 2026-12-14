@@ -528,10 +528,12 @@ class RamTagger:
     local model is not loaded. `find` returns such a pair or None; with it the tagger moves to a
     daemon that appears later, and back to the local model while the daemon is away."""
 
-    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote=None, find=None):
+    def __init__(self, model_path, conf=0.35, iou=0.5, plus_path=None, remote=None, find=None,
+                 fallback_local=False):
         self.conf, self.iou = conf, iou
         self.model_path = model_path
         self.remote, self.find = remote, find
+        self.fallback_local = fallback_local
         self._next_look = time.monotonic() + DAEMON_RETRY_S
         self._load_lock = threading.Lock()
         self.session = None
@@ -644,6 +646,11 @@ class RamTagger:
             except (OSError, ValueError, HTTPException) as e:
                 if not self.find:
                     raise
+                if not self.fallback_local:
+                    log.warning("RAM tagger: detector at %s failed (%s); "
+                                "waiting for the shared detector", remote[1], e)
+                    self._next_look = time.monotonic() + DAEMON_RETRY_S
+                    return []
                 log.warning("RAM tagger: detector at %s failed (%s); using the local model",
                             remote[1], e)
                 self.remote = None

@@ -288,6 +288,9 @@ The shared daemon serves the object detector plus optional face and LPR endpoint
 | `DIYKEY_LPR_MODE` | `local` | all | remote sends plate crops to the shared /lpr endpoint; local keeps fast-alpr in the key. The orchestrator can't change it. |
 | `DIYKEY_LPR_MODELD_URL` |  | all | Plate endpoint URL; blank uses DIYKEY_MODELD_URL. The orchestrator can't change it. |
 | `DIYKEY_LPR_MODELD_TOKEN` |  | all | Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN. The orchestrator can't change it. |
+| `DIYKEY_MODELD_FALLBACK` |  | all | Set to local to load the local detector when remote inference is unavailable. Default: wait for the shared daemon. The orchestrator can't change it. |
+| `DIYKEY_FACE_FALLBACK` |  | all | Set to local to load the local face models when the shared face endpoint is unavailable. Default: wait for it. The orchestrator can't change it. |
+| `DIYKEY_LPR_FALLBACK` |  | all | Set to local to load the local plate models when the shared LPR endpoint is unavailable. Default: wait for it. The orchestrator can't change it. |
 
 ## Task queue
 

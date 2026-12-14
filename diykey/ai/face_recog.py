@@ -425,7 +425,12 @@ def _infer_fn():
     backend = _face_backend()
     fn = backend.infer_fn()
     if fn is None and backend is _remote_models:
-        log.warning("face: shared inference unavailable; using the local face models")
+        from diykey.ai import remote_infer
+        if not remote_infer.face_fallback():
+            log.warning("face: shared inference unavailable; waiting for it")
+            return None
+        log.warning("face: shared inference unavailable; "
+                    "DIYKEY_FACE_FALLBACK=local loads the local face models")
         return _models.infer_fn()
     if fn is None and backend is _rknn_models:
         log.warning("face: Rockchip NPU unavailable; using YuNet + SFace on the CPU")
@@ -437,7 +442,8 @@ def _embed_fn():
     backend = _face_backend()
     fn = backend.embed_fn()
     if fn is None and backend is _remote_models:
-        return _models.embed_fn()
+        from diykey.ai import remote_infer
+        return _models.embed_fn() if remote_infer.face_fallback() else None
     if fn is None and backend is _rknn_models:
         return _models.embed_fn()
     return fn

@@ -247,9 +247,9 @@ class DaemonFailoverTest(unittest.TestCase):
         self.assertEqual(self.labels(tagger), ["daemon"])
         self.load.assert_not_called()
 
-    def test_outage_uses_the_local_model_then_returns(self):
+    def test_outage_uses_the_local_model_then_returns_when_configured(self):
         tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
-                                      find=self.find)
+                                      find=self.find, fallback_local=True)
         self.up = False
         self.assertEqual(self.labels(tagger), ["local"])
         self.up = True
@@ -260,12 +260,19 @@ class DaemonFailoverTest(unittest.TestCase):
 
     def test_a_daemon_that_refuses_frames_does_not_cause_reloads(self):
         tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
-                                      find=self.find)
+                                      find=self.find, fallback_local=True)
         modeld.http_request.side_effect = OSError("unauthorized")
         for _ in range(3):
             tagger._next_look = 0
             self.assertEqual(self.labels(tagger), ["local"])
         self.assertEqual(self.load.call_count, 1)
+
+    def test_remote_outage_waits_without_loading_the_local_model(self):
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
+                                      find=self.find)
+        self.up = False
+        self.assertEqual(self.labels(tagger), [])
+        self.load.assert_not_called()
 
     def test_a_daemon_that_starts_later_is_picked_up(self):
         self.up = False

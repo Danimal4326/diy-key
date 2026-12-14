@@ -392,7 +392,7 @@ def ocr_meta():
 
 
 class _RemoteFusionReader:
-    """Raw fusion reads from the shared daemon, with local fusion as the fallback."""
+    """Raw fusion reads from the shared daemon, with optional manual local fallback."""
 
     def __init__(self):
         self._meta = None
@@ -407,6 +407,9 @@ class _RemoteFusionReader:
                 self._meta = (raw.get("alphabet") or [], raw.get("pad") or "",
                               raw.get("regions") or [])
             except Exception as e:  # noqa: BLE001
+                if not remote_infer.lpr_fallback():
+                    log.warning("shared LPR metadata unavailable; waiting for it: %s", e)
+                    raise
                 log.warning("shared LPR metadata unavailable; using local fusion: %s", e)
                 self._remote = False
                 self._meta = ocr_meta()
@@ -429,6 +432,9 @@ class _RemoteFusionReader:
                                 None if region is None else np.asarray(region, dtype=np.float32)))
                 return out
             except Exception as e:  # noqa: BLE001
+                if not remote_infer.lpr_fallback():
+                    log.warning("shared LPR fusion failed; waiting for it: %s", e)
+                    return []
                 log.warning("shared LPR fusion failed; using local fusion: %s", e)
                 self._remote = False
         return _fusion_reader(crop)
@@ -438,19 +444,26 @@ def _alpr_reader(crop):
     """crop (BGR) -> [(text, confidence 0-1, (x1, y1, x2, y2) crop px)]. Lazy-loads fast-alpr
     once; the lock also serialises predict(), which isn't known to be thread-safe."""
     from diykey.ai import remote_infer
-    if remote_infer.lpr_healthy():
-        out = []
-        for plate in remote_infer.plates(crop):
-            text = str(plate.get("text") or "").strip()
-            detection = float(plate.get("detection_confidence") or plate.get("confidence") or 0)
-            ocr = float(plate.get("ocr_confidence") or detection)
-            box = plate.get("box") or []
-            if (not text or detection < PLATE_SCORE_THRESH or ocr < PLATE_OCR_MIN
-                    or len(box) != 4):
-                continue
-            out.append((text, min(detection, ocr),
-                        (int(box[0]), int(box[1]), int(box[2]), int(box[3]))))
-        return out
+    if remote_infer.lpr_enabled():
+        if remote_infer.lpr_healthy():
+            out = []
+            for plate in remote_infer.plates(crop):
+                text = str(plate.get("text") or "").strip()
+                detection = float(plate.get("detection_confidence")
+                                  or plate.get("confidence") or 0)
+                ocr = float(plate.get("ocr_confidence") or detection)
+                box = plate.get("box") or []
+                if (not text or detection < PLATE_SCORE_THRESH or ocr < PLATE_OCR_MIN
+                        or len(box) != 4):
+                    continue
+                out.append((text, min(detection, ocr),
+                            (int(box[0]), int(box[1]), int(box[2]), int(box[3]))))
+            return out
+        if not remote_infer.lpr_fallback():
+            log.warning("LPR: shared inference unavailable; waiting for it")
+            return []
+        log.warning("LPR: shared inference unavailable; "
+                    "DIYKEY_LPR_FALLBACK=local loads the local plate models")
     out = []
     with _lock:
         results = _load_alpr().predict(crop)
@@ -554,7 +567,7 @@ def build_lpr(camera_id, event_id, frames, vehicle_meta, reader=None, fusion_rea
         if fused:
             from diykey.ai import remote_infer
             fusion_reader = (_RemoteFusionReader()
-                             if remote_infer.lpr_healthy() else _fusion_reader)
+                             if remote_infer.lpr_enabled() else _fusion_reader)
         else:
             reader = _alpr_reader
     if fused:

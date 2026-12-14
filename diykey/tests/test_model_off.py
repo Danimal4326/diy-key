@@ -120,7 +120,8 @@ class TestRamModelOff(_Case):
         with _env(DIYKEY_RAM_MODEL="/m/yolo.onnx", DIYKEY_MODELD_MODE="off"), \
                 mock.patch.object(ram_tagger, "RamTagger", return_value=tagger) as load:
             self.assertIs(warmup._get_tagger(), tagger)
-        load.assert_called_once_with("/m/yolo.onnx", remote=None, find=None)
+        load.assert_called_once_with("/m/yolo.onnx", remote=None, find=None,
+                                     fallback_local=False)
         self.assertTrue(feature_flags._feature_flags(
             {"DIYKEY_RAM_MODEL": "/m/yolo.onnx"})["supportRecognizeAnything"]["enabled"])
 

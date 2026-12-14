@@ -177,6 +177,17 @@ class RemoteLprTest(unittest.TestCase):
         self.assertEqual(out, [("ABC123", 0.91, (10, 20, 110, 50))])
 
 
+class RemoteLprUnavailableTest(unittest.TestCase):
+    def test_unavailable_remote_waits_without_loading_local_alpr(self):
+        from diykey.ai import remote_infer
+        with mock.patch.dict(os.environ, {"DIYKEY_LPR_MODE": "remote",
+                                          "DIYKEY_LPR_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "lpr_healthy", return_value=False), \
+                mock.patch.object(lpr, "_load_alpr",
+                                  side_effect=AssertionError("local ALPR loaded")):
+            self.assertEqual(lpr._alpr_reader(np.zeros((64, 128, 3), np.uint8)), [])
+
+
 class RemoteFusionTest(unittest.TestCase):
     def test_remote_fusion_keeps_raw_slots_and_meta(self):
         from diykey.ai import remote_infer

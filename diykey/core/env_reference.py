@@ -340,6 +340,12 @@ SECTIONS = [
             local_only=True),
         key("DIYKEY_LPR_MODELD_TOKEN", "", "Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN.",
             local_only=True),
+        key("DIYKEY_MODELD_FALLBACK", "", "Set to local to load the local detector when remote "
+            "inference is unavailable. Default: wait for the shared daemon.", local_only=True),
+        key("DIYKEY_FACE_FALLBACK", "", "Set to local to load the local face models when the "
+            "shared face endpoint is unavailable. Default: wait for it.", local_only=True),
+        key("DIYKEY_LPR_FALLBACK", "", "Set to local to load the local plate models when the "
+            "shared LPR endpoint is unavailable. Default: wait for it.", local_only=True),
     ], note="The shared daemon serves the object detector plus optional face and LPR endpoints. "
             "RAM++, CLIP, re-ID and the other key-only models stay in the key."),
     section("Task queue", [

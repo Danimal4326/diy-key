@@ -72,6 +72,18 @@ def _health(kind):
     return bool(body.get("ok") is True and body.get(kind) is True)
 
 
+def _fallback(kind):
+    return (os.environ.get(f"DIYKEY_{kind.upper()}_FALLBACK") or "").strip().lower() == "local"
+
+
+def face_fallback():
+    return _fallback("face")
+
+
+def lpr_fallback():
+    return _fallback("lpr")
+
+
 def face_healthy():
     return face_enabled() and _health("face")
 

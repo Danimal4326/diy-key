@@ -285,11 +285,21 @@ class RemoteModelsTest(unittest.TestCase):
         self.assertEqual(out[0][0], (10.0, 12.0, 60.0, 60.0))
         self.assertEqual(out[0][2].shape, (1, 128))
 
-    def test_unhealthy_remote_falls_back_to_local_models(self):
+    def test_unhealthy_remote_waits_for_the_shared_service(self):
+        from diykey.ai import remote_infer
+        with mock.patch.dict(os.environ, {"DIYKEY_FACE_MODE": "remote",
+                                          "DIYKEY_FACE_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "face_healthy", return_value=False), \
+                mock.patch.object(face_recog._models, "infer_fn",
+                                  side_effect=AssertionError("local face model loaded")):
+            self.assertIsNone(face_recog._infer_fn())
+
+    def test_unhealthy_remote_falls_back_only_when_configured(self):
         from diykey.ai import remote_infer
         local = mock.Mock()
         with mock.patch.dict(os.environ, {"DIYKEY_FACE_MODE": "remote",
-                                          "DIYKEY_FACE_MODELD_URL": "http://inference:8090"}), \
+                                          "DIYKEY_FACE_MODELD_URL": "http://inference:8090",
+                                          "DIYKEY_FACE_FALLBACK": "local"}), \
                 mock.patch.object(remote_infer, "face_healthy", return_value=False), \
                 mock.patch.object(face_recog._models, "infer_fn", return_value=local):
             self.assertIs(face_recog._infer_fn(), local)
