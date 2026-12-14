@@ -22,3 +22,17 @@ jobs:
         run: pip install -e .
       - name: Unit tests
         run: python -m unittest discover -s diykey/tests -t . -v
+
+  # Fork-only: upstream's deploy/docker/Dockerfile built in both variants and smoke-tested.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        accel: [cpu, openvino]   # openvino: Intel GPU build; runners have no GPU, so it runs on CPU
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build image (ACCEL=${{ matrix.accel }})
+        run: docker build -f deploy/docker/Dockerfile --build-arg ACCEL=${{ matrix.accel }} -t diykey:ci .
+      - name: Smoke test
+        run: deploy/docker/fork-smoke-test.sh diykey:ci ${{ matrix.accel }}
