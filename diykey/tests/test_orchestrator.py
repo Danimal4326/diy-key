@@ -527,6 +527,24 @@ class TestSettings(unittest.TestCase):
         self.assertIn("DIYKEY_TASK_WORKERS", system)
         self.assertTrue(snap["target"]["env_file"].endswith("diykey.env"))
 
+    def test_get_exposes_installed_model_choices(self):
+        folder = os.path.join(self.d, "models", "yolo-test")
+        os.makedirs(folder)
+        entry = os.path.join(folder, "model.onnx")
+        open(entry, "wb").close()
+        with open(os.path.join(folder, "model.json"), "w") as f:
+            json.dump({"id": "yolo-test", "name": "Yolo Test", "kind": "coco-detector",
+                       "entry": "model.onnx", "files": ["model.onnx"]}, f)
+        with open(os.path.join(self.d, "diykey.env"), "w") as f:
+            f.write(f"DIYKEY_RAM_MODEL={entry}\n")
+        posts = []
+        self.runner.handle({"id": "g0", "action": "settings.get"}, self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        modules = {m["id"]: m for m in posts[0][2]["settings"]["modules"]}
+        enable = modules["tags"]["enable"]
+        self.assertEqual(enable["key"], "DIYKEY_RAM_MODEL")
+        self.assertIn(entry, enable["choices"])
+
     def test_set_writes_and_returns_a_fresh_snapshot(self):
         posts = []
         self.runner.handle(

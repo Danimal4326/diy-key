@@ -79,7 +79,7 @@ tests.
 | `host` | `core` | everything else | none |
 | `library` | `core`, `targets.envfile` | `protocol`, `ai` | `converter.py` imports `core.config` only inside a function, so the converter image runs it with the standard library alone |
 | `targets` | `core`, `host.runtime_snapshot` | `protocol`, `ai`, `orchestrator`, `webui` | none |
-| `orchestrator` | `core`, `host`, `targets` | `protocol`, `ai`, `webui` | none |
+| `orchestrator` | `core`, `host`, `targets`, `library` | `protocol`, `ai`, `webui` | none; `library` supplies the installed model choices for `settings.get` |
 | `webui` | `core`, `host`, `ai.cloud`, `library`, `orchestrator`, `targets` | `protocol` | none: the web console learns about the running core only from files (`runtime.json`, `activity.jsonl`) |
 | `run_all.py` | `core`, `targets` | everything else | none |
 

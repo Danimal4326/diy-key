@@ -53,6 +53,69 @@ def _without_blank_secrets(values):
     }
 
 
+def _model_choices(state_dir, target, modules):
+    """Attach the installed library entries as choices on model settings."""
+    try:
+        from diykey.library import model_kinds, store
+        listing = store.listing(
+            state_dir, target["env_file"], os.environ,
+            docker=target.get("kind") == "docker", with_servers=False)
+    except Exception as e:  # noqa: BLE001 - the rest of the settings still load
+        log.warning("control: model library unavailable: %s", e)
+        return
+    items = listing.get("items", []) if isinstance(listing, dict) else []
+    choices = {}
+    for key, kind in model_kinds.SETTING_KINDS.items():
+        options = []
+        for item in items:
+            if item.get("kind") != kind:
+                continue
+            value = item.get("entry") or item.get("path")
+            if value and str(value) not in options:
+                options.append(str(value))
+        if options:
+            choices[key] = options
+    for module in modules:
+        for setting in module.get("settings", []):
+            options = choices.get(setting.get("key"))
+            if not options:
+                continue
+            current = str(setting.get("value") or "")
+            if current and current not in options:
+                options = [current] + options
+            if (not current or setting.get("key") in ("DIYKEY_LPR_OCR_MODEL",
+                                                       "DIYKEY_LPR_DETECTOR_MODEL")) \
+                    and "" not in options:
+                options = [""] + options
+            setting["kind"] = "select"
+            setting["choices"] = options
+        enable = module.get("enable") or {}
+        options = choices.get(enable.get("key"))
+        if options:
+            current = str(enable.get("value") or "")
+            if current and current not in options:
+                options = [current] + options
+            elif not current and "" not in options:
+                options = [""] + options
+            enable["choices"] = options
+        for setting in module.get("settings", []):
+            if setting.get("key") != "DIYKEY_LPR_DETECTOR_MODEL":
+                continue
+            cache = os.path.join(os.path.expanduser("~"), ".cache", "open-image-models")
+            try:
+                names = sorted(n for n in os.listdir(cache)
+                               if os.path.isdir(os.path.join(cache, n)))
+            except OSError:
+                names = []
+            current = str(setting.get("value") or "")
+            if current and current not in names:
+                names = [current] + names
+            if "" not in names:
+                names = [""] + names
+            setting["kind"] = "select"
+            setting["choices"] = names
+
+
 def _settings_snapshot(state_dir):
     """The catalog and current values the local console shows, in one payload."""
     target = targets.detect(state_dir)
@@ -83,8 +146,10 @@ def _settings_snapshot(state_dir):
     target["error"] = error
     target["pending"] = len(pending)
     target["pending_keys"] = pending[:40]
+    modules = features.describe_modules(values)
+    _model_choices(state_dir, target, modules)
     return {
-        "modules": features.describe_modules(values),
+        "modules": modules,
         "system": system,
         "target": target,
         "pending": len(pending),
