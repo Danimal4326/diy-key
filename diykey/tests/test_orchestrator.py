@@ -645,6 +645,24 @@ class TestSettings(unittest.TestCase):
 
 
 class TestLoops(unittest.TestCase):
+    def test_control_loop_uses_long_poll_without_sleeping_on_204(self):
+        stop = mock.MagicMock()
+        stop.is_set.side_effect = [False, True]
+        seen = {}
+
+        def get(url, key, **kwargs):
+            seen["url"] = url
+            seen["timeout"] = kwargs.get("timeout")
+            return None
+
+        cfg = {"control_key": "diyo_c", "commands_url": "https://o/api/v1/commands",
+               "command_wait": 10}
+        with mock.patch.object(control.client, "get_command", side_effect=get):
+            control.run_loop(lambda: (cfg, ""), mock.MagicMock(), stop)
+        self.assertIn("wait=10s", seen["url"])
+        self.assertGreaterEqual(seen["timeout"], 15)
+        stop.wait.assert_not_called()
+
     def test_control_loop_survives_a_bad_command(self):
         stop = mock.MagicMock()
         stop.is_set.side_effect = [False, False, True]

@@ -162,6 +162,23 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(cfg["commands_url"], "https://c.example/cmds")
 
+    def test_command_wait_from_env_and_file(self):
+        env = {"DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+               "DIYKEY_ORCHESTRATOR_KEY": "diyo_env",
+               "DIYKEY_ORCHESTRATOR_COMMAND_WAIT": "10s"}
+        with mock.patch.dict(os.environ, env):
+            cfg, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["command_wait"], 10)
+        cfg, err = self.save(command_wait=15)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["command_wait"], 15)
+        loaded, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(loaded["command_wait"], 15)
+        _, err = self.save(command_wait=30)
+        self.assertNotEqual(err, "")
+
     def test_status_roundtrip(self):
         settings.write_status(self.d, last_status=202, last_error="")
         settings.write_status(self.d, last_success="2026-12-03T12:00:00Z")

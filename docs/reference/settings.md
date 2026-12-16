@@ -105,6 +105,7 @@ The reporter starts by default and idles until configured, in the web console or
 | `DIYKEY_ORCHESTRATOR_KEY` | `diyo_<id>_<secret>` | all |  |
 | `DIYKEY_ORCHESTRATOR_CONTROL_KEY` | `diyo_<id>_<secret>` | all | Lets the orchestrator send commands, including changing settings. |
 | `DIYKEY_ORCHESTRATOR_INTERVAL` | `30` | all |  |
+| `DIYKEY_ORCHESTRATOR_COMMAND_WAIT` | `25` | all | Long-poll wait in seconds, 1 to 25; use a client timeout above it. |
 | `DIYKEY_ORCHESTRATOR_CA` | `/path/to/orchestrator-ca.pem` | all |  |
 | `DIYKEY_ORCHESTRATOR_COMMANDS_ENDPOINT` |  | all | When commands don't live next to the report URL. |
 | `DIYKEY_ORCHESTRATOR_ALLOW_HTTP` | `1` | all | Plain HTTP to a public address (private ones are allowed). |
@@ -316,6 +317,7 @@ The key still reads these old names and logs a warning; use the new ones.
 | `DIY_ORCHESTRATOR_ALLOW_HTTP` | `DIYKEY_ORCHESTRATOR_ALLOW_HTTP` |
 | `DIY_ORCHESTRATOR_CA` | `DIYKEY_ORCHESTRATOR_CA` |
 | `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT` | `DIYKEY_ORCHESTRATOR_COMMANDS_ENDPOINT` |
+| `DIY_ORCHESTRATOR_COMMAND_WAIT` | `DIYKEY_ORCHESTRATOR_COMMAND_WAIT` |
 | `DIY_ORCHESTRATOR_CONTROL_KEY` | `DIYKEY_ORCHESTRATOR_CONTROL_KEY` |
 | `DIY_ORCHESTRATOR_ENDPOINT` | `DIYKEY_ORCHESTRATOR_ENDPOINT` |
 | `DIY_ORCHESTRATOR_INTERVAL` | `DIYKEY_ORCHESTRATOR_INTERVAL` |

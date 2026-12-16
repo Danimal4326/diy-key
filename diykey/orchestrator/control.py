@@ -384,8 +384,17 @@ def run_loop(load_config, runner, stop, interval=5,
                                timeout=timeout, urlopen=urlopen)
 
         try:
-            command = client.get_command(cfg["commands_url"], cfg["control_key"],
-                                         ca_file=cfg.get("ca"), timeout=timeout,
+            wait_seconds = client.command_wait_seconds(cfg.get("command_wait"))
+        except ValueError as e:
+            log.warning("control: %s", e)
+            stop.wait(interval)
+            continue
+        poll_url = cfg["commands_url"]
+        poll_url += ("&" if "?" in poll_url else "?") + f"wait={wait_seconds}s"
+        try:
+            command = client.get_command(poll_url, cfg["control_key"],
+                                         ca_file=cfg.get("ca"),
+                                         timeout=max(timeout, wait_seconds + 5),
                                          urlopen=urlopen)
         except client.Unauthorized:
             log.warning("control: unauthorized; check the control key")
@@ -402,10 +411,8 @@ def run_loop(load_config, runner, stop, interval=5,
 
         backoff = interval
         if command is None:
-            stop.wait(interval)
             continue
         try:
             runner.handle(command, post)
         except Exception:  # noqa: BLE001 - one bad command must not end the control loop
             log.exception("control: command handling failed")
-        stop.wait(1)

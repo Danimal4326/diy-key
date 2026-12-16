@@ -32,6 +32,8 @@ def env_setting(name, environ=None):
     return value
 
 DEFAULT_TIMEOUT = 10
+DEFAULT_COMMAND_WAIT = 25
+MAX_COMMAND_WAIT = 25
 MAX_RETRY_AFTER = 900
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")  # leak-allow: RFC 6598 range constant
@@ -156,6 +158,25 @@ def control_key_from_env():
     if not key.startswith("diyo_"):
         raise ValueError("DIYKEY_ORCHESTRATOR_CONTROL_KEY does not look like a control key")
     return key
+
+
+def command_wait_seconds(raw=None):
+    """Validate the command long-poll wait in seconds."""
+    if raw is None or str(raw).strip() == "":
+        if raw is None:
+            raw = env_setting("COMMAND_WAIT")
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_COMMAND_WAIT
+    text = str(raw).strip()
+    if text.endswith("s"):
+        text = text[:-1]
+    try:
+        seconds = int(text)
+    except (TypeError, ValueError) as e:
+        raise ValueError("DIYKEY_ORCHESTRATOR_COMMAND_WAIT must be an integer from 1 to 25 seconds") from e
+    if seconds < 1 or seconds > MAX_COMMAND_WAIT:
+        raise ValueError(f"DIYKEY_ORCHESTRATOR_COMMAND_WAIT must be from 1 to {MAX_COMMAND_WAIT} seconds")
+    return seconds
 
 
 def commands_url(report_endpoint, explicit=None):
