@@ -2,7 +2,7 @@
 // AI services for AI Summary: connecting them and choosing cameras.
 import {cap, rowById, rowOn, sentence} from "./board-data.js";
 import {camName, cameras, camsHTML} from "./cameras.js";
-import {api} from "./http.js";
+import {api, HttpError} from "./http.js";
 import {render} from "./main.js";
 import {fieldFocus, toast} from "./render.js";
 import {S} from "./state.js";

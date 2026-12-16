@@ -3,7 +3,7 @@
 import {active} from "./board.js";
 import {sentence, uploadKinds} from "./board-data.js";
 import {changed} from "./changes.js";
-import {api, forgetToken, freshCsrf} from "./http.js";
+import {api, forgetToken, freshCsrf, HttpError} from "./http.js";
 import {matches, refOf, setEdit} from "./lookup.js";
 import {load, render} from "./main.js";
 import {keyOfKind, niceName, rowOfKey, slotItems} from "./models.js";

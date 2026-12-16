@@ -5,7 +5,7 @@ import {S} from "./state.js";
 import {csrf, setCsrf, store} from "./util.js";
 
 // ---------- HTTP ----------
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body || null; }
 }
 export function forgetToken() {

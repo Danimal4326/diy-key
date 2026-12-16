@@ -557,6 +557,16 @@ class TestHTTP(unittest.TestCase):
             self.assertNotIn(b"red car", raw)
             self.assertTrue(json.loads(raw)["redacted"])
 
+    def test_http_error_is_exported_and_imported_by_its_consumers(self):
+        js = os.path.join(_ROOT, "webui", "js")
+        with open(os.path.join(js, "http.js")) as f:
+            self.assertRegex(f.read(), r"export class HttpError\b")
+        for name in ("cloud.js", "model-files.js"):
+            with open(os.path.join(js, name)) as f:
+                self.assertRegex(
+                    f.read(),
+                    r'import \{[^}]*\bHttpError\b[^}]*\} from "\./http\.js";')
+
     def test_status_with_the_token_has_every_detail(self):
         self._private_details()
         headers = {"X-UI-Token": self.ui_token}
