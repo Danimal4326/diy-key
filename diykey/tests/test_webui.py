@@ -557,6 +557,18 @@ class TestHTTP(unittest.TestCase):
             self.assertNotIn(b"red car", raw)
             self.assertTrue(json.loads(raw)["redacted"])
 
+    def test_feature_terminology_and_stylesheet_cleanup(self):
+        modules = {m["id"]: m["name"] for m in env_schema.MODULES}
+        self.assertEqual(modules["e5"], "Deep Analysis search")
+        self.assertEqual(modules["vlm"], "AI Summary")
+        with open(os.path.join(_ROOT, "webui", "webui.css")) as f:
+            css = f.read()
+        self.assertNotIn("--line-2", css)
+        self.assertNotIn("--font-ui:ui-sans-serif", css)
+        self.assertNotIn(".dev-gap{visibility:hidden}", css)
+        self.assertIn("safe-area-inset-left", css)
+        self.assertIn("safe-area-inset-right", css)
+
     def test_http_error_is_exported_and_imported_by_its_consumers(self):
         js = os.path.join(_ROOT, "webui", "js")
         with open(os.path.join(js, "http.js")) as f:

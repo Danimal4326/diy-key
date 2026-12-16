@@ -142,9 +142,13 @@ export function devHTML(r) {
   const ids = rowDevIds(r);
   const fallback = shared && shared.fallback ? '<div class="srv">Local fallback<br>Shared inference unavailable</div>' : "";
   return fallback + '<div class="dev" role="group" aria-label="' + esc(r.n) + ' runs on">' + devSlots().map((id) => {
-    if (!ids.includes(id)) return '<span class="dev-gap" aria-hidden="true"></span>';
+    if (!ids.includes(id)) {
+      const why = rowDev(r, id).why || DEVS[id] + " is not available";
+      return '<span class="dev-gap" title="' + esc(why) + '" aria-label="' + esc(why) + '" role="img">–</span>';
+    }
     const d = rowDev(r, id), fk = ' data-fk="d-' + r.id + id + '"';
     return d.why ? '<button type="button" class="no"' + fk + ' data-why="' + esc(sentence(d.why)) + '" title="' + esc(sentence(d.why)) + '" aria-label="Why not ' + DEVS[id] + '?">–</button>' :
+      d.fixed ? '<button type="button" class="fixed" aria-pressed="true" disabled title="Runs on the CPU only">' + DEVS[id] + '</button>' :
       '<button type="button"' + fk + ' data-dev="' + r.id + "|" + id + '" aria-pressed="' + !!d.on + '"' + (d.on && fell && fell !== id ? ' class="fell" title="Chosen, but it runs on the ' + DEVS[fell] + '"' : "") + '>' + DEVS[id] + '</button>';
   }).join("") + '</div>';
 }

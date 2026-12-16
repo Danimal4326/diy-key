@@ -312,14 +312,22 @@ def make_handler(state_dir, hostname, device_id, diykey_cfg, page, *, ui_token,
                         self.rfile, length, (query.get("kind") or [""])[0],
                         (query.get("name") or [""])[0], state_dir,
                         environ=environ, docker=args["docker"])
+                    if not result.get("existing"):
+                        activity.record(state_dir, "importModel",
+                                        detail=result.get("name") or result.get("id") or "",
+                                        capability_name="model")
                     responses._json(self, 200, result)
                     return
                 body, error = responses._read_body(self)
                 if error:
                     responses._json(self, 413 if "large" in error else 400, {"ok": False, "error": error})
                     return
-                responses._json(self, 200, store.delete(state_dir, env_file, body.get("id"),
-                                                   pending=body.get("pending"), **args))
+                model_id = body.get("id")
+                result = store.delete(state_dir, env_file, model_id,
+                                      pending=body.get("pending"), **args)
+                activity.record(state_dir, "deleteModel", detail=str(model_id or ""),
+                                capability_name="model")
+                responses._json(self, 200, result)
             except store.ModelError as e:
                 # An upload refused before its body was read leaves the body on the socket.
                 self.close_connection = True

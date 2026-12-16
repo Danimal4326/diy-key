@@ -203,7 +203,7 @@ def service_rows(state_dir, values, orchestrator=None, environ=None, platform=No
             "id": "vlm", "name": "Summary server" if vlm == "openai" else "Summary model",
             "note": "AI Summary and Deep Understanding.",
             "state": state, "detail": detail,
-        }, ["test"], can_restart=False))
+        }, [], can_restart=False))
     stt = str(values.get("DIYKEY_STT") or "off").strip()
     if stt not in ("", "off"):
         state, detail = _cached(("stt", stt, str(values.get("DIYKEY_STT_URL", ""))),
@@ -212,7 +212,7 @@ def service_rows(state_dir, values, orchestrator=None, environ=None, platform=No
             "id": "stt", "name": "Speech server",
             "note": "Whisper transcription.",
             "state": state, "detail": detail,
-        }, ["test"], can_restart=False))
+        }, [], can_restart=False))
     if orchestrator:
         rows.append({
             "id": "orchestrator", "name": "diy-orchestrator",

@@ -501,7 +501,7 @@ def preview(values, edits, hw=None):
         effects.append("Speech to text stays off until a transcription URL is set.")
     if after_on["e5"] != after_on["rerank"] and \
             (before_on["e5"], before_on["rerank"]) != (after_on["e5"], after_on["rerank"]):
-        effects.append("Session search and the Reranker only work together: with one of "
+        effects.append("Deep Analysis search and the Reranker only work together: with one of "
                        "them, Protect finds no sessions.")
     device_keys = {k for d in env_schema.DEVICES.values() for k in d["keys"]}
     tuned = [m["name"] for m in env_schema.MODULES

@@ -219,7 +219,7 @@ MODULES = [
                     help="CPU-OV or GPU for OpenVINO; empty uses onnxruntime."),
         ]),
     module(
-        "e5", "Session search",
+        "e5", "Deep Analysis search",
         "Text vectors for Deep Analysis search.",
         "e5_embed.py", "multilingual-e5-small, 384-d", "Key core and PostgreSQL",
         enable={"control": "switch", "key": "DIYKEY_E5_MODEL", "kind": "path",
@@ -246,7 +246,7 @@ MODULES = [
                     help="Empty uses onnxruntime on the CPU."),
         ]),
     module(
-        "vlm", "AI Summary & describe",
+        "vlm", "AI Summary",
         "Event summaries, and Deep Understanding descriptions when Protect has deep mode on.",
         "vlm_describe.py", "MLX, transformers or an OpenAI-compatible server",
         "A model backend",

@@ -22,6 +22,7 @@ from diykey.tests import tiny_onnx
 from diykey.webui import server as webui
 from diykey.webui import status_api
 from diykey.webui import responses
+from diykey.host import activity
 from diykey.host import system_stats
 
 HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
@@ -752,6 +753,10 @@ class TestRoutes(LibCase):
                                     self.auth(**{"Content-Type": "application/json"}))
         self.assertEqual(status, 200, deleted)
         self.assertGreater(deleted["freed_bytes"], 200 << 10)
+        events = activity.find(self.state, kinds=["importModel", "deleteModel"])
+        self.assertEqual([e["kind"] for e in events], ["deleteModel", "importModel"])
+        self.assertTrue(all(e["cap"] == "model" for e in events))
+        self.assertIn(out["id"], events[0]["detail"])
 
     def test_writes_need_both_tokens(self):
         data = onnx_bytes(GFPGAN)

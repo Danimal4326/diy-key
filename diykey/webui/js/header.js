@@ -7,7 +7,17 @@ import {coreState, drift, pendingKeys, st, target} from "./status.js";
 import {$, esc, finite, isObj, plural} from "./util.js";
 
 // ---------- header ----------
-export function renderLock() { $("#lockbtn").hidden = !S.token; }
+export function renderLock() {
+  const btn = $("#lockbtn");
+  const locked = S.status && S.status.redacted && !S.token;
+  btn.hidden = !S.token && !locked;
+  const label = S.token ? "Unlocked" : "Locked";
+  const text = $("#lock-label");
+  if (text) text.textContent = label;
+  btn.title = S.token ? "Unlocked for this tab. Click to lock it again."
+    : "Locked. Click to enter the access token and show camera names and details.";
+  btn.setAttribute("aria-label", btn.title);
+}
 export function renderHeader() {
   const s = st(), inst = s.instance || {};
   const sub = [inst.hostname, target().instance && target().instance !== inst.hostname ? target().instance : ""].filter(Boolean).join(" · ");
@@ -18,6 +28,9 @@ export function renderHeader() {
   } else if (S.busy || S.statusError) {
     pills.push(pillHTML("p-warn", S.busy ? "Restarting" : "Not answering", S.statusError));
   } else {
+    if (s.redacted) {
+      pills.push(pillHTML("p-warn", "Locked", "Camera names and details are hidden. Unlock with the access token to show them."));
+    }
     pills.push(inst.adopted ? pillHTML("p-ok", "Adopted", inst.console ? "Adopted by the console at " + inst.console : "") : pillHTML("p-warn", "Not adopted"));
     pills.push(inst.connected ? pillHTML("p-ok", "Connected", inst.console ? "ucp4 link to " + inst.console : "") : pillHTML("p-bad", "Offline"));
     const cs = coreState(), age = isObj(s.core_reporting) && finite(s.core_reporting.age_s) ? s.core_reporting.age_s : inst.runtime_age;
