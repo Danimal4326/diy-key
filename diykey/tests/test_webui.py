@@ -88,6 +88,98 @@ class TestBuildStatus(unittest.TestCase):
         self.assertTrue(tags["on"])
         self.assertTrue(tags["ready"])
 
+    def test_shared_inference_is_visible_on_the_feature_rows(self):
+        env_file = os.path.join(self.d, "diykey.env")
+        open(env_file, "w").close()
+        env = {"DIYKEY_ENV_FILE": env_file, "DIYKEY_MODELD_MODE": "remote",
+               "DIYKEY_MODELD_URL": "http://shared.example:8092",
+               "DIYKEY_FACE_MODE": "remote", "DIYKEY_LPR_MODE": "remote"}
+        with mock.patch.object(system_stats, "collect_instant_metrics", return_value={}), \
+                mock.patch.object(status_api, "_shared_health", return_value=True):
+            status = status_api.build_status(self.d, "diy-key-1", "dev-1",
+                                             {"fw_version": "2.2.8"}, environ=env,
+                                             platform="linux")
+        self.assertEqual(set(status["inference"]), {"tags", "face", "lpr"})
+        rows = {m["id"]: m for m in status["modules"]}
+        for mid in ("tags", "face", "lpr"):
+            self.assertTrue(rows[mid]["shared"]["active"], mid)
+            self.assertTrue(rows[mid]["on"], mid)
+            self.assertTrue(rows[mid]["ready"], mid)
+            self.assertIsNone(rows[mid]["problem"], mid)
+
+    def test_waiting_shared_inference_is_a_problem(self):
+        env_file = os.path.join(self.d, "diykey.env")
+        open(env_file, "w").close()
+        env = {"DIYKEY_ENV_FILE": env_file, "DIYKEY_MODELD_MODE": "remote",
+               "DIYKEY_MODELD_URL": "http://shared.example:8092",
+               "DIYKEY_FACE_MODE": "remote", "DIYKEY_LPR_MODE": "remote"}
+        with mock.patch.object(system_stats, "collect_instant_metrics", return_value={}), \
+                mock.patch.object(status_api, "_shared_health", return_value=False):
+            status = status_api.build_status(self.d, "diy-key-1", "dev-1",
+                                             {"fw_version": "2.2.8"}, environ=env,
+                                             platform="linux")
+        rows = {m["id"]: m for m in status["modules"]}
+        for mid in ("tags", "face", "lpr"):
+            self.assertTrue(rows[mid]["shared"]["waiting"], mid)
+            self.assertFalse(rows[mid]["ready"], mid)
+            self.assertIn("Waiting for shared inference", rows[mid]["problem"]["text"], mid)
+
+    def test_shared_health_rejects_a_different_service(self):
+        class Resp:
+            def __init__(self, body):
+                self.body = json.dumps(body).encode()
+            def read(self):
+                return self.body
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        with mock.patch.object(status_api.urls, "urlopen_no_redirect",
+                               return_value=Resp({"ok": True, "service": "other", "api": 1})):
+            self.assertFalse(status_api._shared_health("http://daemon"))
+        with mock.patch.object(status_api.urls, "urlopen_no_redirect",
+                               return_value=Resp({"ok": True, "service": "diy-inference", "api": 1})):
+            self.assertTrue(status_api._shared_health("http://daemon"))
+
+    def test_redact_scrubs_shared_endpoint_urls(self):
+        env_file = os.path.join(self.d, "diykey.env")
+        open(env_file, "w").close()
+        env = {"DIYKEY_ENV_FILE": env_file, "DIYKEY_MODELD_MODE": "remote",
+               "DIYKEY_MODELD_URL": "http://shared.example:8092",
+               "DIYKEY_FACE_MODE": "remote", "DIYKEY_LPR_MODE": "remote"}
+        with mock.patch.object(system_stats, "collect_instant_metrics", return_value={}), \
+                mock.patch.object(status_api, "_shared_health", return_value=True):
+            status = status_api.build_status(self.d, "diy-key-1", "dev-1",
+                                             {"fw_version": "2.2.8"}, environ=env,
+                                             platform="linux")
+        view = status_api.redact(status)
+        self.assertNotIn("http://shared.example:8092", json.dumps(view))
+        self.assertEqual(view["inference"]["tags"]["url"], "")
+        rows = {m["id"]: m for m in view["modules"]}
+        self.assertEqual(rows["tags"]["shared"]["url"], "")
+        self.assertNotIn("http://shared.example:8092", rows["tags"]["ready_detail"])
+
+    def test_auto_mode_does_not_report_a_dead_or_modelless_shared_detector(self):
+        env_file = os.path.join(self.d, "diykey.env")
+        open(env_file, "w").close()
+        env = {"DIYKEY_ENV_FILE": env_file, "DIYKEY_MODELD_MODE": "auto",
+               "DIYKEY_MODELD_URL": "http://shared.example:8092"}
+        with mock.patch.object(system_stats, "collect_instant_metrics", return_value={}), \
+                mock.patch.object(status_api, "_shared_health", return_value=True):
+            status = status_api.build_status(self.d, "diy-key-1", "dev-1",
+                                             {"fw_version": "2.2.8"}, environ=env,
+                                             platform="linux")
+        self.assertNotIn("tags", status["inference"])
+        local_env = dict(env, DIYKEY_RAM_MODEL="/tmp/local-detector.pt")
+        with mock.patch.object(system_stats, "collect_instant_metrics", return_value={}), \
+                mock.patch.object(status_api, "_shared_health", return_value=False):
+            status = status_api.build_status(self.d, "diy-key-1", "dev-1",
+                                             {"fw_version": "2.2.8"}, environ=local_env,
+                                             platform="linux")
+        self.assertNotIn("tags", status["inference"])
+        rows = {m["id"]: m for m in status["modules"]}
+        self.assertNotIn("shared", rows["tags"])
+
     def test_core_passes_the_snapshot_fields_through(self):
         path = os.path.join(self.d, "runtime.json")
         with open(path) as f:

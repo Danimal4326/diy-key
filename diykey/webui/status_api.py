@@ -10,6 +10,7 @@ from diykey.host import activity
 from diykey.webui import cameras
 from diykey.core import env_schema
 from diykey.core import features
+from diykey.core import urls
 from diykey.library import converter
 from diykey.targets import envfile
 from diykey.library import model_kinds
@@ -195,9 +196,169 @@ def redact(status):
         if isinstance(row, dict) and ("url" in row or "email" in row):
             cloud[name] = {**row, **{k: "" for k in ("url", "email") if k in row}}
     out["cloud"] = cloud
+    inference = {}
+    for name, row in (status.get("inference") or {}).items():
+        inference[name] = _redact_shared_item(row) if isinstance(row, dict) else row
+    out["inference"] = inference
+    out["system"] = _redact_modeld_settings(status.get("system") or [])
+    out["modules"] = [_redact_module_row(row) if isinstance(row, dict) else row
+                      for row in status.get("modules") or []]
     activity_view = dict(status.get("activity") or {})
     activity_view["events"] = redact_events(activity_view.get("events") or [])
     out["activity"] = activity_view
+    return out
+
+
+def _redact_shared_item(item):
+    out = dict(item)
+    url = str(out.get("url") or "")
+    if url:
+        out["url"] = ""
+        if url in str(out.get("detail") or ""):
+            out["detail"] = "Shared inference endpoint"
+    return out
+
+
+def _redact_modeld_settings(rows):
+    out = []
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("key") or "").endswith("MODELD_URL"):
+            out.append({**row, "value": ""})
+        else:
+            out.append(row)
+    return out
+
+
+def _redact_module_row(row):
+    out = dict(row)
+    if isinstance(row.get("settings"), list):
+        out["settings"] = _redact_modeld_settings(row["settings"])
+    item = row.get("shared")
+    if not isinstance(item, dict):
+        return out
+    url = str(item.get("url") or "")
+    out["shared"] = _redact_shared_item(item)
+    if url:
+        if url in str(row.get("ready_detail") or ""):
+            out["ready_detail"] = str(row["ready_detail"]).replace(
+                url, "shared inference endpoint")
+        if isinstance(row.get("problem"), dict) and url in str(row["problem"].get("text") or ""):
+            problem = dict(row["problem"])
+            problem["text"] = str(problem.get("text") or "").replace(
+                url, "shared inference endpoint")
+            out["problem"] = problem
+    return out
+
+
+_INFERENCE_KEYS = (
+    "DIYKEY_MODELD_MODE", "DIYKEY_MODELD_URL", "DIYKEY_MODELD_FALLBACK",
+    "DIYKEY_FACE_MODE", "DIYKEY_FACE_MODELD_URL", "DIYKEY_FACE_FALLBACK",
+    "DIYKEY_LPR_MODE", "DIYKEY_LPR_MODELD_URL", "DIYKEY_LPR_FALLBACK",
+)
+
+
+def _inference_values(file_values, environ):
+    values = {}
+    for key in _INFERENCE_KEYS:
+        value = str(environ.get(key) or "").strip()
+        if not value:
+            value = str(file_values.get(key) or "").strip()
+        values[key] = value
+    return values
+
+
+def _shared_health(url, field=None):
+    if not url:
+        return False
+    try:
+        with urls.urlopen_no_redirect(url.rstrip("/") + "/health", 0.8) as resp:
+            body = json.loads(resp.read())
+    except Exception:  # noqa: BLE001 - a missing daemon is a waiting state
+        return False
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return False
+    service, api = body.get("service"), body.get("api")
+    if service is not None or api is not None:
+        if service != "diy-inference" or type(api) is not int or api != 1:
+            return False
+    return bool(body.get(field)) if field else True
+
+
+def _shared_role(iv, row_by_id, row_id, mode_key, url_keys, fallback_key, field):
+    mode = (iv.get(mode_key) or "local").strip().lower()
+    if mode != "remote":
+        return None
+    url = ""
+    for key in url_keys:
+        url = iv.get(key, "").strip()
+        if url:
+            break
+    fallback = (iv.get(fallback_key) or "").strip().lower() == "local"
+    healthy = _shared_health(url, field) if url else False
+    enabled = bool(row_by_id.get(row_id, {}).get("on", True))
+    active = enabled and healthy
+    waiting = enabled and not healthy and bool(url) and not fallback
+    fallback_used = enabled and not healthy and (fallback or not url)
+    if active:
+        label = "Shared inference"
+        note = "Shared inference is active. Local models below are fallback choices."
+    elif waiting:
+        label = "Shared inference"
+        note = "Waiting for shared inference; local models below are not loaded automatically."
+    elif fallback_used:
+        label = "Local fallback"
+        note = "Shared inference is unavailable; the key is using the local fallback."
+    else:
+        label = "Shared inference"
+        note = "Shared inference is configured but this feature is off."
+    return {
+        "configured": True, "mode": mode, "url": url, "enabled": enabled,
+        "active": active, "waiting": waiting, "fallback": fallback_used,
+        "label": label, "detail": url or "URL not set", "note": note,
+    }
+
+
+def _shared_inference(values, file_values, environ, modules):
+    iv = _inference_values(file_values, environ)
+    by_id = {row["id"]: row for row in modules}
+    out = {}
+    mode = (iv.get("DIYKEY_MODELD_MODE") or "auto").strip().lower()
+    url = iv.get("DIYKEY_MODELD_URL", "").strip()
+    configured = mode == "remote" or (mode == "auto" and bool(url))
+    if configured:
+        healthy = _shared_health(url) if url else False
+        fallback = (iv.get("DIYKEY_MODELD_FALLBACK") or "").strip().lower() == "local"
+        raw_model = str(values.get("DIYKEY_RAM_MODEL") or "").strip()
+        local_model = bool(raw_model and not env_schema.is_off(raw_model))
+        enabled = not (raw_model and env_schema.is_off(raw_model))
+        if mode == "auto" and not (healthy and local_model):
+            # The core's auto mode only uses a discovered detector when it also
+            # has a local model path; otherwise it runs locally or stays disabled.
+            configured = False
+        if configured:
+            active = enabled and healthy
+            fallback_used = enabled and not healthy and fallback and local_model
+            waiting = enabled and not healthy and not fallback_used
+            out["tags"] = {
+                "configured": True, "mode": mode, "url": url, "enabled": enabled,
+                "active": active, "waiting": waiting, "fallback": fallback_used,
+                "label": "Shared inference" if not fallback_used else "Local fallback",
+                "detail": url or ("Local key daemon" if mode == "shared" else "URL not set"),
+                "note": ("Shared inference is active. Local models below are fallback choices."
+                         if active else "Waiting for shared inference; local models below are not loaded automatically."
+                         if waiting else "Shared inference is unavailable; the key is using the local fallback."
+                         if fallback_used else "Shared inference is configured but this feature is off."),
+            }
+    face = _shared_role(iv, by_id, "face", "DIYKEY_FACE_MODE",
+                        ("DIYKEY_FACE_MODELD_URL", "DIYKEY_MODELD_URL"),
+                        "DIYKEY_FACE_FALLBACK", "face")
+    if face is not None:
+        out["face"] = face
+    lpr = _shared_role(iv, by_id, "lpr", "DIYKEY_LPR_MODE",
+                       ("DIYKEY_LPR_MODELD_URL", "DIYKEY_MODELD_URL"),
+                       "DIYKEY_LPR_FALLBACK", "lpr")
+    if lpr is not None:
+        out["lpr"] = lpr
     return out
 
 
@@ -242,13 +403,34 @@ def build_status(state_dir, hostname, device_id, diykey_cfg, environ=None,
                                        sent_flags=(sent or {}).get("flags"),
                                        now_flags=now_flags)
     models_status = store.status(state_dir, target, environ, runtime)
+    inference = _shared_inference(values, file_values, environ, modules)
     for row in modules:
         for slot in row["model_slots"]:
             slot["kind"] = slot.get("kind") or model_kinds.kind_for_setting(slot["key"]) or ""
+        shared = inference.get(row["id"])
+        if shared is not None:
+            row["shared"] = shared
+            if shared["enabled"]:
+                if shared["active"]:
+                    row["on"] = True
+                    row["ready"] = True
+                    row["ready_detail"] = "shared inference: " + str(shared["detail"])
+                elif shared["waiting"]:
+                    row["on"] = True
+                    row["ready"] = False
+                    row["ready_detail"] = "waiting for shared inference: " + str(shared["detail"])
+                elif shared["fallback"]:
+                    row["on"] = True
         unsaved = any(p["feature"] == row["id"] for p in pending_rows)
-        row["problem"] = None if unsaved or reporting["state"] != "running" else \
-            features.problem(row, core.get("warmup"), models_status["items"],
-                            models_status["servers"])
+        if shared is not None and shared["enabled"] and (shared["active"] or shared["waiting"]):
+            row["problem"] = None if unsaved or reporting["state"] != "running" else (
+                None if shared["active"] else {
+                    "text": "Waiting for shared inference: " + str(shared["detail"]) + ".",
+                    "fix": None, "level": "warn"})
+        else:
+            row["problem"] = None if unsaved or reporting["state"] != "running" else \
+                features.problem(row, core.get("warmup"), models_status["items"],
+                                models_status["servers"])
     # Flags from a core that stopped reporting say nothing about the running one.
     drift = _protect_drift(sent, now_flags) if reporting["state"] == "running" else None
     apply = targets.apply_info(state_dir, environ, platform, target)
@@ -291,6 +473,7 @@ def build_status(state_dir, hostname, device_id, diykey_cfg, environ=None,
         "core": core,
         "queues": queues if isinstance(queues, dict) else {},
         "models": models_status,
+        "inference": inference,
         "cameras": cameras.listing(state_dir, values),
         "cloud": cloud_api.cloud_view(state_dir),
         "jobs": _recent_jobs(state_dir, environ),
