@@ -205,7 +205,9 @@ Captions of what people say near a camera.
   the text is stored on the console. List the cameras the key may transcribe in
   `DIYKEY_STT_CAMERAS`. The key refuses any other camera before fetching its audio.
 - **Protect:** turn on speech to text for the same cameras.
-- Setting it up: [docker.md](../how-to/docker.md#speech-to-text).
+- Setting it up: [docker.md](../how-to/docker.md#speech-to-text), or
+  [macos.md](../how-to/macos.md#speech-to-text) on an Apple Silicon Mac, where the key runs the
+  model itself.
 
 ## Known issues
 

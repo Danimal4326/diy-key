@@ -56,7 +56,7 @@ keep the key running across reboots, see [Run](#run).
 | Find Anything (typed search) | ✅ | The AI Key's nl-search WebSocket; CLIP ViT-L/14 text/image embeddings |
 | Firmware update | Simulated | Real file stored, version pinned, nothing installed |
 | Face / LPR / face enhancement / VLM descriptions | ✅ (models needed) | See [settings.md](../reference/settings.md); each needs its model, and the VLM its `DIYKEY_VLM` backend |
-| Speech-to-text | ✅ (server needed) | `DIYKEY_STT=openai` and a Whisper server with an OpenAI-compatible transcription endpoint; off by default |
+| Speech-to-text | ✅ | Off by default; `DIYKEY_STT=mlx` runs Whisper in the key, see [Speech to text](#speech-to-text) |
 
 ## Prerequisites
 
@@ -129,6 +129,8 @@ runtime. What matters on a Mac:
 - **AI Summary.** `DIYKEY_VLM=mlx` runs the model on the Apple GPU with `DIYKEY_VLM_MODEL` set to
   an mlx-community repo; it needs `venv/bin/pip install mlx-vlm` (tested with 0.7.12).
   `transformers` (the `vlm` extra) and `openai` (a VLM server) work too.
+- **Speech to text.** `DIYKEY_STT=mlx` runs Whisper on the Apple GPU, see
+  [Speech to text](#speech-to-text).
 - **Person re-ID.** `DIYKEY_REID_MODEL` can be the `.pth` checkpoint, which runs with torch on
   the Apple GPU (the `clip` extra brings torch), or the `.onnx` from
   `tools/model_export/export_osnet.py`, which runs with onnxruntime on the CPU.
@@ -181,6 +183,49 @@ writable only by you, or run the key from a separate macOS account.
 The scripts used to be in `scripts/`. `scripts/diykey_service.sh` and `scripts/macos_launchd.sh`
 stay as small wrappers that run the new ones, so a daemon installed before the move keeps
 starting. Running `install` again points it at `deploy/macos/service.sh`.
+
+## Speech to text
+
+When a camera hears someone speaking, Protect asks the key to transcribe it and shows the text
+with the event. On Apple Silicon the key runs Whisper itself, on the Apple GPU, so the audio stays
+on the Mac.
+
+**Privacy.** This writes what people say near your cameras into the console's database, where
+anyone who can see the events can read it. List the cameras that may be transcribed in
+`DIYKEY_STT_CAMERAS`; the key refuses the others before it fetches any audio.
+
+**Turn it on.** It needs mlx-audio (tested with 0.6.4). `mlx-vlm`, for AI Summary, already brings
+it; without that:
+
+```bash
+venv/bin/pip install mlx-audio
+```
+
+Then in `~/.diy-key/<name>/diykey.env`:
+
+```bash
+DIYKEY_STT=mlx
+DIYKEY_STT_CAMERAS=<camera id>,<camera id>
+```
+
+and `touch ~/.diy-key/<name>/restart`. The first start downloads the model from Hugging Face. The
+key's log shows `STT warm-up took ...`. Protect shows its Speech to Text setting once the key
+advertises it; turn it on there for the same cameras. `DIYKEY_STT_LANGUAGE` fixes the language;
+without it Whisper detects it.
+
+**Which model.** Set it in `DIYKEY_STT_MODEL`.
+
+| Model | Use it when | Download | Memory |
+|---|---|---|---|
+| `mlx-community/whisper-small-asr-fp16` (default) | the Mac has 16 GB and runs the other models too | 490 MB | about 1.4 GB |
+| `mlx-community/whisper-large-v3-turbo-asr-fp16` | there is memory to spare: a larger model, about three times as slow | 1.6 GB | about 2.3 GB |
+
+Other mlx-community Whisper repos work when their name has `-asr-` in it; the plain `-mlx` ones
+lack the tokenizer. `DIYKEY_IDLE_UNLOAD_MIN` frees the model's memory when no one has spoken for a
+while. Whisper can write words that were never said, such as "Thank you.", when there is only
+noise.
+
+To use a server instead, set `DIYKEY_STT=openai`, `DIYKEY_STT_URL` and `DIYKEY_STT_MODEL`.
 
 ## Local web UI
 

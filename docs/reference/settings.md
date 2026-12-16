@@ -176,7 +176,7 @@ Everything is on by default, like the firmware; set a key to 0/off to hide that 
 | `DIYKEY_FACE_ENHANCE_MODEL` **console** | `/path/to/gfpgan_1.3.onnx` | all | GFPGAN v1.3 ONNX; unset sends the original face back. |
 | `DIYKEY_FACE_ENHANCE_SCALE` **console** | `2` | all | Size as a multiple of Protect's crop (1-4; at most 1024 px a side). |
 | `DIYKEY_FACE_ENHANCE_PROVIDER` **console** | `mlprogram` | macOS | coreml (default), mlprogram (same pixels as CPU, ~1 GB) or cpu. |
-| `DIYKEY_IDLE_UNLOAD_MIN` **console** | `60` | all | Free the summary model and face enhance after this many idle minutes; they reload in seconds. Unset keeps them loaded. |
+| `DIYKEY_IDLE_UNLOAD_MIN` **console** | `60` | all | Free the summary model, the mlx speech model and face enhance after this many idle minutes; they reload in seconds. Unset keeps them loaded. |
 
 ## Licence plates
 
@@ -237,9 +237,9 @@ Off by default.
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
-| `DIYKEY_STT` **console** | `openai` | all | Sends each speech event's audio to a Whisper server with an OpenAI-compatible endpoint. It writes what people say near the cameras into the console's database. The orchestrator can't change it. |
-| `DIYKEY_STT_URL` **console** | `http://127.0.0.1:8001/v3/audio/transcriptions` | all | The transcription URL. Plain http:// only for a host on your own network. The orchestrator can't change it. |
-| `DIYKEY_STT_MODEL` **console** | `whisper` | all |  |
+| `DIYKEY_STT` **console** | `openai` | all | openai sends each speech event's audio to a Whisper server with an OpenAI-compatible endpoint; mlx runs Whisper in the key on Apple Silicon (needs mlx-audio, which mlx-vlm brings). It writes what people say near the cameras into the console's database. The orchestrator can't change it. |
+| `DIYKEY_STT_URL` **console** | `http://127.0.0.1:8001/v3/audio/transcriptions` | all | openai: the transcription URL. Plain http:// only for a host on your own network. The orchestrator can't change it. |
+| `DIYKEY_STT_MODEL` **console** | `whisper` | all | openai: the name the server expects. mlx: an mlx-community whisper-*-asr repo, downloaded on first use, or a folder; unset = whisper-small. |
 | `DIYKEY_STT_API_KEY` **console** |  | all | Bearer token (stored 0600 in this file). The orchestrator can't change it. |
 | `DIYKEY_STT_CAMERAS` **console** | `<camera id>,<camera id>` | all | Only these cameras (Protect's ids); others are refused before any audio is fetched. Empty means every camera. The orchestrator can't change it. |
 | `DIYKEY_STT_LANGUAGE` **console** | `en` | all | Fixed language; unset = detected. |

@@ -59,6 +59,8 @@ to do.
   European plate formats. Plates the key has sent often correct one-character misreads, and a
   parked car's plate is sent once an hour (`DIYKEY_LPR_FUSION_FRAMES`, `DIYKEY_LPR_KNOWN`,
   `DIYKEY_LPR_COOLDOWN_MIN`).
+- Speech to text inside the key on Apple Silicon (`DIYKEY_STT=mlx`): Whisper with mlx-audio, no
+  separate server ([docs/how-to/macos.md](docs/how-to/macos.md#speech-to-text)).
 
 ### Removed
 

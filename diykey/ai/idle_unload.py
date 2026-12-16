@@ -2,7 +2,7 @@
 """Release big, quick-to-reload models after they sit unused (DIYKEY_IDLE_UNLOAD_MIN).
 
 Idle models still fill the memory compressor and swap that other apps need. Only models
-that reload in seconds are unloaded (the VLM and GFPGAN face enhance); RAM++ and CLIP take
+that reload in seconds are unloaded (the VLM, MLX Whisper and GFPGAN face enhance); RAM++ and CLIP take
 much longer to warm up, so they stay. Protect waits long enough for a quick reload: 30 min
 for a tagging task (whose summary the VLM writes), 15 s for an on-demand summary requestAi.
 

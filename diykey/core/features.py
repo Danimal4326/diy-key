@@ -130,6 +130,11 @@ def _ready(module, values, exists):
             return True, ""
         return False, "DIYKEY_VLM is off"
     if mid == "stt":
+        if str(values.get("DIYKEY_STT") or "").strip().lower() == "mlx":
+            raw = str(values.get("DIYKEY_STT_MODEL") or "").strip()
+            if _local_path(raw):
+                return _model_at(values, "DIYKEY_STT_MODEL", exists, expand=True)
+            return True, ""
         if str(values.get("DIYKEY_STT_URL") or "").strip():
             return True, ""
         return False, "DIYKEY_STT_URL is not set"
@@ -423,7 +428,8 @@ def advertised(values, exact=False):
         "supportFaceEnhancement": on("DIYKEY_FACE_ENHANCE"),
         "supportLicensePlateRecognition": on("DIYKEY_LPR"),
         "supportAiSummary": summary,
-        "supportStt": text("DIYKEY_STT").lower() == "openai" and
+        "supportStt": text("DIYKEY_STT").lower() == "mlx" or
+        text("DIYKEY_STT").lower() == "openai" and
         text("DIYKEY_STT_URL").lower().startswith(("http://", "https://")),
         "supportDeepMode": vlm and deep,
     }
