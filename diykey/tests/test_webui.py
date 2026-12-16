@@ -561,6 +561,12 @@ class TestHTTP(unittest.TestCase):
         modules = {m["id"]: m["name"] for m in env_schema.MODULES}
         self.assertEqual(modules["e5"], "Deep Analysis search")
         self.assertEqual(modules["vlm"], "AI Summary")
+        for key in ("DIYKEY_MODELD_MODE", "DIYKEY_MODELD_URL", "DIYKEY_MODELD_TOKEN",
+                    "DIYKEY_MODELD_FALLBACK", "DIYKEY_FACE_MODE", "DIYKEY_FACE_MODELD_URL",
+                    "DIYKEY_FACE_MODELD_TOKEN", "DIYKEY_FACE_FALLBACK",
+                    "DIYKEY_LPR_MODE", "DIYKEY_LPR_MODELD_URL",
+                    "DIYKEY_LPR_MODELD_TOKEN", "DIYKEY_LPR_FALLBACK"):
+            self.assertIn(key, env_schema.SETTINGS)
         with open(os.path.join(_ROOT, "webui", "webui.css")) as f:
             css = f.read()
         self.assertNotIn("--line-2", css)
