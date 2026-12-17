@@ -32,7 +32,21 @@ def status_path(state_dir):
     return os.path.join(state_dir, STATUS_FILE)
 
 
-def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=None):
+def _wait_setting(value, has_control_key):
+    if value is None:
+        try:
+            return client.command_wait_seconds(None)
+        except ValueError:
+            if has_control_key:
+                raise
+            return client.DEFAULT_COMMAND_WAIT
+    if str(value).strip() == "":
+        return client.DEFAULT_COMMAND_WAIT
+    return client.command_wait_seconds(value)
+
+
+def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=None,
+               command_wait=None):
     endpoint = (endpoint or "").strip()
     if not endpoint:
         raise ValueError("endpoint is required")
@@ -62,6 +76,7 @@ def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=Non
         "interval": interval,
         "ca": (ca or "").strip(),
         "commands_url": client.commands_url(endpoint, commands_url),
+        "command_wait": _wait_setting(command_wait, bool(control_key)),
     }
 
 
@@ -77,8 +92,12 @@ def load(state_dir):
         if not isinstance(raw, dict):
             return None, "saved configuration is not an object"
         try:
+            wait_value = raw.get("command_wait")
+            if wait_value is None or str(wait_value).strip() == "":
+                wait_value = client.DEFAULT_COMMAND_WAIT
             cfg = _normalize(raw.get("endpoint"), raw.get("report_key"),
-                             raw.get("control_key"), raw.get("interval"), raw.get("ca"))
+                             raw.get("control_key"), raw.get("interval"), raw.get("ca"),
+                             command_wait=wait_value)
         except ValueError as e:
             return None, f"saved configuration: {e}"
         cfg["source"] = "file"
@@ -90,7 +109,7 @@ def load(state_dir):
             return None, ""
         control_key = client.control_key_from_env()
         cfg = _normalize(env["endpoint"], env["key"], control_key, env["interval"], env["ca"],
-                         client.env_setting("COMMANDS_ENDPOINT"))
+                         client.env_setting("COMMANDS_ENDPOINT"), command_wait=None)
     except ValueError as e:
         return None, f"environment: {e}"
     cfg["source"] = "environment"
@@ -98,7 +117,7 @@ def load(state_dir):
 
 
 def save(state_dir, *, endpoint, report_key=None, control_key=None,
-         interval=None, ca=None, clear_control_key=False):
+         interval=None, ca=None, clear_control_key=False, command_wait=None):
     """Save the UI form. Empty key fields keep the effective existing key, but only
     while the endpoint stays the same: a new endpoint needs the keys entered again,
     so changing it can never send the stored keys to a different server."""
@@ -112,6 +131,8 @@ def save(state_dir, *, endpoint, report_key=None, control_key=None,
     if (endpoint_changed and current.get("control_key") and not control_key
             and not clear_control_key):
         return None, "enter the control key again (or remove it) when changing the endpoint"
+    if command_wait is None and current:
+        command_wait = current.get("command_wait")
     try:
         cfg = _normalize(
             endpoint,
@@ -119,6 +140,7 @@ def save(state_dir, *, endpoint, report_key=None, control_key=None,
             "" if clear_control_key else (control_key or current.get("control_key")),
             interval,
             ca,
+            command_wait=command_wait,
         )
     except ValueError as e:
         return None, str(e)
@@ -134,6 +156,7 @@ def save(state_dir, *, endpoint, report_key=None, control_key=None,
         "control_key": cfg["control_key"],
         "interval": cfg["interval"],
         "ca": cfg["ca"],
+        "command_wait": cfg["command_wait"],
     }
     path = settings_path(state_dir)
     config.atomic_write_json(path, raw)

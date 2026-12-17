@@ -14,12 +14,14 @@ writing anything. Use the output on Linux, macOS or the Orange Pi.
 | `export_clip.py` | `clip-vit-l-14-{image,text}.{xml,bin}` (OpenVINO IR, ~860 MB) + `bpe_simple_vocab_16e6.txt.gz` + `manifest.json` + `CLIP-LICENSE` + `OPEN_CLIP-LICENSE`: CLIP ViT-L/14 for Find Anything without torch | `DIYKEY_CLIP_MODEL` | MIT (mlfoundations/open_clip, OpenAI CLIP weights) |
 | `export_osnet.py` | `osnet_ain_x1_0_msmt17.onnx` (~9.5 MB) + `osnet_ain_x1_0_msmt17.json` + `OSNET-LICENSE`: person re-ID (OSNet-AIN x1.0, MSMT17) without torch | `DIYKEY_REID_MODEL` | MIT (KaiyangZhou/deep-person-reid architecture, kaiyangzhou/osnet weights) |
 | `export_gfpgan.py` | `gfpgan_1.3.onnx` (~342 MB) + `GFPGAN-LICENSE`: GFPGAN v1.3 face restoration for the Faces page's Enhance | `DIYKEY_FACE_ENHANCE_MODEL` | Apache-2.0 with third-party notices (TencentARC/GFPGAN) |
+| `export_face.py` | `face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx` and `RetinaFace_mobile320.onnx` (~40 MB): the face pair, plus the Rockchip RetinaFace source for the NPU | `DIYKEY_FACE_MODELS` | MIT / Apache-2.0 (OpenCV Zoo; Rockchip rknn_model_zoo) |
 | `export_owlv2.py` | `owlv2-package.onnx` (~343 MB) + `owlv2-package.json` + `OWLV2-LICENSE`: OWLv2 B/16 with fixed prompts, for package detection | `DIYKEY_PACKAGE_MODEL` | Apache-2.0 (google/owlv2-base-patch16-ensemble) |
 
 ## Setup
 
-A separate venv from diy-key's (these pull in torch), with Python 3.11 and git. The pins are
-tested on 3.11 only (on macOS, `brew install python@3.11` next to diy-key's 3.14):
+A separate venv from diy-key's (most of these pull in torch; `export_face.py` only downloads),
+with Python 3.11 and git. The pins are tested on 3.11 only (on macOS, `brew install python@3.11`
+next to diy-key's 3.14):
 
 ```bash
 python3.11 -m venv ~/model-export-venv
@@ -46,6 +48,7 @@ python tools/model_export/export_ram_plus.py ~/model-export-work ~/models/ram_pl
 python tools/model_export/export_clip.py ~/model-export-work ~/models/clip   # its own venv
 python tools/model_export/export_osnet.py ~/model-export-work ~/models
 python tools/model_export/export_gfpgan.py ~/model-export-work ~/models/gfpgan
+python tools/model_export/export_face.py ~/model-export-work ~/models/face
 python tools/model_export/export_owlv2.py ~/model-export-work ~/models/package
 ```
 
@@ -55,7 +58,7 @@ model files go.
 
 ## RKNN for the Rockchip NPU
 
-The converter can also produce an int8 `.rknn` of the COCO detector. Toolkit2 2.3.2 requires
+The converter can also produce an int8 `.rknn` of the COCO detector or the RetinaFace face detector. Toolkit2 2.3.2 requires
 torch 2.2 or older, while the exporters pin torch 2.15, so use a second venv. The arm64 wheel
 runs on the board:
 
@@ -82,7 +85,9 @@ before its last `Concat` (boxes and class scores need separate int8 scales), cal
 pinned COCO images, and adds `<model>.rknn`, `<model>.rknn.json` and `<model>.rknn.check.npz`
 to the model folder. The last holds one image and the ONNX model's detections in it; the key
 refuses an RKNN model that does not reproduce them. That check catches a broken model, not a
-slightly weaker one. Other exporters are left alone.
+slightly weaker one. A face export runs the model zoo's RetinaFace recipe and adds
+`RetinaFace_mobile320.rknn`; the key's NPU path loads it beside SFace. Other exporters are left
+alone.
 
 Measured on an RK3588 against the ONNX model on the 20 images: YOLOv9-s 320 found 139 of 156
 detections and 10 others, at 22 ms an image instead of 286 ms on the CPU. A YOLOv8n 640 of your

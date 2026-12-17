@@ -312,6 +312,39 @@ def _folder_items(root, writable):
     return items
 
 
+def _configured_items(values):
+    """Models a setting names outside the library, as read-only entries.
+
+    Bare-metal installs keep models in places such as /root/models and point the setting
+    there; without this the console shows only the path basename and offers nothing to
+    pick. The entry is still owned by diykey.env, so it is never deletable here.
+    """
+    items = []
+    for key in FEATURES:
+        kind = model_kinds.SETTING_KINDS.get(key)
+        spec = model_kinds.KINDS.get(kind)
+        if not spec:
+            continue
+        value = _setting_value(values, key)
+        if not value or not _looks_like_path(value):
+            continue
+        path = os.path.abspath(os.path.expanduser(value))
+        if os.path.isdir(path) and spec["entry"] in ("folder", "name"):
+            item = _folder_model(path, "library", f"configured by {key}")
+        elif os.path.isfile(path) and spec["entry"] in ("file", "name"):
+            item = _computed(path, "library", kind, entry=path,
+                             source=f"configured by {key}")
+        else:
+            item = None
+        if item is None:
+            continue
+        item["configured"] = True
+        if kind == "face-pair":
+            item["name"] = "YuNet + SFace"
+        items.append(item)
+    return items
+
+
 # ---- which settings name a model ----
 
 def _values(env_file, environ):
@@ -420,6 +453,8 @@ def _server_may_use(item, saved, running, pending):
 
 
 def _why_not(item):
+    if item.get("configured"):
+        return "Set in diykey.env"
     if item["location"] == "built-in":
         return "Part of the image"
     if item["location"] == "server":
@@ -566,7 +601,26 @@ def _items(state_dir, env_file, environ, runtime, docker, pending, server_rows):
     root = library_root(state_dir, environ, docker)
     writable = _writable(root, docker)
     saved, running = _values(env_file, environ)
-    items = _scan(root, writable) + _server_items(server_rows)
+    items = _scan(root, writable)
+    seen = {(_real(path), item.get("kind")) for item in items
+            for path in (item.get("path"), item.get("entry"))
+            if path and os.path.isabs(path)}
+    folder_entries = {(_real(item["path"]), item.get("kind")) for item in items
+                      if item.get("path") and item.get("entry")
+                      and _real(item["entry"]) == _real(item["path"])}
+    for item in _configured_items(saved):
+        paths = {_real(path) for path in (item.get("path"), item.get("entry"))
+                 if path and os.path.isabs(path)}
+        if any((path, item["kind"]) in seen for path in paths):
+            continue
+        # A setting may name the entry file inside a folder-entry model that is already listed.
+        # A manifest folder whose entry is one of several files does not cover its siblings.
+        parent = next((os.path.dirname(path) for path in paths if os.path.isfile(path)), "")
+        if parent and (parent, item["kind"]) in folder_entries:
+            continue
+        seen.update((path, item["kind"]) for path in paths)
+        items.append(item)
+    items += _server_items(server_rows)
     core_modules = runtime.get("modules") if isinstance(runtime, dict) else None
     _usage(items, saved, running, pending,
            core_modules if isinstance(core_modules, dict) else {})

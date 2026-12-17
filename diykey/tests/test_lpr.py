@@ -163,6 +163,52 @@ class BuildLprTest(unittest.TestCase):
         self.assertEqual(len(cm.output), 1)
 
 
+class RemoteLprTest(unittest.TestCase):
+    def test_remote_plate_is_used_when_healthy(self):
+        from diykey.ai import remote_infer
+        plate = {"text": "ABC123", "confidence": 0.9, "detection_confidence": 0.91,
+                 "ocr_confidence": 0.95, "box": [10, 20, 110, 50]}
+        with mock.patch.dict(os.environ, {"DIYKEY_LPR_MODE": "remote",
+                                          "DIYKEY_LPR_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "lpr_healthy", return_value=True), \
+                mock.patch.object(remote_infer, "plates", return_value=[plate]):
+            self.assertTrue(lpr.lpr_available())
+            out = lpr._alpr_reader(np.zeros((64, 128, 3), np.uint8))
+        self.assertEqual(out, [("ABC123", 0.91, (10, 20, 110, 50))])
+
+
+class RemoteLprUnavailableTest(unittest.TestCase):
+    def test_unavailable_remote_waits_without_loading_local_alpr(self):
+        from diykey.ai import remote_infer
+        with mock.patch.dict(os.environ, {"DIYKEY_LPR_MODE": "remote",
+                                          "DIYKEY_LPR_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "lpr_healthy", return_value=False), \
+                mock.patch.object(lpr, "_load_alpr",
+                                  side_effect=AssertionError("local ALPR loaded")):
+            self.assertEqual(lpr._alpr_reader(np.zeros((64, 128, 3), np.uint8)), [])
+
+
+class RemoteFusionTest(unittest.TestCase):
+    def test_remote_fusion_keeps_raw_slots_and_meta(self):
+        from diykey.ai import remote_infer
+        plate = {"detection_confidence": 0.9, "box": [10, 20, 110, 50],
+                 "slots": [[0.8, 0.2], [0.1, 0.9]], "region": [0.7, 0.3]}
+        with mock.patch.dict(os.environ, {"DIYKEY_LPR_MODE": "remote",
+                                          "DIYKEY_LPR_MODELD_URL": "http://inference:8090"}), \
+                mock.patch.object(remote_infer, "lpr_healthy", return_value=True), \
+                mock.patch.object(remote_infer, "fusion_meta",
+                                  return_value={"alphabet": ["A", "B"], "pad": "_",
+                                                "regions": ["Germany"]}), \
+                mock.patch.object(remote_infer, "fusion", return_value=[plate]):
+            reader = lpr._RemoteFusionReader()
+            self.assertEqual(reader.meta, (["A", "B"], "_", ["Germany"]))
+            out = reader(np.zeros((64, 128, 3), np.uint8))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0][0], 0.9)
+        self.assertEqual(out[0][1], (10, 20, 110, 50))
+        self.assertEqual(out[0][2].shape, (2, 2))
+
+
 class OcrModelTest(unittest.TestCase):
     def test_reader_passes_both_models(self):
         alpr_cls = mock.Mock(return_value=mock.Mock(predict=mock.Mock(return_value=[])))

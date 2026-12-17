@@ -2,8 +2,8 @@
 # Copyright (C) 2026 hutchx86
 """Execute orchestrator commands for diy-key and post the result.
 
-host.reboot, settings.get, settings.set and settings.restart are the supported
-actions. A command is marked seen, and that is written to
+host.reboot, settings.get, settings.set, settings.restart and settings.set_interval
+are the supported actions. A command is marked seen, and that is written to
 <state-dir>/orchestrator-commands.json, before the action is scheduled. A
 redelivery after the lease (also one after the restart or reboot itself, when
 the result post failed) posts the same terminal result and does not repeat the
@@ -26,7 +26,8 @@ from diykey.core import config
 
 log = logging.getLogger("diykey.orchestrator")
 
-CAPABILITIES = ["host.reboot", "settings.get", "settings.set", "settings.restart"]
+CAPABILITIES = ["host.reboot", "settings.get", "settings.set", "settings.restart",
+                "settings.set_interval"]
 
 
 def _jitter(seconds):
@@ -53,6 +54,69 @@ def _without_blank_secrets(values):
     }
 
 
+def _model_choices(state_dir, target, modules):
+    """Attach the installed library entries as choices on model settings."""
+    try:
+        from diykey.library import model_kinds, store
+        listing = store.listing(
+            state_dir, target["env_file"], os.environ,
+            docker=target.get("kind") == "docker", with_servers=False)
+    except Exception as e:  # noqa: BLE001 - the rest of the settings still load
+        log.warning("control: model library unavailable: %s", e)
+        return
+    items = listing.get("items", []) if isinstance(listing, dict) else []
+    choices = {}
+    for key, kind in model_kinds.SETTING_KINDS.items():
+        options = []
+        for item in items:
+            if item.get("kind") != kind:
+                continue
+            value = item.get("entry") or item.get("path")
+            if value and str(value) not in options:
+                options.append(str(value))
+        if options:
+            choices[key] = options
+    for module in modules:
+        for setting in module.get("settings", []):
+            options = choices.get(setting.get("key"))
+            if not options:
+                continue
+            current = str(setting.get("value") or "")
+            if current and current not in options:
+                options = [current] + options
+            if (not current or setting.get("key") in ("DIYKEY_LPR_OCR_MODEL",
+                                                       "DIYKEY_LPR_DETECTOR_MODEL")) \
+                    and "" not in options:
+                options = [""] + options
+            setting["kind"] = "select"
+            setting["choices"] = options
+        enable = module.get("enable") or {}
+        options = choices.get(enable.get("key"))
+        if options:
+            current = str(enable.get("value") or "")
+            if current and current not in options:
+                options = [current] + options
+            elif not current and "" not in options:
+                options = [""] + options
+            enable["choices"] = options
+        for setting in module.get("settings", []):
+            if setting.get("key") != "DIYKEY_LPR_DETECTOR_MODEL":
+                continue
+            cache = os.path.join(os.path.expanduser("~"), ".cache", "open-image-models")
+            try:
+                names = sorted(n for n in os.listdir(cache)
+                               if os.path.isdir(os.path.join(cache, n)))
+            except OSError:
+                names = []
+            current = str(setting.get("value") or "")
+            if current and current not in names:
+                names = [current] + names
+            if "" not in names:
+                names = [""] + names
+            setting["kind"] = "select"
+            setting["choices"] = names
+
+
 def _settings_snapshot(state_dir):
     """The catalog and current values the local console shows, in one payload."""
     target = targets.detect(state_dir)
@@ -70,6 +134,7 @@ def _settings_snapshot(state_dir):
             present = bool(str(raw or "").strip())
         system.append({
             **spec,
+            "local_only": spec["key"] in env_reference.LOCAL_ONLY,
             "value": "" if spec["secret"] else str(raw or ""),
             "set": present,
             "from_file": spec["key"] in file_values,
@@ -83,8 +148,16 @@ def _settings_snapshot(state_dir):
     target["error"] = error
     target["pending"] = len(pending)
     target["pending_keys"] = pending[:40]
+    modules = features.describe_modules(values)
+    _model_choices(state_dir, target, modules)
+    for module in modules:
+        if module.get("enable", {}).get("key"):
+            module["enable"]["local_only"] = (
+                module["enable"]["key"] in env_reference.LOCAL_ONLY)
+        for setting in module.get("settings", []):
+            setting["local_only"] = setting.get("key") in env_reference.LOCAL_ONLY
     return {
-        "modules": features.describe_modules(values),
+        "modules": modules,
         "system": system,
         "target": target,
         "pending": len(pending),
@@ -176,7 +249,8 @@ class Runner:
                 log.warning("control: duplicate result for %s failed: %s", cid, e)
             return
         if state == "rejected" or action not in (
-                "host.reboot", "settings.get", "settings.set", "settings.restart"):
+                "host.reboot", "settings.get", "settings.set", "settings.restart",
+                "settings.set_interval"):
             if state is None:
                 try:
                     self._mark(cid, "rejected")
@@ -247,6 +321,30 @@ class Runner:
             return _failed("no_state_dir: this agent has no writable state directory")
         if action == "settings.get":
             return "succeeded", {"settings": _settings_snapshot(self.state_dir)}, "", None
+        if action == "settings.set_interval":
+            raw = params.get("seconds")
+            if isinstance(raw, bool):
+                return _failed("seconds must be an integer")
+            try:
+                seconds = float(raw)
+            except (TypeError, ValueError):
+                return _failed("seconds must be an integer")
+            if not seconds.is_integer() or not 1 <= int(seconds) <= 86400:
+                return _failed("seconds must be between 1 and 86400")
+            from diykey.orchestrator import settings
+            if not os.path.exists(settings.settings_path(self.state_dir)):
+                return _failed("no saved reporter configuration")
+            current, err = settings.load(self.state_dir)
+            if err or not current:
+                return _failed(err or "no saved reporter configuration")
+            cfg, err = settings.save(
+                self.state_dir, endpoint=current["endpoint"],
+                report_key=current["report_key"], control_key=current["control_key"],
+                interval=int(seconds), ca=current["ca"],
+                command_wait=current.get("command_wait"))
+            if err:
+                return _failed(err)
+            return "succeeded", {"interval": cfg["interval"]}, "", None
         target = targets.detect(self.state_dir)
         if action == "settings.restart":
             return "succeeded", {"restart_requested": True}, "", (
@@ -319,8 +417,17 @@ def run_loop(load_config, runner, stop, interval=5,
                                timeout=timeout, urlopen=urlopen)
 
         try:
-            command = client.get_command(cfg["commands_url"], cfg["control_key"],
-                                         ca_file=cfg.get("ca"), timeout=timeout,
+            wait_seconds = client.command_wait_seconds(cfg.get("command_wait"))
+        except ValueError as e:
+            log.warning("control: %s", e)
+            stop.wait(interval)
+            continue
+        poll_url = cfg["commands_url"]
+        poll_url += ("&" if "?" in poll_url else "?") + f"wait={wait_seconds}s"
+        try:
+            command = client.get_command(poll_url, cfg["control_key"],
+                                         ca_file=cfg.get("ca"),
+                                         timeout=max(timeout, wait_seconds + 5),
                                          urlopen=urlopen)
         except client.Unauthorized:
             log.warning("control: unauthorized; check the control key")
@@ -337,10 +444,8 @@ def run_loop(load_config, runner, stop, interval=5,
 
         backoff = interval
         if command is None:
-            stop.wait(interval)
             continue
         try:
             runner.handle(command, post)
         except Exception:  # noqa: BLE001 - one bad command must not end the control loop
             log.exception("control: command handling failed")
-        stop.wait(1)

@@ -36,10 +36,11 @@ def _script_constants(path):
 
 
 class TestExporterTable(unittest.TestCase):
-    def test_six_exporters_with_the_fields_the_page_shows(self):
+    def test_seven_exporters_with_the_fields_the_page_shows(self):
         rows = converter.exporters()
         self.assertEqual([r["id"] for r in rows],
-                         ["yolov9", "ram_plus", "clip", "osnet", "gfpgan", "owlv2"])
+                         ["yolov9", "ram_plus", "clip", "osnet", "gfpgan", "face_pair",
+                          "owlv2"])
         for r in rows:
             for key in ("id", "kind", "output", "approx_bytes", "approx_minutes", "licence",
                         "needs_ack", "source", "pin", "script", "entry", "setting"):
@@ -292,7 +293,7 @@ class TestRoutes(unittest.TestCase):
     def test_exporters(self):
         status, out = self.get("/api/convert/exporters")
         self.assertEqual(status, 200)
-        self.assertEqual(len(out["exporters"]), 6)
+        self.assertEqual(len(out["exporters"]), 7)
 
     def test_writes_need_token_and_csrf(self):
         self.assertEqual(self.post("/api/convert", {"exporter": "osnet"}, ui_token="x")[0], 401)

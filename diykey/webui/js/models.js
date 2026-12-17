@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The model list on each feature row.
 import {NICE, isServer, rowOfMod, rowSlots, rows} from "./board-data.js";
-import {matches} from "./lookup.js";
+import {matches, matchesExact} from "./lookup.js";
 import {expOf} from "./model-files.js";
 import {S} from "./state.js";
 import {curVal, items, servers, spec} from "./status.js";
@@ -38,7 +38,8 @@ export const lastPick = {
   set(k, v) { try { localStorage.setItem("diy-last-" + k, v); } catch (e) { /* the recommended model is used instead */ } },
 };
 export function candidate(s) {
-  const list = slotItems(s), last = list.find((i) => matches(i, lastPick.get(s.key)));
+  const list = slotItems(s), pick = lastPick.get(s.key);
+  const last = list.find((i) => matchesExact(i, pick)) || list.find((i) => matches(i, pick));
   return last || list[0] || null;
 }
 // What a slot holds now: {item}, {none}, {name} for a value no installed model matches, or {} for nothing.
@@ -46,7 +47,8 @@ export function slotNow(s) {
   const v = String(curVal(s.key) ?? "").trim();
   if (isServer(s.m)) return v ? {item: serverModels(s.m).includes(v) ? {name: v, location: "server"} : null, name: v} : {};
   const list = slotItems(s);
-  if (pathSet(v)) return {item: list.find((i) => matches(i, v)) || null, name: v};
+  if (pathSet(v)) return {item: list.find((i) => matchesExact(i, v)) ||
+    list.find((i) => matches(i, v)) || null, name: v};
   if (spec(s.key).enableOf) { const c = candidate(s); return c ? {item: c, off: true} : {}; }
   if (s.none) return {none: true};
   if (s.required) return {};
@@ -63,8 +65,11 @@ export function slotName(s) {
 }
 export const slotMissing = (s) => { const n = slotNow(s); return !n.item && !!n.name && !isServer(s.m) && s.m.ready === false && String(s.m.ready_detail || "").includes(n.name); };
 export const serverModels = (m) => arr((servers()[m.id] || {}).models).map((x) => typeof x === "string" ? x : (x && (x.id || x.name)) || "").filter(Boolean);
-// Each exporter makes its kind's recommended model.
-export const exportersFor = (s) => !libWritable() ? [] : arr(S.exporters).filter((e) => e.kind === s.kind && !items().some((i) => i.kind === e.kind && i.recommended && !S.gone[i.id]));
+// Each exporter makes its kind's recommended model. The face pair stays available because
+// it can add the optional RetinaFace RKNN to an existing pair.
+export const exportersFor = (s) => !libWritable() ? [] : arr(S.exporters).filter((e) =>
+  e.kind === s.kind && (e.id === "face_pair" ||
+    !items().some((i) => i.kind === e.kind && i.recommended && !S.gone[i.id])));
 export const keyOfKind = (kind) => { for (const r of rows()) for (const s of rowSlots(r)) if (s.kind === kind) return s.key; return ""; };
 export const rowOfKey = (k) => spec(k) && spec(k).module ? rowOfMod(spec(k).module.id) : null;
 export const rowOfJob = (j) => rowOfKey(keyOfKind(j.kind || expOf(j).kind));

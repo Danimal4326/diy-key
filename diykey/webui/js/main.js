@@ -19,7 +19,7 @@ import {gotoRow, openFeature, route} from "./routing.js";
 import {S, WAIT} from "./state.js";
 import {buildSpecs, curVal, sameAsSaved, shown, spec} from "./status.js";
 import {orchButtons, orchDirty, orchSaved, renderSystem, restartService, saveOrch, toggleLogs, toggleSet, undoOrch} from "./system.js";
-import {afterUnlock, cancelUnlock, setAfterUnlock, setCancelUnlock, submitUnlock} from "./unlock.js";
+import {afterUnlock, cancelUnlock, needToken, setAfterUnlock, setCancelUnlock, submitUnlock} from "./unlock.js";
 import {$, $$, isObj, plural} from "./util.js";
 
 // ---------- load and render ----------
@@ -221,7 +221,10 @@ $("#modebtn").addEventListener("click", () => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyMode);
 applyMode();
-$("#lockbtn").addEventListener("click", () => { forgetToken(); toast("Locked. The next change asks for the token again."); load(); });
+$("#lockbtn").addEventListener("click", () => {
+  if (S.token) { forgetToken(); toast("Locked. The next change asks for the token again."); load(); }
+  else needToken("Unlock", () => load());
+});
 
 window.addEventListener("resize", () => { const b = $("#bar").firstChild; document.documentElement.style.setProperty("--ab-h", (b ? b.offsetHeight : 0) + "px"); });
 // Changes live in this page until they are applied, and an upload in its connection.

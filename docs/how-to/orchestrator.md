@@ -37,15 +37,19 @@ when that is more than 30 seconds old.
 
 ## Commands
 
-With a control key the key asks for commands every 5 seconds:
+With a control key the key long-polls for commands with `?wait=` (25 seconds by default,
+configurable with `DIYKEY_ORCHESTRATOR_COMMAND_WAIT` from 1 to 25):
 
 - `host.reboot` reboots the host. The result is posted before the reboot starts.
 - `settings.get` returns the key's settings, as the web console shows them.
 - `settings.set` changes settings in `diykey.env`, optionally followed by a restart. It refuses
-  the settings that decide where camera pictures and audio go (`DIYKEY_VLM`, `DIYKEY_VLM_URL`,
-  `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`, `DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY`,
-  `DIYKEY_STT_CAMERAS`): those can only be changed at the key itself.
+  the settings that decide where VLM/cloud API requests and audio go (`DIYKEY_VLM`,
+  `DIYKEY_VLM_URL`, `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`, `DIYKEY_STT_URL`,
+  `DIYKEY_STT_API_KEY`, `DIYKEY_STT_CAMERAS`): those can only be changed at the key itself.
+  Shared-inference URLs, tokens, modes and fallbacks are editable from the orchestrator Models
+  editor (with HTTPS/private-HTTP and no-redirect enforcement).
 - `settings.restart` restarts the key.
+- `settings.set_interval` changes the saved report interval (1 to 86400 seconds).
 
 Each command is done once. The key keeps the IDs of commands it has seen in
 `orchestrator-commands.json` in the state folder, so a command delivered again after a restart or

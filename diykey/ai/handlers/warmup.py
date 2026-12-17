@@ -220,10 +220,17 @@ def _get_tagger():
                     remote = modeld.discover()  # waits for a daemon that is still starting
                 elif find:
                     remote = find()
+                if mode == "remote" and not remote and not modeld.fallback_local():
+                    log.warning("remote inference %s is not healthy; RAM tagging waits for it",
+                                modeld.http_url() or "(DIYKEY_MODELD_URL unset)")
+                    return None
                 if mode == "remote" and not remote:
-                    log.warning("remote inference %s is not healthy; using the local detector "
-                                "until it is", modeld.http_url() or "(DIYKEY_MODELD_URL unset)")
-                _tagger = ram_tagger.RamTagger(path, remote=remote, find=find)
+                    log.warning("remote inference %s is not healthy; "
+                                "DIYKEY_MODELD_FALLBACK=local loads the local detector",
+                                modeld.http_url() or "(DIYKEY_MODELD_URL unset)")
+                _tagger = ram_tagger.RamTagger(
+                    path, remote=remote, find=find,
+                    fallback_local=modeld.fallback_local())
                 if mode in ("auto", "local") and not remote:
                     modeld.start(_tagger)
             except Exception as e:  # noqa: BLE001 -- a bad model must not stop results

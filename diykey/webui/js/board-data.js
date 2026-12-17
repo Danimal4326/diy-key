@@ -90,7 +90,15 @@ export function rows() {
 export const rowMods = (r) => r.mods.map(mod).filter(Boolean);
 export const rowOfMod = (id) => rows().find((r) => r.mods.includes(id)) || null;
 export const rowById = (id) => rows().find((r) => r.id === id) || rowOfMod(id);
-export const rowOn = (r, get) => rowMods(r).every((m) => enabledIn(m, get));
+export const rowShared = (r) => rowMods(r).map((m) => m.shared).find((s) => s && s.enabled) || null;
+export const rowOn = (r, get) => {
+  const shared = rowShared(r);
+  if (shared) {
+    const keys = rowMods(r).map((m) => m.enable && m.enable.key).filter(Boolean);
+    if (!keys.length || keys.some((k) => !isOff(get(k)))) return true;
+  }
+  return rowMods(r).every((m) => enabledIn(m, get));
+};
 export const rowKeys = (r) => Object.keys(SPEC).filter((k) => SPEC[k].module && r.mods.includes(SPEC[k].module.id));
 export const isServer = (m) => !!EP[m.id] && ["openai", "cloud", "off", ""].includes(curVal(m.enable.key));
 export const serverRow = (r) => rowMods(r).some(isServer);

@@ -374,11 +374,49 @@ class _RKNNModels:
         return out
 
 
+class _RemoteModels:
+    """YuNet/SFace served by a shared diy-inference daemon."""
+
+    def infer_fn(self):
+        from diykey.ai import remote_infer
+        return self._infer if remote_infer.face_healthy() else None
+
+    def embed_fn(self):
+        from diykey.ai import remote_infer
+        return self._embed if remote_infer.face_healthy() else None
+
+    def _infer(self, crop):
+        from diykey.ai import remote_infer
+        out = []
+        for found in remote_infer.faces(crop):
+            box = found.get("box") or []
+            if len(box) != 4:
+                continue
+            landmarks = np.asarray(found.get("landmarks") or [], dtype=np.float32)
+            rms, max_err = alignment_quality(landmarks) if landmarks.size == 10 else (None, None)
+            if not passes_gates(rms, max_err, float(found.get("sharpness") or 0.0)):
+                continue
+            embedding = np.asarray(found.get("embedding") or [], dtype=np.float32).reshape(1, -1)
+            if embedding.size == 0:
+                continue
+            out.append((tuple(float(v) for v in box), float(found.get("score") or 0.0), embedding))
+        return out
+
+    def _embed(self, crop):
+        from diykey.ai import remote_infer
+        embedding = np.asarray(remote_infer.embed(crop), dtype=np.float32).reshape(1, -1)
+        return embedding if embedding.size else None
+
+
 _models = _Models()
 _rknn_models = _RKNNModels()
+_remote_models = _RemoteModels()
 
 
 def _face_backend():
+    from diykey.ai import remote_infer
+    if remote_infer.face_enabled():
+        return _remote_models
     value = (os.environ.get("DIYKEY_FACE_DEVICE") or "").strip().lower()
     return _rknn_models if value in ("npu", "rknn", "rockchip") else _models
 
@@ -386,6 +424,14 @@ def _face_backend():
 def _infer_fn():
     backend = _face_backend()
     fn = backend.infer_fn()
+    if fn is None and backend is _remote_models:
+        from diykey.ai import remote_infer
+        if not remote_infer.face_fallback():
+            log.warning("face: shared inference unavailable; waiting for it")
+            return None
+        log.warning("face: shared inference unavailable; "
+                    "DIYKEY_FACE_FALLBACK=local loads the local face models")
+        return _models.infer_fn()
     if fn is None and backend is _rknn_models:
         log.warning("face: Rockchip NPU unavailable; using YuNet + SFace on the CPU")
         return _models.infer_fn()
@@ -395,6 +441,9 @@ def _infer_fn():
 def _embed_fn():
     backend = _face_backend()
     fn = backend.embed_fn()
+    if fn is None and backend is _remote_models:
+        from diykey.ai import remote_infer
+        return _models.embed_fn() if remote_infer.face_fallback() else None
     if fn is None and backend is _rknn_models:
         return _models.embed_fn()
     return fn

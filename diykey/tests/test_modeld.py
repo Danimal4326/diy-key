@@ -159,9 +159,16 @@ class ModelDTest(unittest.TestCase):
         self.assertIsNone(seen["http://discovered/infer"])
         self.assertEqual(seen["http://configured/infer"], "Bearer secret")
 
-    def test_the_orchestrator_cannot_redirect_frames(self):
-        for name in ("MODE", "URL", "TOKEN"):
-            self.assertIn("DIYKEY_MODELD_" + name, env_reference.LOCAL_ONLY)
+    def test_vlm_and_stt_consent_stays_local_only(self):
+        for name in ("DIYKEY_VLM", "DIYKEY_VLM_URL", "DIYKEY_VLM_API_KEY",
+                     "DIYKEY_STT", "DIYKEY_STT_URL", "DIYKEY_STT_API_KEY",
+                     "DIYKEY_STT_CAMERAS"):
+            self.assertIn(name, env_reference.LOCAL_ONLY)
+
+    def test_shared_inference_endpoints_are_orchestrator_managed(self):
+        for name in ("DIYKEY_MODELD_MODE", "DIYKEY_MODELD_URL", "DIYKEY_MODELD_TOKEN",
+                     "DIYKEY_FACE_MODE", "DIYKEY_LPR_MODE", "DIYKEY_MODELD_FALLBACK"):
+            self.assertNotIn(name, env_reference.LOCAL_ONLY)
 
     def test_modes(self):
         with mock.patch.dict(os.environ, {"DIYKEY_MODELD_MODE": "remote"}):
@@ -247,9 +254,9 @@ class DaemonFailoverTest(unittest.TestCase):
         self.assertEqual(self.labels(tagger), ["daemon"])
         self.load.assert_not_called()
 
-    def test_outage_uses_the_local_model_then_returns(self):
+    def test_outage_uses_the_local_model_then_returns_when_configured(self):
         tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
-                                      find=self.find)
+                                      find=self.find, fallback_local=True)
         self.up = False
         self.assertEqual(self.labels(tagger), ["local"])
         self.up = True
@@ -260,12 +267,19 @@ class DaemonFailoverTest(unittest.TestCase):
 
     def test_a_daemon_that_refuses_frames_does_not_cause_reloads(self):
         tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
-                                      find=self.find)
+                                      find=self.find, fallback_local=True)
         modeld.http_request.side_effect = OSError("unauthorized")
         for _ in range(3):
             tagger._next_look = 0
             self.assertEqual(self.labels(tagger), ["local"])
         self.assertEqual(self.load.call_count, 1)
+
+    def test_remote_outage_waits_without_loading_the_local_model(self):
+        tagger = ram_tagger.RamTagger("/m.onnx", plus_path="", remote=self.find(),
+                                      find=self.find)
+        self.up = False
+        self.assertEqual(self.labels(tagger), [])
+        self.load.assert_not_called()
 
     def test_a_daemon_that_starts_later_is_picked_up(self):
         self.up = False

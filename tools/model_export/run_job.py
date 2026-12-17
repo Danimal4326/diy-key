@@ -26,8 +26,10 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -241,8 +243,16 @@ def build_manifest(folder, exporter, converter, checked):
         digest = hashlib.sha256("".join(f"{h}  {n}\n" for n, h in files).encode()).hexdigest()
         name = exporter.get("model_name") or exporter["id"]
     stem = os.path.splitext(name)[0] if os.path.isfile(entry_path) else name
+    id_digest = digest
+    if exporter["kind"] == "face-pair":
+        # The RKNN file is optional; do not create a second library entry when it appears
+        # later. Keep the id tied to the ONNX pair (and RetinaFace's source ONNX).
+        required = [(n, h) for n, h in files
+                    if n.endswith(".onnx") and not n.endswith(".rknn19.onnx")]
+        id_digest = hashlib.sha256(
+            "".join(f"{h}  {n}\n" for n, h in required).encode()).hexdigest()
     return {
-        "id": f"{slug(stem)}-{digest[:8]}",
+        "id": f"{slug(stem)}-{id_digest[:8]}",
         "name": name,
         "kind": exporter["kind"],
         "files": [n for n, _ in files],
@@ -425,7 +435,7 @@ class Converter:
             self.log(folder, f"converter: job {job_id}: {exporter['script']} on up to "
                              f"{self.threads} threads, nice {self.nice}")
             self._watch(folder, status, exporter, cmd)
-            if self.rknn_target and exporter["kind"] == "coco-detector":
+            if self.rknn_target and exporter["kind"] in ("coco-detector", "face-pair"):
                 self.set_status(folder, status, step="rknn",
                                 progress=max(status["progress"], SPAN["rknn"][0]))
                 self.log(folder, f"rknn: converting for {self.rknn_target}")
@@ -596,14 +606,29 @@ class Converter:
             # The ONNX entry is reproducible, so the id stays. A later job can add the RKNN
             # files or a corrected check file; merge those into the existing folder.
             old = self.cj.read_json(os.path.join(dest, "model.json")) or {}
-            old_files = set(old.get("files") or [])
             changed = [name for name in manifest["files"]
-                       if name not in old_files
-                       or not os.path.isfile(os.path.join(dest, name))]
+                       if not os.path.isfile(os.path.join(dest, name))
+                       or os.path.islink(os.path.join(dest, name))
+                       or sha256_file(os.path.join(staging, name))
+                       != sha256_file(os.path.join(dest, name))]
             if changed:
                 for name in changed:
-                    shutil.copy2(os.path.join(staging, name),
-                                 os.path.join(dest, name))
+                    target = os.path.join(dest, name)
+                    source = os.path.join(staging, name)
+                    fd, tmp = tempfile.mkstemp(dir=dest, prefix=".model-")
+                    try:
+                        with os.fdopen(fd, "wb") as out:
+                            with open(source, "rb") as src:
+                                shutil.copyfileobj(src, out)
+                            os.fchmod(out.fileno(), os.stat(source).st_mode & 0o7777)
+                        os.replace(tmp, target)
+                        if not stat.S_ISREG(os.lstat(target).st_mode) or \
+                                sha256_file(target) != sha256_file(source):
+                            os.unlink(target)
+                            raise RuntimeError(f"installed {name} does not match the staged model")
+                    finally:
+                        if os.path.exists(tmp):
+                            os.unlink(tmp)
                 manifest["added"] = old.get("added") or manifest["added"]
                 self.cj.write_json(os.path.join(dest, "model.json"), manifest)
                 self.log(folder, f"install: updated {dest} with {', '.join(changed)}")
@@ -639,8 +664,8 @@ def main(argv=None):
                     help="the python of export_clip.py's own venv")
     ap.add_argument("--once", action="store_true", help="exit when the queue is empty")
     ap.add_argument("--rknn-target", default=os.environ.get("DIYKEY_RKNN_TARGET"),
-                    help="also build an RKNN model of a COCO detector export for this target "
-                         "(DIYKEY_RKNN_TARGET, e.g. rk3588)")
+                    help="also build an RKNN model of a COCO detector or face export for this "
+                         "target (DIYKEY_RKNN_TARGET, e.g. rk3588)")
     ap.add_argument("--rknn-python", default=os.environ.get("DIYKEY_RKNN_PYTHON"),
                     help="Python of the RKNN Toolkit2 venv (DIYKEY_RKNN_PYTHON); defaults to "
                          "this interpreter")

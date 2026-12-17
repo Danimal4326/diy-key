@@ -22,6 +22,7 @@ from diykey.tests import tiny_onnx
 from diykey.webui import server as webui
 from diykey.webui import status_api
 from diykey.webui import responses
+from diykey.host import activity
 from diykey.host import system_stats
 
 HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
@@ -197,6 +198,102 @@ class TestListing(LibCase):
         out = self.listing()
         self.assertEqual([i["kind"] for i in out["items"]], ["ram-tags"])
         self.assertTrue(out["items"][0]["deletable"])
+
+    def test_configured_external_face_folder_is_listed(self):
+        external = os.path.join(self.d, "models")
+        os.makedirs(external)
+        for name in (model_kinds.YUNET_FILE, model_kinds.SFACE_FILE):
+            open(os.path.join(external, name), "wb").close()
+        self.write_env(f"DIYKEY_FACE_MODELS={external}\n")
+        face = self.item(self.listing(), "YuNet + SFace")
+        self.assertEqual(face["kind"], "face-pair")
+        self.assertEqual(face["location"], "library")
+        self.assertEqual(face["path"], external)
+        self.assertEqual(face["used_by"], ["enhance", "face"])
+        self.assertFalse(face["deletable"])
+        self.assertEqual(face["why_not"], "Set in diykey.env")
+
+    def test_configured_external_detector_is_listed(self):
+        external = os.path.join(self.d, "models")
+        os.makedirs(external)
+        detector = os.path.join(external, "yolov8n-640.onnx")
+        open(detector, "wb").close()
+        self.write_env(f"DIYKEY_RAM_MODEL={detector}\n")
+        item = self.item(self.listing(), "yolov8n-640.onnx")
+        self.assertEqual(item["kind"], "coco-detector")
+        self.assertEqual(item["location"], "library")
+        self.assertEqual(item["entry"], detector)
+        self.assertEqual(item["used_by"], ["tags"])
+        self.assertFalse(item["deletable"])
+
+    def test_configured_external_model_wins_over_unknown_library_file(self):
+        os.makedirs(self.root)
+        model = os.path.join(self.root, "model.onnx")
+        open(model, "wb").close()
+        self.write_env(f"DIYKEY_RAM_MODEL={model}\n")
+        out = self.listing()
+        found = [i for i in out["items"]
+                 if i["kind"] == "coco-detector" and i["path"] == model]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["entry"], model)
+        self.assertEqual(found[0]["used_by"], ["tags"])
+
+    def test_configured_local_lpr_folder_is_listed(self):
+        folder = os.path.join(self.d, "plate-reader")
+        os.makedirs(folder)
+        open(os.path.join(folder, "ocr.onnx"), "wb").close()
+        open(os.path.join(folder, "config.yaml"), "wb").close()
+        self.write_env(f"DIYKEY_LPR_OCR_MODEL={folder}\n")
+        item = self.item(self.listing(), "plate-reader")
+        self.assertEqual(item["kind"], "lpr-ocr")
+        self.assertEqual(item["path"], folder)
+        self.assertEqual(item["used_by"], ["lpr"])
+        self.assertFalse(item["deletable"])
+
+    def test_configured_lpr_file_inside_the_listed_folder_is_not_duplicated(self):
+        folder = os.path.join(self.root, "plate-reader")
+        os.makedirs(folder)
+        entry = os.path.join(folder, "ocr.onnx")
+        open(entry, "wb").close()
+        open(os.path.join(folder, "config.yaml"), "wb").close()
+        self.write_env(f"DIYKEY_LPR_OCR_MODEL={entry}\n")
+        found = [i for i in self.listing()["items"] if i["kind"] == "lpr-ocr"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["path"], folder)
+
+    def test_configured_file_beside_a_manifest_folder_entry_is_listed(self):
+        folder = os.path.join(self.root, "multi")
+        os.makedirs(folder)
+        for name in ("yolov9-s-320.onnx", "yolov8n-640.onnx"):
+            open(os.path.join(folder, name), "wb").close()
+        with open(os.path.join(folder, "model.json"), "w") as f:
+            json.dump({"id": "multi", "kind": "coco-detector",
+                       "entry": "yolov9-s-320.onnx",
+                       "files": ["yolov9-s-320.onnx", "yolov8n-640.onnx"]}, f)
+        entry = os.path.join(folder, "yolov8n-640.onnx")
+        self.write_env(f"DIYKEY_RAM_MODEL={entry}\n")
+        found = [i for i in self.listing()["items"]
+                 if i["kind"] == "coco-detector" and i["entry"] == entry]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["path"], entry)
+
+    def test_configured_model_dedupes_through_a_symlinked_library(self):
+        actual = os.path.join(self.d, "actual-models")
+        os.makedirs(actual)
+        os.symlink(actual, self.root)
+        self.add_library_model("yolo-t-1234abcd")
+        entry = os.path.join(self.root, "yolo-t-1234abcd", "model.onnx")
+        self.write_env(f"DIYKEY_RAM_MODEL={entry}\n")
+        found = [i for i in self.listing()["items"] if i["kind"] == "coco-detector"]
+        self.assertEqual(len(found), 1)
+
+    def test_configured_builtin_face_folder_is_not_duplicated(self):
+        for name in (model_kinds.YUNET_FILE, model_kinds.SFACE_FILE):
+            open(os.path.join(self.builtin, name), "wb").close()
+        out = self.listing()
+        faces = [i for i in out["items"] if i["kind"] == "face-pair"]
+        self.assertEqual(len(faces), 1)
+        self.assertEqual(faces[0]["location"], "built-in")
 
     def test_docker_library_must_be_mounted(self):
         out = store.listing(self.state, self.env_file, {"DIYKEY_MODEL_LIBRARY": ""},
@@ -656,6 +753,10 @@ class TestRoutes(LibCase):
                                     self.auth(**{"Content-Type": "application/json"}))
         self.assertEqual(status, 200, deleted)
         self.assertGreater(deleted["freed_bytes"], 200 << 10)
+        events = activity.find(self.state, kinds=["importModel", "deleteModel"])
+        self.assertEqual([e["kind"] for e in events], ["deleteModel", "importModel"])
+        self.assertTrue(all(e["cap"] == "model" for e in events))
+        self.assertIn(out["id"], events[0]["detail"])
 
     def test_writes_need_both_tokens(self):
         data = onnx_bytes(GFPGAN)

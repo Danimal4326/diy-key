@@ -29,7 +29,7 @@ ALLOWED = {
     "host": {"core"},
     "library": {"core", "targets.envfile"},
     "targets": {"core", "host.runtime_snapshot"},
-    "orchestrator": {"core", "host", "targets"},
+    "orchestrator": {"core", "host", "targets", "library"},
     "webui": {"core", "host", "ai.cloud", "library", "orchestrator", "targets"},
     "run_all": {"core", "targets"},
 }

@@ -162,6 +162,54 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(cfg["commands_url"], "https://c.example/cmds")
 
+    def test_command_wait_from_env_and_file(self):
+        env = {"DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+               "DIYKEY_ORCHESTRATOR_KEY": "diyo_env",
+               "DIYKEY_ORCHESTRATOR_COMMAND_WAIT": "10s"}
+        with mock.patch.dict(os.environ, env):
+            cfg, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["command_wait"], 10)
+        cfg, err = self.save(command_wait=15)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["command_wait"], 15)
+        loaded, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(loaded["command_wait"], 15)
+        _, err = self.save(command_wait=30)
+        self.assertNotEqual(err, "")
+
+    def test_saved_file_ignores_command_wait_env_when_field_absent(self):
+        self.save()
+        path = settings.settings_path(self.d)
+        with open(path) as f:
+            raw = json.load(f)
+        raw.pop("command_wait", None)
+        with open(path, "w") as f:
+            json.dump(raw, f)
+        with mock.patch.dict(os.environ, {"DIYKEY_ORCHESTRATOR_COMMAND_WAIT": "bogus"}):
+            cfg, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["source"], "file")
+        self.assertEqual(cfg["command_wait"], 25)
+
+    def test_report_only_env_ignores_invalid_command_wait(self):
+        with mock.patch.dict(os.environ, {
+                "DIYKEY_ORCHESTRATOR_ENDPOINT": "https://orch.example/api/v1/report",
+                "DIYKEY_ORCHESTRATOR_KEY": "diyo_env",
+                "DIYKEY_ORCHESTRATOR_COMMAND_WAIT": "bogus"}):
+            cfg, err = settings.load(self.d)
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["command_wait"], 25)
+
+    def test_plain_http_url_policy_rejects_numeric_public_aliases(self):
+        from diykey.core import urls
+        for bad in ("http://134744072:8092", "http://0x08080808:8092",
+                    "http://8.8.8.8:8092", "https://user:pass@orch.example"):
+            self.assertTrue(urls.url_problem(bad), bad)
+        self.assertEqual(urls.url_problem("http://192.0.2.20:8092"), "")
+        self.assertEqual(urls.url_problem("https://orch.example"), "")
+
     def test_status_roundtrip(self):
         settings.write_status(self.d, last_status=202, last_error="")
         settings.write_status(self.d, last_success="2026-12-03T12:00:00Z")

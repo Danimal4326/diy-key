@@ -15,9 +15,14 @@ export function refOf(it) {
   if (folder) return entry && entry !== "." ? folder + "/" + entry.replace(/^\.\//, "") : folder;
   return entry || String(it.name || "");
 }
-export function matches(it, v) {
+export function matchesExact(it, v) {
   const n = norm(v);
   return !!n && [refOf(it), it.entry, it.path, it.value].some((x) => x && norm(x) === n);
+}
+export function matches(it, v) {
+  const n = norm(v), folder = norm(it.path), folderEntry = folder && norm(it.entry) === folder;
+  return !!n && (matchesExact(it, v) ||
+    (it.location !== "built-in" && folderEntry && n.startsWith(folder + "/")));
 }
 
 export function setEdit(k, v) {

@@ -436,7 +436,7 @@ class TestServiceActions(unittest.TestCase):
                                          "DIYKEY_VLM_URL": "http://192.0.2.5:8000/v1"})
         self.assertEqual(rows["core"]["actions"], ["logs", "restart"])
         self.assertEqual(rows["database"]["actions"], ["logs"])
-        self.assertEqual(rows["vlm"]["actions"], ["test"])
+        self.assertEqual(rows["vlm"]["actions"], [])
         self.assertEqual(rows["vlm"]["hints"], {"logs": "Read its log on 192.0.2.5:8000",
                                                 "restart": "Restart it on 192.0.2.5:8000"})
 

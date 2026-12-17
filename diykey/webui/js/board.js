@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Drawing the Features page.
 import {envErrors} from "./apply.js";
-import {BACKENDS, BLANK_OK, LANGS, helpOf, isServer, labelOf, langName, lowerFirst, rowById, rowKeys, rowMods, rowOn, rowSettings, rowSlots, rows, sentence, serverRow, uploadKinds} from "./board-data.js";
+import {BACKENDS, BLANK_OK, LANGS, helpOf, isServer, labelOf, langName, lowerFirst, rowById, rowKeys, rowMods, rowOn, rowSettings, rowShared, rowSlots, rows, sentence, serverRow, uploadKinds} from "./board-data.js";
 import {camIds, cameras, camsHTML} from "./cameras.js";
 import {cloud, cloudHTML, cloudLine, cloudMenu, cloudModelName, cloudProblem, svcHTML, svcNow} from "./cloud.js";
 import {EP, EP_PH} from "./data.js";
@@ -53,6 +53,7 @@ export const pickHTML = (key, v, sel, name, size, sub, title) => '<div class="op
   '><span class="tick" aria-hidden="true">' + (sel ? "✓" : "") + '</span><span>' + esc(name) + '</span><em>' + esc(size) + '</em>' + (sub ? '<small>' + esc(sub) + '</small>' : "") + '</button>';
 export function menuHTML(r) {
   if (r.id === "vlm" && svcNow()) return '<div class="menu" id="menu-vlm" role="group" aria-label="AI Summary models">' + cloudMenu(svcNow()) + '</div>';
+  const shared = rowShared(r);
   const parts = rowSlots(r).map((s) => {
     const srv = isServer(s.m), now = slotNow(s), host = srv ? hostOf(curVal(EP[s.m.id].url)) : "";
     let h = '<h4>' + esc(srv ? "On the server" : s.label) + '</h4>';
@@ -75,7 +76,9 @@ export function menuHTML(r) {
   const up = uploadKinds(r), ss = rowSlots(r), srv = serverRow(r);
   const own = !S.own ? '<button type="button" class="up" data-fk="o-' + r.id + '" data-ownopen="' + r.id + '">' + (srv ? "Type another name" : "Use a path on the key") + '</button>' :
     '<div class="own">' + ss.map((s) => '<label>' + esc(ss.length > 1 ? s.label : srv ? "Model name on the server" : "Path on the key") + '<input class="txt" type="text" data-fk="own-' + s.key + '" data-own="' + s.key + '" value="' + esc(pathSet(curVal(s.key)) ? curVal(s.key) : "") + '"' + (srv ? "" : ' placeholder="/path/on/the/key"') + ' spellcheck="false"></label>').join("") + '</div>';
-  return '<div class="menu" id="menu-' + r.id + '" role="group" aria-label="' + esc(r.n) + ' models">' + parts.join("") + (up.length ? libWritable() ? '<button type="button" class="up" data-fk="u-' + r.id + '" data-up="' + r.id + '">Upload a model file</button>' :
+  return '<div class="menu" id="menu-' + r.id + '" role="group" aria-label="' + esc(r.n) + ' models">' +
+    (shared ? '<p class="mnote">' + esc(shared.note || "") + '</p>' : "") +
+    parts.join("") + (up.length ? libWritable() ? '<button type="button" class="up" data-fk="u-' + r.id + '" data-up="' + r.id + '">Upload a model file</button>' :
     '<p class="mnote">' + (modelsObj() ? "The library folder is read-only here, so models can't be added or deleted." : "This key has no model library.") + '</p>' : "") + own + '</div>';
 }
 export function loadsHTML(r) {
@@ -129,25 +132,35 @@ export function notesHTML(r) {
 }
 export function devHTML(r) {
   if (r.id === "vlm" && cloud()) return svcHTML();
+  const shared = rowShared(r);
+  if (shared && (shared.active || shared.waiting)) {
+    return '<div class="srv">' + esc(shared.label || "Shared inference") + '<br>' + esc(shared.detail || "") + '</div>';
+  }
   if (serverRow(r)) { const h = hostOf(curVal(EP[rowMods(r)[0].id].url)); return '<div class="srv">' + (h ? "Runs on its server<br>" + esc(h) : "No server set") + '</div>'; }
   if (rowMods(r).some((m) => EP[m.id])) return '<div class="srv">Runs in the key</div>';
   const fell = (problemsOf(r).find((p) => p.runs_on) || {}).runs_on;
   const ids = rowDevIds(r);
-  return '<div class="dev" role="group" aria-label="' + esc(r.n) + ' runs on">' + devSlots().map((id) => {
-    if (!ids.includes(id)) return '<span class="dev-gap" aria-hidden="true"></span>';
+  const fallback = shared && shared.fallback ? '<div class="srv">Local fallback<br>Shared inference unavailable</div>' : "";
+  return fallback + '<div class="dev" role="group" aria-label="' + esc(r.n) + ' runs on">' + devSlots().map((id) => {
+    if (!ids.includes(id)) {
+      const why = rowDev(r, id).why || DEVS[id] + " is not available";
+      return '<span class="dev-gap" title="' + esc(why) + '" aria-label="' + esc(why) + '" role="img">–</span>';
+    }
     const d = rowDev(r, id), fk = ' data-fk="d-' + r.id + id + '"';
     return d.why ? '<button type="button" class="no"' + fk + ' data-why="' + esc(sentence(d.why)) + '" title="' + esc(sentence(d.why)) + '" aria-label="Why not ' + DEVS[id] + '?">–</button>' :
+      d.fixed ? '<button type="button" class="fixed" aria-pressed="true" disabled title="Runs on the CPU only">' + DEVS[id] + '</button>' :
       '<button type="button"' + fk + ' data-dev="' + r.id + "|" + id + '" aria-pressed="' + !!d.on + '"' + (d.on && fell && fell !== id ? ' class="fell" title="Chosen, but it runs on the ' + DEVS[fell] + '"' : "") + '>' + DEVS[id] + '</button>';
   }).join("") + '</div>';
 }
 export function rowHTML(r) {
   const on = rowOn(r, curVal), ss = rowSlots(r), names = ss.map((s) => slotNow(s).none || s.kind === "ram-tags" ? "" : slotName(s)).filter(Boolean), isOpen = S.open.has(r.id), set = rowSettings(r), m = S.menu === r.id;
-  const svc = r.id === "vlm" ? svcNow() : "", none = ss.length ? "No model set" : "Built in";
+  const shared = rowShared(r), svc = r.id === "vlm" ? svcNow() : "", none = ss.length ? "No model set" : "Built in";
   if (svc) names.splice(0, names.length, cloudModelName(svc));
+  const shownNames = shared ? [shared.label || "Shared inference"] : names;
   return '<article class="fr' + (on ? "" : " off") + '" data-row="' + r.id + '" id="row-' + r.id + '"><div class="fmain">' +
     '<input class="sw" type="checkbox" role="switch" data-fk="sw-' + r.id + '" data-on="' + r.id + '" aria-label="' + esc(r.n) + '"' + (on ? " checked" : "") + '>' +
     '<div class="nm"><h3>' + esc(r.n) + '<span class="dirty" title="Changed, not applied yet" hidden></span></h3><p>' + esc(r.w) + '</p></div>' +
-    '<div class="mcell">' + (ss.length ? '<button type="button" class="mbtn' + (ss.some(slotMissing) ? " miss" : "") + '" data-fk="m-' + r.id + '" data-menu="' + r.id + '" aria-expanded="' + m + '" aria-label="' + esc(r.n + " model: " + (names.join(" + ") || none)) + '"><span>' + esc(names.join(" + ") || none) + '</span><i aria-hidden="true">▼</i></button>' : "") + (m ? menuHTML(r) : "") + loadsHTML(r) + '</div>' +
+    '<div class="mcell">' + (ss.length ? '<button type="button" class="mbtn' + (!shared && ss.some(slotMissing) ? " miss" : "") + '" data-fk="m-' + r.id + '" data-menu="' + r.id + '" aria-expanded="' + m + '"' + (shared ? ' title="' + esc(shared.note || "") + '"' : "") + ' aria-label="' + esc(r.n + " model: " + (shownNames.join(" + ") || none)) + '"><span>' + esc(shownNames.join(" + ") || none) + '</span><i aria-hidden="true">▼</i></button>' : "") + (m ? menuHTML(r) : "") + loadsHTML(r) + '</div>' +
     '<div class="dcell">' + devHTML(r) + '</div>' +
     '<div class="scell">' + (set.length ? '<button type="button" class="sbtn" data-fk="s-' + r.id + '" data-set="' + r.id + '" aria-expanded="' + isOpen + '" aria-label="' + esc(r.n) + ' settings">Settings <i aria-hidden="true">' + (isOpen ? "▲" : "▼") + '</i></button>' : "") + '</div></div>' +
     (r.id === "vlm" ? cloudLine() : "") + notesHTML(r) + (isOpen && set.length ? '<div class="set">' + (r.id === "vlm" ? cloudHTML() : "") + set.map(fieldHTML).join("") + '</div>' : "") + '</article>';

@@ -28,11 +28,25 @@ class ConstraintsTest(unittest.TestCase):
 
     def test_every_core_dependency_is_pinned(self):
         for requirement in self.dependencies:
-            name, operator, version = re.match(r"([A-Za-z0-9_.-]+)(>=|==)(.+)", requirement).groups()
-            if operator == "==":
+            name, specifiers = re.match(r"([A-Za-z0-9_.-]+)(.*)", requirement).groups()
+            if specifiers.startswith("=="):
                 continue
             self.assertIn(name, self.pins)
-            self.assertGreaterEqual(_numbers(self.pins[name]), _numbers(version), name)
+            pin = _numbers(self.pins[name])
+            for operator, version in re.findall(r"(>=|<=|==|!=|>|<)([0-9][0-9.]*)", specifiers):
+                bound = _numbers(version)
+                if operator == ">=":
+                    self.assertGreaterEqual(pin, bound, requirement)
+                elif operator == ">":
+                    self.assertGreater(pin, bound, requirement)
+                elif operator == "<=":
+                    self.assertLessEqual(pin, bound, requirement)
+                elif operator == "<":
+                    self.assertLess(pin, bound, requirement)
+                elif operator == "==":
+                    self.assertEqual(pin, bound, requirement)
+                else:
+                    self.assertNotEqual(pin, bound, requirement)
 
 
 if __name__ == "__main__":

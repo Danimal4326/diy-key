@@ -55,6 +55,10 @@ def http_url():
     return (os.environ.get("DIYKEY_MODELD_URL") or "").strip()
 
 
+def fallback_local():
+    return (os.environ.get("DIYKEY_MODELD_FALLBACK") or "").strip().lower() == "local"
+
+
 def remote_token():
     return (os.environ.get("DIYKEY_MODELD_TOKEN")
             or os.environ.get("DIY_MODELD_TOKEN") or "").strip()

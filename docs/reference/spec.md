@@ -79,7 +79,7 @@ tests.
 | `host` | `core` | everything else | none |
 | `library` | `core`, `targets.envfile` | `protocol`, `ai` | `converter.py` imports `core.config` only inside a function, so the converter image runs it with the standard library alone |
 | `targets` | `core`, `host.runtime_snapshot` | `protocol`, `ai`, `orchestrator`, `webui` | none |
-| `orchestrator` | `core`, `host`, `targets` | `protocol`, `ai`, `webui` | none |
+| `orchestrator` | `core`, `host`, `targets`, `library` | `protocol`, `ai`, `webui` | none; `library` supplies the installed model choices for `settings.get` |
 | `webui` | `core`, `host`, `ai.cloud`, `library`, `orchestrator`, `targets` | `protocol` | none: the web console learns about the running core only from files (`runtime.json`, `activity.jsonl`) |
 | `run_all.py` | `core`, `targets` | everything else | none |
 
@@ -235,12 +235,15 @@ Renamed keys. `DIY_ORCHESTRATOR_*` became `DIYKEY_ORCHESTRATOR_*` (`ENDPOINT`, `
 still reads an old name and logs a warning once; `docs/reference/settings.md` lists them.
 
 Local-only keys. `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`,
-`DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY` and `DIYKEY_STT_CAMERAS` decide where pictures and audio
-go, so the orchestrator's `settings.set` refuses them (`env_reference.LOCAL_ONLY`, checked in
-`orchestrator/control.py`). Only someone at the key's own web console or its `diykey.env` can
-change them. `DIYKEY_VLM_URL` and `DIYKEY_STT_URL` take plain `http://` only for a host on the
-user's own network (`core/urls.py`, as the cloud consent does), and the key follows no redirect
-from them.
+`DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY` and `DIYKEY_STT_CAMERAS` decide where VLM/cloud API
+requests and audio go, so the orchestrator's `settings.set` refuses them
+(`env_reference.LOCAL_ONLY`, checked in `orchestrator/control.py`). Only someone at the key's
+own web console or its `diykey.env` can change them. `DIYKEY_VLM_URL` and `DIYKEY_STT_URL` take
+plain `http://` only for a host on the user's own network (`core/urls.py`, as the cloud consent
+does), and the key follows no redirect from them. The shared-inference settings (`DIYKEY_MODELD_*`,
+`DIYKEY_FACE_*`, `DIYKEY_LPR_*` endpoints, tokens, modes and fallbacks) are managed from the
+orchestrator deployment Models editor; those URLs follow the same HTTPS/private-HTTP and
+no-redirect rules.
 
 Settings that are not in `diykey.env`: which cameras may go to which cloud service
 (`<state>/cloud.json`), orchestrator endpoint and keys (`<state>/orchestrator.json`, which wins
@@ -425,9 +428,10 @@ Ubiquiti's file, mounted by the user under `/models`.
 
 - **Export** (`tools/model_export/`, documented in its `README.md`). One script per model that is
   not published in the form the key loads: `export_yolov9.py`, `export_ram_plus.py`,
-  `export_clip.py`, `export_osnet.py`, `export_gfpgan.py`, `export_owlv2.py`. Each pins its source,
-  checks every download's sha256, exports, and checks the result before writing. They need torch,
-  so they run in their own venv or the Docker build, never in the key.
+  `export_clip.py`, `export_osnet.py`, `export_gfpgan.py`, `export_face.py`, `export_owlv2.py`.
+  Each pins its source, checks every download's sha256, exports, and checks the result before
+  writing. Most need torch; `export_face.py` only downloads. They run in their own venv or the
+  Docker build, never in the key.
 - **The converter** (`tools/model_export/run_job.py`). The web console cannot run exporters; it
   writes a job folder (`job.json`, then `status.json` and `log.txt` from the converter, `cancel`
   to stop; protocol in `diykey/library/converter.py`). The converter takes the oldest queued job, runs

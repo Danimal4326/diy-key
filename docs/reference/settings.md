@@ -105,6 +105,7 @@ The reporter starts by default and idles until configured, in the web console or
 | `DIYKEY_ORCHESTRATOR_KEY` | `diyo_<id>_<secret>` | all |  |
 | `DIYKEY_ORCHESTRATOR_CONTROL_KEY` | `diyo_<id>_<secret>` | all | Lets the orchestrator send commands, including changing settings. |
 | `DIYKEY_ORCHESTRATOR_INTERVAL` | `30` | all |  |
+| `DIYKEY_ORCHESTRATOR_COMMAND_WAIT` | `25` | all | Long-poll wait in seconds, 1 to 25; use a client timeout above it. |
 | `DIYKEY_ORCHESTRATOR_CA` | `/path/to/orchestrator-ca.pem` | all |  |
 | `DIYKEY_ORCHESTRATOR_COMMANDS_ENDPOINT` |  | all | When commands don't live next to the report URL. |
 | `DIYKEY_ORCHESTRATOR_ALLOW_HTTP` | `1` | all | Plain HTTP to a public address (private ones are allowed). |
@@ -275,13 +276,22 @@ Parcels left in view of the listed cameras become package detections on their ev
 
 ## Inference
 
-The daemon serves the object detector only. RAM++, CLIP, faces, LPR and the other models stay in the key.
+The shared daemon serves the object detector plus optional face and LPR endpoints. The orchestrator manages shared endpoints and fallback choices; RAM++, CLIP, re-ID and the other key-only models stay in the key.
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
-| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. The orchestrator can't change it. |
-| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. The orchestrator can't change it. |
-| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. The orchestrator can't change it. |
+| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. |
+| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. |
+| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. |
+| `DIYKEY_FACE_MODE` **console** | `local` | all | remote sends face crops to the shared /faces endpoint; local keeps YuNet/SFace in the key. |
+| `DIYKEY_FACE_MODELD_URL` **console** |  | all | Face endpoint URL; blank uses DIYKEY_MODELD_URL. |
+| `DIYKEY_FACE_MODELD_TOKEN` **console** |  | all | Face endpoint token; blank uses DIYKEY_MODELD_TOKEN. |
+| `DIYKEY_LPR_MODE` **console** | `local` | all | remote sends plate crops to the shared /lpr endpoint; local keeps fast-alpr in the key. |
+| `DIYKEY_LPR_MODELD_URL` **console** |  | all | Plate endpoint URL; blank uses DIYKEY_MODELD_URL. |
+| `DIYKEY_LPR_MODELD_TOKEN` **console** |  | all | Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN. |
+| `DIYKEY_MODELD_FALLBACK` **console** |  | all | Set to local to load the local detector when remote inference is unavailable. Default: wait for the shared daemon. |
+| `DIYKEY_FACE_FALLBACK` **console** |  | all | Set to local to load the local face models when the shared face endpoint is unavailable. Default: wait for it. |
+| `DIYKEY_LPR_FALLBACK` **console** |  | all | Set to local to load the local plate models when the shared LPR endpoint is unavailable. Default: wait for it. |
 
 ## Task queue
 
@@ -307,6 +317,7 @@ The key still reads these old names and logs a warning; use the new ones.
 | `DIY_ORCHESTRATOR_ALLOW_HTTP` | `DIYKEY_ORCHESTRATOR_ALLOW_HTTP` |
 | `DIY_ORCHESTRATOR_CA` | `DIYKEY_ORCHESTRATOR_CA` |
 | `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT` | `DIYKEY_ORCHESTRATOR_COMMANDS_ENDPOINT` |
+| `DIY_ORCHESTRATOR_COMMAND_WAIT` | `DIYKEY_ORCHESTRATOR_COMMAND_WAIT` |
 | `DIY_ORCHESTRATOR_CONTROL_KEY` | `DIYKEY_ORCHESTRATOR_CONTROL_KEY` |
 | `DIY_ORCHESTRATOR_ENDPOINT` | `DIYKEY_ORCHESTRATOR_ENDPOINT` |
 | `DIY_ORCHESTRATOR_INTERVAL` | `DIYKEY_ORCHESTRATOR_INTERVAL` |
