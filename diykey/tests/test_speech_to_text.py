@@ -12,6 +12,8 @@ import unittest
 import wave
 from unittest import mock
 
+import numpy as np
+
 
 from diykey.ai import speech_to_text as stt
 
@@ -163,6 +165,72 @@ class EntriesTest(unittest.TestCase):
                 {"start": 2, "end": 3, "text": None}, {"start": 3, "end": 4, "text": "Ok"}]
         self.assertEqual([e["text"] for e in stt.stt_entries(segs, 0, 10_000, 0)], ["Ok"])
         self.assertEqual(stt.stt_entries([], 0, 10_000, 0), [])
+
+
+class MlxTest(unittest.TestCase):
+    """DIYKEY_STT=mlx with a fake model; mlx-audio isn't needed."""
+    ENV = {"DIYKEY_STT": "mlx"}
+
+    def setUp(self):
+        self.model = mock.Mock()
+        self.model.generate.return_value = mock.Mock(text=" Hi.", segments=[
+            {"start": 0.0, "end": 1.5, "text": " Hi.", "tokens": [1]}])
+        patcher = mock.patch.object(stt, "_load_mlx", return_value=self.model)
+        self.load = patcher.start()
+        self.addCleanup(patcher.stop)
+        for p in (mock.patch.dict(stt._mlx_loaded, clear=True),
+                  mock.patch.object(stt, "_last_used", 0.0)):
+            p.start()
+            self.addCleanup(p.stop)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.wav = os.path.join(d, "a.wav")
+        _wav(self.wav, [0, 16384, -32768])
+
+    def test_transcribes_the_samples_as_floats(self):
+        self.assertEqual(stt.transcribe(self.wav, self.ENV),
+                         [{"start": 0.0, "end": 1.5, "text": " Hi."}])
+        (pcm,), kw = self.model.generate.call_args
+        self.assertEqual(pcm.dtype, np.float32)
+        self.assertEqual(pcm.tolist(), [0.0, 0.5, -1.0])
+        # Any other verbose value prints the transcript or a progress bar to the log.
+        self.assertEqual(kw, {"language": None, "verbose": None})
+
+    def test_model_and_language_settings(self):
+        stt.transcribe(self.wav, self.ENV)
+        stt.transcribe(self.wav, {**self.ENV, "DIYKEY_STT_LANGUAGE": "de"})
+        self.load.assert_called_once_with(stt.MLX_MODEL)
+        self.assertEqual(self.model.generate.call_args[1]["language"], "de")
+        stt.transcribe(self.wav, {**self.ENV, "DIYKEY_STT_MODEL": "~/whisper"})
+        self.load.assert_called_with(os.path.expanduser("~/whisper"))
+        self.assertEqual(len(stt._mlx_loaded), 1)
+
+    def test_a_failed_load_raises(self):
+        self.load.side_effect = ImportError("no mlx")
+        with self.assertRaises(ImportError):
+            stt.warm_up(self.ENV)
+        self.assertEqual(stt._mlx_loaded, {})
+
+    def test_unload_if_idle(self):
+        self.assertFalse(stt.unload_if_idle(60, now=1e12))  # nothing loaded
+        stt.warm_up(self.ENV)
+        self.assertEqual(len(self.model.generate.call_args[0][0]), stt.RATE)
+        self.assertFalse(stt.unload_if_idle(60, now=stt._last_used + 59))
+        with stt._mlx_lock:
+            self.assertFalse(stt.unload_if_idle(60, now=1e12))
+        self.assertTrue(stt.unload_if_idle(60, now=stt._last_used + 60))
+        self.assertEqual(stt._mlx_loaded, {})
+
+    def test_enabled_only_with_mlx_audio(self):
+        stt._warned.clear()
+        self.addCleanup(stt._warned.clear)
+        with mock.patch.object(stt, "mlx_installed", return_value=True):
+            self.assertTrue(stt.enabled({"DIYKEY_STT": " MLX "}))
+        with mock.patch.object(stt, "mlx_installed", return_value=False), \
+                self.assertLogs("diykey.stt", "WARNING") as logs:
+            self.assertFalse(stt.enabled(self.ENV))
+            self.assertFalse(stt.enabled(self.ENV))
+        self.assertEqual(len(logs.records), 1)
 
 
 class SettingsTest(unittest.TestCase):

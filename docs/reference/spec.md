@@ -322,7 +322,7 @@ latest public AI Key release (`core/fw_release.py`).
 
 The `:7445` and `:7968` addresses in `RequestAI` name services on a real AI Key; the key routes
 on the URL's ending and never listens on them. `warmup.py` loads the models at start; models
-that reload in seconds (the VLM, face enhance) are dropped after `DIYKEY_IDLE_UNLOAD_MIN` unused.
+that reload in seconds (the VLM, MLX Whisper, face enhance) are dropped after `DIYKEY_IDLE_UNLOAD_MIN` unused.
 
 Task queue (`protocol/ucp4/tasks.py`). Model work runs on `DIYKEY_TASK_WORKERS` workers from a
 bounded queue; old tasks are dropped. Clips for queued events are prefetched. The on-demand

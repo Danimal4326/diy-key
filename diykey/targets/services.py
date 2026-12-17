@@ -208,8 +208,10 @@ def service_rows(state_dir, values, orchestrator=None, environ=None, platform=No
     if stt not in ("", "off"):
         state, detail = _cached(("stt", stt, str(values.get("DIYKEY_STT_URL", ""))),
                                 lambda: endpoint_state(values.get("DIYKEY_STT_URL")))
+        if stt == "mlx":
+            state, detail = "local", stt
         rows.append(actions({
-            "id": "stt", "name": "Speech server",
+            "id": "stt", "name": "Speech model" if stt == "mlx" else "Speech server",
             "note": "Whisper transcription.",
             "state": state, "detail": detail,
         }, [], can_restart=False))
@@ -279,8 +281,8 @@ def _server_unreachable(name, info, values, action):
     what = _SERVER_NAMES[name]
     key = "DIYKEY_VLM" if name == "vlm" else "DIYKEY_STT"
     backend = str(values.get(key) or "").strip().lower()
-    # speech_to_text treats every value but openai as off.
-    if config.switched_off(backend) or (name == "stt" and backend != "openai"):
+    # speech_to_text treats every other value as off.
+    if config.switched_off(backend) or (name == "stt" and backend not in ("mlx", "openai")):
         return f"{what} is off", ""
     if backend != "openai":
         return (f"{what} runs inside the key core ({backend})",

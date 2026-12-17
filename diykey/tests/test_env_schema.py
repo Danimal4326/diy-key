@@ -489,6 +489,8 @@ class TestPreview(unittest.TestCase):
         out = features.preview(_values(DIYKEY_STT="openai"),
                               {"DIYKEY_STT_URL": "http://127.0.0.1:8001/v1/audio"}, hw=_hw())
         self.assertIn("Protect starts offering speech to text.", out["effects"])
+        out = features.preview(_values(), {"DIYKEY_STT": "mlx"}, hw=_hw())
+        self.assertIn("Protect starts offering speech to text.", out["effects"])
 
     def test_settings_and_key_settings(self):
         out = features.preview(_values(), {"DIYKEY_FACE_MIN_PX": "64",

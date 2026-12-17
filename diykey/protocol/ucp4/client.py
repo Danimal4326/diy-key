@@ -28,6 +28,7 @@ from diykey.ai import e5_embed
 from diykey.ai import rerank_server
 from diykey.ai import idle_unload
 from diykey.ai import face_enhance
+from diykey.ai import speech_to_text
 from diykey.ai import vlm_describe
 from diykey.ai import ov_session
 from diykey.ai import package_detect
@@ -301,6 +302,7 @@ def main():
     # Protect's rerank() calls 127.0.0.1:8123 from the PostgreSQL server (rerank_server.py).
     rerank_server.start()
     idle_unload.start([("VLM", vlm_describe.unload_if_idle),
+                       ("STT", speech_to_text.unload_if_idle),
                        ("face enhance", face_enhance.unload_if_idle)], footprint=warmup._footprint_mb)
     # Keep the 1 s samples running from process start so Protect's 5-minute poll always
     # gets a block average instead of a value sampled inside the RPC.

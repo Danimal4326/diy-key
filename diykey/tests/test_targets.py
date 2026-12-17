@@ -164,6 +164,13 @@ class TestObservations(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["core", "database"])
         self.assertEqual(rows[1]["state"], "off")
 
+    def test_mlx_speech_is_a_model_in_the_key(self):
+        values = {"DIYKEY_PG": "0", "DIYKEY_STT": "mlx"}
+        row = targets.services.service_rows(self.d, values, environ={}, platform="darwin")[-1]
+        self.assertEqual((row["id"], row["name"], row["state"]), ("stt", "Speech model", "local"))
+        out = targets.services.logs(self.d, "stt", environ={}, platform="darwin", values=values)
+        self.assertIn("inside the key core (mlx)", out["error"])
+
     def test_core_row_without_a_snapshot_is_not_reporting(self):
         rows = targets.services.service_rows(self.d, {"DIYKEY_PG": "0"}, environ={},
                                     platform="linux")

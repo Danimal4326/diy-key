@@ -24,7 +24,7 @@ OFF_VALUES = {"0", "false", "no", "off"}
 VLM_BACKENDS = ("off", "mlx", "transformers", "openai", "cloud")
 
 
-STT_BACKENDS = ("off", "openai")
+STT_BACKENDS = ("off", "mlx", "openai")
 
 
 _SAFE_TEXT = re.compile(r"^[^\x00-\x1f\x7f#\"'\\]*$")
@@ -281,17 +281,20 @@ MODULES = [
         ]),
     module(
         "stt", "Speech to text",
-        "Captions for the cameras you allow, from an OpenAI-compatible Whisper server.",
-        "speech_to_text.py", "Whisper via an OpenAI-compatible server", "A speech server",
+        "Captions for the cameras you allow, from Whisper in the key (Apple Silicon) or an "
+        "OpenAI-compatible server.",
+        "speech_to_text.py", "Whisper via mlx-audio or an OpenAI-compatible server",
+        "mlx-audio or a speech server",
         enable={"control": "select", "key": "DIYKEY_STT", "kind": "backend",
                 "choices": list(STT_BACKENDS)},
         flags=["supportStt"], warmup=["STT"],
-        build_note="Docker: compose.stt.yaml runs the server. Otherwise point the URL at "
-                   "your own Whisper endpoint.",
+        build_note="Docker: compose.stt.yaml runs the server. Apple Silicon Mac: mlx runs "
+                   "Whisper in the key. Otherwise point the URL at your own Whisper endpoint.",
         settings=[
             setting("DIYKEY_STT_URL", "Transcription URL", "url",
                     help="Full URL, e.g. http://127.0.0.1:8001/v3/audio/transcriptions."),
-            setting("DIYKEY_STT_MODEL", "Model name", "text", model=True),
+            setting("DIYKEY_STT_MODEL", "Model name", "text", model=True,
+                    help="With mlx, empty uses Whisper small."),
             setting("DIYKEY_STT_API_KEY", "API key", "secret",
                     help="Sent as a bearer token when set."),
             setting("DIYKEY_STT_LANGUAGE", "Language", "text",
@@ -304,8 +307,8 @@ MODULES = [
 
 SYSTEM = [
     setting("DIYKEY_IDLE_UNLOAD_MIN", "Unload idle models after", "int", 60, minimum=0,
-            unit="min", help="Frees Face Enhance and the summary model after they sit "
-                             "unused. Empty keeps them loaded."),
+            unit="min", help="Frees Face Enhance and the summary and mlx speech models after "
+                             "they sit unused. Empty keeps them loaded."),
     setting("DIYKEY_TASK_WORKERS", "Task workers", "int", 1, minimum=1, maximum=32,
             help="Events the key works on at the same time."),
     setting("DIYKEY_TASK_QUEUE_MAX", "Queue limit", "int", 200, minimum=1, maximum=100000),

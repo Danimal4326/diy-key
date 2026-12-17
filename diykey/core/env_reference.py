@@ -230,8 +230,8 @@ SECTIONS = [
         key("DIYKEY_FACE_ENHANCE_SCALE", "2", "Size as a multiple of Protect's crop (1-4; at most 1024 px a side)."),
         key("DIYKEY_FACE_ENHANCE_PROVIDER", "mlprogram", "coreml (default), mlprogram (same pixels as CPU, "
             "~1 GB) or cpu.", runtimes=(MACOS,)),
-        key("DIYKEY_IDLE_UNLOAD_MIN", "60", "Free the summary model and face enhance after this many idle "
-            "minutes; they reload in seconds. Unset keeps them loaded."),
+        key("DIYKEY_IDLE_UNLOAD_MIN", "60", "Free the summary model, the mlx speech model and face enhance "
+            "after this many idle minutes; they reload in seconds. Unset keeps them loaded."),
     ], notes={DOCKER: "In the image only when built with DIYKEY_WITH_FACE_ENHANCE=1: then drop "
                       "DIYKEY_FACE_ENHANCE=0 above and uncomment the model."}),
     section("Licence plates", [
@@ -290,11 +290,15 @@ SECTIONS = [
             "(docs/reference/models.md).",
         notes={DOCKER: "On with compose.session-search.yaml, which sets the two model folders."}),
     section("Speech to text", [
-        key("DIYKEY_STT", "openai", "Sends each speech event's audio to a Whisper server with an OpenAI-compatible "
-            "endpoint. It writes what people say near the cameras into the console's database.", local_only=True),
-        key("DIYKEY_STT_URL", "http://127.0.0.1:8001/v3/audio/transcriptions", "The transcription URL. Plain "
-            "http:// only for a host on your own network.", local_only=True),
-        key("DIYKEY_STT_MODEL", "whisper"),
+        key("DIYKEY_STT", "openai", "openai sends each speech event's audio to a Whisper server with an "
+            "OpenAI-compatible endpoint; mlx runs Whisper in the key on Apple Silicon (needs mlx-audio, which "
+            "mlx-vlm brings). It writes what people say near the cameras into the console's database.",
+            values={MACOS: "mlx"}, local_only=True),
+        key("DIYKEY_STT_URL", "http://127.0.0.1:8001/v3/audio/transcriptions", "openai: the transcription URL. "
+            "Plain http:// only for a host on your own network.", local_only=True),
+        key("DIYKEY_STT_MODEL", "whisper", "openai: the name the server expects. mlx: an mlx-community whisper-*-asr "
+            "repo, downloaded on first use, or a folder; unset = whisper-small.",
+            values={MACOS: "mlx-community/whisper-small-asr-fp16"}),
         key("DIYKEY_STT_API_KEY", "", "Bearer token (stored 0600 in this file).", local_only=True),
         key("DIYKEY_STT_CAMERAS", "<camera id>,<camera id>", "Only these cameras (Protect's ids); others are "
             "refused before any audio is fetched. Empty means every camera.", local_only=True),
