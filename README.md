@@ -218,6 +218,20 @@ service setup and upgrades:
 The local web console is described in [docs/how-to/webui.md](docs/how-to/webui.md). A key can report to a
 diy-orchestrator and take its commands: [docs/how-to/orchestrator.md](docs/how-to/orchestrator.md).
 
+### Shared inference with diy-inference
+
+By default the key can load its own detector. Optionally, run
+[diy-inference](https://github.com/hutchx86/diy-inference) as a shared detector service on the
+same host or network so several keys and diy-ports share one model load. Use
+`DIYKEY_MODELD_MODE=local` to keep the detector in the key, `auto` to discover a local daemon, or
+`remote` with `DIYKEY_MODELD_URL` and `DIYKEY_MODELD_TOKEN` for a service elsewhere. When the
+service has face and plate models installed, it can also provide those endpoints through
+`DIYKEY_FACE_MODE=remote` and `DIYKEY_LPR_MODE=remote`.
+
+The Docker stack can run the service alongside the key or as its own `diy-inference` project;
+see [the Docker guide](docs/how-to/docker.md#inference-service). The Linux installer can reuse or
+install a daemon with `--inference auto`; details are in [the Linux guide](docs/how-to/linux.md).
+
 ## Configuration
 
 Each runtime reads a `diykey.env`; its example under [`deploy/`](deploy/) lists every setting,
