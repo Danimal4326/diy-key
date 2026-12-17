@@ -25,7 +25,8 @@ dependencies = [
     "opencv-python-headless>=4.9",
     # Object tags with a COCO ONNX detector (DIYKEY_RAM_MODEL), and the e5 and rerank text models.
     "onnxruntime>=1.18",
-    "tokenizers>=0.20",
+    # tokenizers 1.0 reworked the Python bindings and removed Tokenizer.encode/encode_batch.
+    "tokenizers>=0.20,<1",
     # Claude for summaries (ai/cloud/vision.py); loaded only when it is chosen.
     "anthropic==2.12.0",
     # Checks OpenAI's signature when signing in with ChatGPT.
