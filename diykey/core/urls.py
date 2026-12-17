@@ -6,10 +6,22 @@ picture or a bearer token never crosses the internet in the clear. Shared by the
 (ai/cloud/consent.py) and the settings the web console edits (core/env_schema.py).
 """
 import ipaddress
+import socket
 import urllib.request
 from urllib import parse as urlparse
 
 _HOME_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal")
+
+
+def _numeric_host(host):
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except (OSError, ValueError):
+        return None
 
 
 def home_host(host):
@@ -18,11 +30,10 @@ def home_host(host):
     host = (host or "").strip().lower()
     if not host:
         return False
-    try:
-        ip = ipaddress.ip_address(host)
+    ip = _numeric_host(host)
+    if ip is not None:
         return ip.is_private or ip.is_loopback
-    except ValueError:
-        return "." not in host or host.endswith(_HOME_SUFFIXES)
+    return "." not in host or host.endswith(_HOME_SUFFIXES)
 
 
 def has_userinfo(parts):

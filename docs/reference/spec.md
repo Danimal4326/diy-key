@@ -235,12 +235,15 @@ Renamed keys. `DIY_ORCHESTRATOR_*` became `DIYKEY_ORCHESTRATOR_*` (`ENDPOINT`, `
 still reads an old name and logs a warning once; `docs/reference/settings.md` lists them.
 
 Local-only keys. `DIYKEY_VLM`, `DIYKEY_VLM_URL`, `DIYKEY_VLM_API_KEY`, `DIYKEY_STT`,
-`DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY` and `DIYKEY_STT_CAMERAS` decide where pictures and audio
-go, so the orchestrator's `settings.set` refuses them (`env_reference.LOCAL_ONLY`, checked in
-`orchestrator/control.py`). Only someone at the key's own web console or its `diykey.env` can
-change them. `DIYKEY_VLM_URL` and `DIYKEY_STT_URL` take plain `http://` only for a host on the
-user's own network (`core/urls.py`, as the cloud consent does), and the key follows no redirect
-from them.
+`DIYKEY_STT_URL`, `DIYKEY_STT_API_KEY` and `DIYKEY_STT_CAMERAS` decide where VLM/cloud API
+requests and audio go, so the orchestrator's `settings.set` refuses them
+(`env_reference.LOCAL_ONLY`, checked in `orchestrator/control.py`). Only someone at the key's
+own web console or its `diykey.env` can change them. `DIYKEY_VLM_URL` and `DIYKEY_STT_URL` take
+plain `http://` only for a host on the user's own network (`core/urls.py`, as the cloud consent
+does), and the key follows no redirect from them. The shared-inference settings (`DIYKEY_MODELD_*`,
+`DIYKEY_FACE_*`, `DIYKEY_LPR_*` endpoints, tokens, modes and fallbacks) are managed from the
+orchestrator deployment Models editor; those URLs follow the same HTTPS/private-HTTP and
+no-redirect rules.
 
 Settings that are not in `diykey.env`: which cameras may go to which cloud service
 (`<state>/cloud.json`), orchestrator endpoint and keys (`<state>/orchestrator.json`, which wins

@@ -32,6 +32,19 @@ def status_path(state_dir):
     return os.path.join(state_dir, STATUS_FILE)
 
 
+def _wait_setting(value, has_control_key):
+    if value is None:
+        try:
+            return client.command_wait_seconds(None)
+        except ValueError:
+            if has_control_key:
+                raise
+            return client.DEFAULT_COMMAND_WAIT
+    if str(value).strip() == "":
+        return client.DEFAULT_COMMAND_WAIT
+    return client.command_wait_seconds(value)
+
+
 def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=None,
                command_wait=None):
     endpoint = (endpoint or "").strip()
@@ -63,7 +76,7 @@ def _normalize(endpoint, report_key, control_key, interval, ca, commands_url=Non
         "interval": interval,
         "ca": (ca or "").strip(),
         "commands_url": client.commands_url(endpoint, commands_url),
-        "command_wait": client.command_wait_seconds(command_wait),
+        "command_wait": _wait_setting(command_wait, bool(control_key)),
     }
 
 
@@ -79,9 +92,12 @@ def load(state_dir):
         if not isinstance(raw, dict):
             return None, "saved configuration is not an object"
         try:
+            wait_value = raw.get("command_wait")
+            if wait_value is None or str(wait_value).strip() == "":
+                wait_value = client.DEFAULT_COMMAND_WAIT
             cfg = _normalize(raw.get("endpoint"), raw.get("report_key"),
                              raw.get("control_key"), raw.get("interval"), raw.get("ca"),
-                             command_wait=raw.get("command_wait"))
+                             command_wait=wait_value)
         except ValueError as e:
             return None, f"saved configuration: {e}"
         cfg["source"] = "file"

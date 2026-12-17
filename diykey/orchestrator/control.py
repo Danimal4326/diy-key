@@ -2,8 +2,8 @@
 # Copyright (C) 2026 hutchx86
 """Execute orchestrator commands for diy-key and post the result.
 
-host.reboot, settings.get, settings.set and settings.restart are the supported
-actions. A command is marked seen, and that is written to
+host.reboot, settings.get, settings.set, settings.restart and settings.set_interval
+are the supported actions. A command is marked seen, and that is written to
 <state-dir>/orchestrator-commands.json, before the action is scheduled. A
 redelivery after the lease (also one after the restart or reboot itself, when
 the result post failed) posts the same terminal result and does not repeat the
@@ -26,7 +26,8 @@ from diykey.core import config
 
 log = logging.getLogger("diykey.orchestrator")
 
-CAPABILITIES = ["host.reboot", "settings.get", "settings.set", "settings.restart"]
+CAPABILITIES = ["host.reboot", "settings.get", "settings.set", "settings.restart",
+                "settings.set_interval"]
 
 
 def _jitter(seconds):
@@ -133,6 +134,7 @@ def _settings_snapshot(state_dir):
             present = bool(str(raw or "").strip())
         system.append({
             **spec,
+            "local_only": spec["key"] in env_reference.LOCAL_ONLY,
             "value": "" if spec["secret"] else str(raw or ""),
             "set": present,
             "from_file": spec["key"] in file_values,
@@ -148,6 +150,12 @@ def _settings_snapshot(state_dir):
     target["pending_keys"] = pending[:40]
     modules = features.describe_modules(values)
     _model_choices(state_dir, target, modules)
+    for module in modules:
+        if module.get("enable", {}).get("key"):
+            module["enable"]["local_only"] = (
+                module["enable"]["key"] in env_reference.LOCAL_ONLY)
+        for setting in module.get("settings", []):
+            setting["local_only"] = setting.get("key") in env_reference.LOCAL_ONLY
     return {
         "modules": modules,
         "system": system,
@@ -241,7 +249,8 @@ class Runner:
                 log.warning("control: duplicate result for %s failed: %s", cid, e)
             return
         if state == "rejected" or action not in (
-                "host.reboot", "settings.get", "settings.set", "settings.restart"):
+                "host.reboot", "settings.get", "settings.set", "settings.restart",
+                "settings.set_interval"):
             if state is None:
                 try:
                     self._mark(cid, "rejected")
@@ -312,6 +321,30 @@ class Runner:
             return _failed("no_state_dir: this agent has no writable state directory")
         if action == "settings.get":
             return "succeeded", {"settings": _settings_snapshot(self.state_dir)}, "", None
+        if action == "settings.set_interval":
+            raw = params.get("seconds")
+            if isinstance(raw, bool):
+                return _failed("seconds must be an integer")
+            try:
+                seconds = float(raw)
+            except (TypeError, ValueError):
+                return _failed("seconds must be an integer")
+            if not seconds.is_integer() or not 1 <= int(seconds) <= 86400:
+                return _failed("seconds must be between 1 and 86400")
+            from diykey.orchestrator import settings
+            if not os.path.exists(settings.settings_path(self.state_dir)):
+                return _failed("no saved reporter configuration")
+            current, err = settings.load(self.state_dir)
+            if err or not current:
+                return _failed(err or "no saved reporter configuration")
+            cfg, err = settings.save(
+                self.state_dir, endpoint=current["endpoint"],
+                report_key=current["report_key"], control_key=current["control_key"],
+                interval=int(seconds), ca=current["ca"],
+                command_wait=current.get("command_wait"))
+            if err:
+                return _failed(err)
+            return "succeeded", {"interval": cfg["interval"]}, "", None
         target = targets.detect(self.state_dir)
         if action == "settings.restart":
             return "succeeded", {"restart_requested": True}, "", (

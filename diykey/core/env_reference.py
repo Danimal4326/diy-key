@@ -326,31 +326,26 @@ SECTIONS = [
     section("Inference", [
         key("DIYKEY_MODELD_MODE", "auto", "auto discovers an existing inference daemon and uses it; "
             "local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. "
-            "DIYKEY_MODELD=0 is the old off switch.", local_only=True),
-        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote.",
-            local_only=True),
-        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon.",
-            local_only=True),
+            "DIYKEY_MODELD=0 is the old off switch."),
+        key("DIYKEY_MODELD_URL", "", "Remote inference daemon URL, only with mode remote."),
+        key("DIYKEY_MODELD_TOKEN", "", "Bearer token for the remote inference daemon."),
         key("DIYKEY_FACE_MODE", "local", "remote sends face crops to the shared /faces endpoint; "
-            "local keeps YuNet/SFace in the key.", local_only=True),
-        key("DIYKEY_FACE_MODELD_URL", "", "Face endpoint URL; blank uses DIYKEY_MODELD_URL.",
-            local_only=True),
-        key("DIYKEY_FACE_MODELD_TOKEN", "", "Face endpoint token; blank uses DIYKEY_MODELD_TOKEN.",
-            local_only=True),
+            "local keeps YuNet/SFace in the key."),
+        key("DIYKEY_FACE_MODELD_URL", "", "Face endpoint URL; blank uses DIYKEY_MODELD_URL."),
+        key("DIYKEY_FACE_MODELD_TOKEN", "", "Face endpoint token; blank uses DIYKEY_MODELD_TOKEN."),
         key("DIYKEY_LPR_MODE", "local", "remote sends plate crops to the shared /lpr endpoint; "
-            "local keeps fast-alpr in the key.", local_only=True),
-        key("DIYKEY_LPR_MODELD_URL", "", "Plate endpoint URL; blank uses DIYKEY_MODELD_URL.",
-            local_only=True),
-        key("DIYKEY_LPR_MODELD_TOKEN", "", "Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN.",
-            local_only=True),
+            "local keeps fast-alpr in the key."),
+        key("DIYKEY_LPR_MODELD_URL", "", "Plate endpoint URL; blank uses DIYKEY_MODELD_URL."),
+        key("DIYKEY_LPR_MODELD_TOKEN", "", "Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN."),
         key("DIYKEY_MODELD_FALLBACK", "", "Set to local to load the local detector when remote "
-            "inference is unavailable. Default: wait for the shared daemon.", local_only=True),
+            "inference is unavailable. Default: wait for the shared daemon."),
         key("DIYKEY_FACE_FALLBACK", "", "Set to local to load the local face models when the "
-            "shared face endpoint is unavailable. Default: wait for it.", local_only=True),
+            "shared face endpoint is unavailable. Default: wait for it."),
         key("DIYKEY_LPR_FALLBACK", "", "Set to local to load the local plate models when the "
-            "shared LPR endpoint is unavailable. Default: wait for it.", local_only=True),
+            "shared LPR endpoint is unavailable. Default: wait for it."),
     ], note="The shared daemon serves the object detector plus optional face and LPR endpoints. "
-            "RAM++, CLIP, re-ID and the other key-only models stay in the key."),
+            "The orchestrator manages shared endpoints and fallback choices; RAM++, CLIP, re-ID "
+            "and the other key-only models stay in the key."),
     section("Task queue", [
         key("DIYKEY_TASK_WORKERS", "1", "Events worked on at the same time."),
         key("DIYKEY_TASK_QUEUE_MAX", "200", "Tasks queued at most (full = drop)."),

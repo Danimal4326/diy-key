@@ -414,7 +414,28 @@ class TestRunner(unittest.TestCase):
     def test_capabilities_is_defined_for_reports(self):
         self.assertEqual(control.CAPABILITIES, [
             "host.reboot", "settings.get", "settings.set", "settings.restart",
+            "settings.set_interval",
         ])
+
+    def test_set_interval_updates_saved_config(self):
+        from diykey.orchestrator import settings
+        with tempfile.TemporaryDirectory() as d:
+            _, err = settings.save(
+                d, endpoint="https://orch.example/api/v1/report", report_key="diyo_a",
+                control_key="diyo_b", interval=30, ca="")
+            self.assertEqual(err, "")
+            posts = []
+            control.Runner(state_dir=d).handle(
+                {"id": "int-1", "action": "settings.set_interval",
+                 "params": {"seconds": 15}},
+                lambda cid, status, result=None, error_text=None:
+                posts.append((status, result, error_text)))
+            self.assertEqual(posts[0][0], "succeeded", posts)
+            self.assertEqual(posts[0][1]["interval"], 15)
+            cfg, err = settings.load(d)
+            self.assertEqual(err, "")
+            self.assertEqual(cfg["interval"], 15)
+            self.assertEqual(cfg["command_wait"], 25)
 
     def test_failed_state_write_does_not_look_scheduled(self):
         with tempfile.TemporaryDirectory() as d:
@@ -594,6 +615,38 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(posts[0][1], "failed")
         self.assertIn("DIYKEY_VLM_URL", posts[0][3])
         self.assertFalse(os.path.exists(os.path.join(self.d, "diykey.env")))
+
+    def test_set_accepts_shared_inference_settings(self):
+        posts = []
+        self.runner.handle(
+            {"id": "g10", "action": "settings.set",
+             "params": {"values": {
+                 "DIYKEY_MODELD_MODE": "remote",
+                 "DIYKEY_MODELD_URL": "http://192.0.2.50:8092",
+                 "DIYKEY_MODELD_TOKEN": "shared-token",
+                 "DIYKEY_FACE_MODE": "remote",
+                 "DIYKEY_MODELD_FALLBACK": "local",
+             }}},
+            self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded", posts)
+        with open(os.path.join(self.d, "diykey.env")) as f:
+            text = f.read()
+        self.assertIn("DIYKEY_MODELD_MODE=remote", text)
+        self.assertIn("DIYKEY_MODELD_URL=http://192.0.2.50:8092", text)
+        self.assertIn("DIYKEY_MODELD_TOKEN=shared-token", text)
+        self.assertIn("DIYKEY_MODELD_FALLBACK=local", text)
+
+    def test_get_marks_local_only_settings(self):
+        with open(os.path.join(self.d, "diykey.env"), "w") as f:
+            f.write("DIYKEY_FACE_THRESH=0.7\n")
+        posts = []
+        self.runner.handle({"id": "g11", "action": "settings.get"}, self._post(posts))
+        self.assertEqual(posts[0][1], "succeeded")
+        snap = posts[0][2]["settings"]
+        system = {row["key"]: row for row in snap["system"]}
+        self.assertTrue(system["DIYKEY_MODELD_MODE"]["local_only"] is False)
+        vlm = next(m for m in snap["modules"] if m["id"] == "vlm")
+        self.assertTrue(any(row.get("local_only") for row in vlm["settings"]))
 
     def test_set_refuses_to_widen_the_speech_cameras(self):
         # An empty list lets every camera's audio through.

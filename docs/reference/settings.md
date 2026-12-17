@@ -276,22 +276,22 @@ Parcels left in view of the listed cameras become package detections on their ev
 
 ## Inference
 
-The shared daemon serves the object detector plus optional face and LPR endpoints. RAM++, CLIP, re-ID and the other key-only models stay in the key.
+The shared daemon serves the object detector plus optional face and LPR endpoints. The orchestrator manages shared endpoints and fallback choices; RAM++, CLIP, re-ID and the other key-only models stay in the key.
 
 | Setting | Example | Runtimes | What it does |
 |---|---|---|---|
-| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. The orchestrator can't change it. |
-| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. The orchestrator can't change it. |
-| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. The orchestrator can't change it. |
-| `DIYKEY_FACE_MODE` **console** | `local` | all | remote sends face crops to the shared /faces endpoint; local keeps YuNet/SFace in the key. The orchestrator can't change it. |
-| `DIYKEY_FACE_MODELD_URL` **console** |  | all | Face endpoint URL; blank uses DIYKEY_MODELD_URL. The orchestrator can't change it. |
-| `DIYKEY_FACE_MODELD_TOKEN` **console** |  | all | Face endpoint token; blank uses DIYKEY_MODELD_TOKEN. The orchestrator can't change it. |
-| `DIYKEY_LPR_MODE` **console** | `local` | all | remote sends plate crops to the shared /lpr endpoint; local keeps fast-alpr in the key. The orchestrator can't change it. |
-| `DIYKEY_LPR_MODELD_URL` **console** |  | all | Plate endpoint URL; blank uses DIYKEY_MODELD_URL. The orchestrator can't change it. |
-| `DIYKEY_LPR_MODELD_TOKEN` **console** |  | all | Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN. The orchestrator can't change it. |
-| `DIYKEY_MODELD_FALLBACK` **console** |  | all | Set to local to load the local detector when remote inference is unavailable. Default: wait for the shared daemon. The orchestrator can't change it. |
-| `DIYKEY_FACE_FALLBACK` **console** |  | all | Set to local to load the local face models when the shared face endpoint is unavailable. Default: wait for it. The orchestrator can't change it. |
-| `DIYKEY_LPR_FALLBACK` **console** |  | all | Set to local to load the local plate models when the shared LPR endpoint is unavailable. Default: wait for it. The orchestrator can't change it. |
+| `DIYKEY_MODELD_MODE` **console** | `auto` | all | auto discovers an existing inference daemon and uses it; local starts one in this key; remote uses DIYKEY_MODELD_URL; off disables sharing. DIYKEY_MODELD=0 is the old off switch. |
+| `DIYKEY_MODELD_URL` **console** |  | all | Remote inference daemon URL, only with mode remote. |
+| `DIYKEY_MODELD_TOKEN` **console** |  | all | Bearer token for the remote inference daemon. |
+| `DIYKEY_FACE_MODE` **console** | `local` | all | remote sends face crops to the shared /faces endpoint; local keeps YuNet/SFace in the key. |
+| `DIYKEY_FACE_MODELD_URL` **console** |  | all | Face endpoint URL; blank uses DIYKEY_MODELD_URL. |
+| `DIYKEY_FACE_MODELD_TOKEN` **console** |  | all | Face endpoint token; blank uses DIYKEY_MODELD_TOKEN. |
+| `DIYKEY_LPR_MODE` **console** | `local` | all | remote sends plate crops to the shared /lpr endpoint; local keeps fast-alpr in the key. |
+| `DIYKEY_LPR_MODELD_URL` **console** |  | all | Plate endpoint URL; blank uses DIYKEY_MODELD_URL. |
+| `DIYKEY_LPR_MODELD_TOKEN` **console** |  | all | Plate endpoint token; blank uses DIYKEY_MODELD_TOKEN. |
+| `DIYKEY_MODELD_FALLBACK` **console** |  | all | Set to local to load the local detector when remote inference is unavailable. Default: wait for the shared daemon. |
+| `DIYKEY_FACE_FALLBACK` **console** |  | all | Set to local to load the local face models when the shared face endpoint is unavailable. Default: wait for it. |
+| `DIYKEY_LPR_FALLBACK` **console** |  | all | Set to local to load the local plate models when the shared LPR endpoint is unavailable. Default: wait for it. |
 
 ## Task queue
 
